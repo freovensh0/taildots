@@ -1,0 +1,70 @@
+name: Android debug build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Install gomobile
+        run: |
+          mobile_version=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install "golang.org/x/mobile/cmd/gomobile@${mobile_version}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Test and build
+        run: |
+          ./scripts/test.sh
+          ./scripts/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taildots-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish debug prerelease
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(tr -d '[:space:]' < VERSION)
+          asset="taildots-${version}-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$asset"
+          notes=$(printf 'Debug build of taildots %s from commit %s. Install on Android 13 or newer (arm64).' "$version" "$GITHUB_SHA")
+          if gh release view debug-latest >/dev/null 2>&1; then
+            gh release delete debug-latest --yes --cleanup-tag
+          fi
+          gh release create debug-latest --prerelease --target "$GITHUB_SHA" --title "Debug build (latest)" --notes "$notes" "$asset"

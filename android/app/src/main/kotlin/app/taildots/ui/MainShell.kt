@@ -1,0 +1,402 @@
+package app.taildots.ui
+
+import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import app.taildots.core.ConnectionState
+import app.taildots.data.repository.TailnetRepository
+import app.taildots.platform.DeepLinkBus
+import app.taildots.presentation.common.BackAction
+import app.taildots.presentation.common.NavBackPolicy
+import app.taildots.presentation.common.NavRoutes
+import app.taildots.presentation.devices.DevicesViewModel
+import app.taildots.presentation.inbox.InboxViewModel
+import app.taildots.presentation.onboarding.ConnectionViewModel
+import app.taildots.presentation.send.SendViewModel
+import app.taildots.presentation.settings.SettingsViewModel
+import app.taildots.ui.components.Hairline
+import app.taildots.ui.components.InfoBanner
+import app.taildots.ui.components.rememberNotificationPermissionState
+import app.taildots.ui.devices.DeviceDetailContent
+import app.taildots.ui.devices.DevicesScreen
+import app.taildots.ui.inbox.InboxScreen
+import app.taildots.ui.onboarding.OnboardingScreen
+import app.taildots.ui.send.SendScreen
+import app.taildots.ui.settings.SettingsScreen
+import app.taildots.ui.theme.LocalAnimationsEnabled
+import app.taildots.ui.theme.LocalTaildotsColors
+import app.taildots.ui.theme.TaildotsStyles
+import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinViewModel
+
+private data class RootTab(
+    val route: String,
+    val label: String,
+)
+
+private val rootTabs = listOf(
+    RootTab(NavRoutes.DEVICES, "Devices"),
+    RootTab(NavRoutes.SEND, "Send"),
+    RootTab(NavRoutes.INBOX, "Inbox"),
+    RootTab(NavRoutes.SETTINGS, "Settings"),
+)
+
+@Composable
+fun MainShell() {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: NavRoutes.DEVICES
+    val isDetail = NavRoutes.isDetailRoute(currentRoute)
+    val motion = LocalAnimationsEnabled.current
+
+    val devicesVm: DevicesViewModel = koinViewModel()
+    val sendVm: SendViewModel = koinViewModel()
+    val inboxVm: InboxViewModel = koinViewModel()
+    val settingsVm: SettingsViewModel = koinViewModel()
+    val deepLinkBus: DeepLinkBus = koinInject()
+
+    val devicesState by devicesVm.state.collectAsStateWithLifecycle()
+    val sendState by sendVm.state.collectAsStateWithLifecycle()
+    val inboxState by inboxVm.state.collectAsStateWithLifecycle()
+    val settingsState by settingsVm.state.collectAsStateWithLifecycle()
+
+    val permission = rememberNotificationPermissionState()
+    val pickupImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) sendVm.importFile(uri)
+    }
+    val pickupFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sendVm.importFile(uri)
+    }
+
+    fun navigateTab(tab: String) {
+        val target = NavRoutes.rootTabFor(tab)
+        if (navController.currentDestination?.route == target) return
+        navController.navigate(target) {
+            popUpTo(NavRoutes.DEVICES) { inclusive = false }
+            launchSingleTop = true
+        }
+    }
+
+    fun goToDevices() {
+        val popped = navController.popBackStack(NavRoutes.DEVICES, inclusive = false)
+        if (!popped) {
+            navController.navigate(NavRoutes.DEVICES) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    BackHandler(enabled = currentRoute != NavRoutes.DEVICES) {
+        when (NavBackPolicy.decide(currentRoute)) {
+            BackAction.PopDetail -> navController.popBackStack()
+            BackAction.GoToDevices -> goToDevices()
+            BackAction.ExitApp -> Unit
+        }
+    }
+
+    val pendingTab by deepLinkBus.pendingTab.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingTab) {
+        val tab = pendingTab ?: return@LaunchedEffect
+        navigateTab(tab)
+        deepLinkBus.consume(tab)
+    }
+
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+            .statusBarsPadding()
+            .testTag("main_shell"),
+    ) {
+        NavHost(
+            navController = navController,
+            startDestination = NavRoutes.DEVICES,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            enterTransition = {
+                if (motion) fadeIn(tween(180)) else EnterTransition.None
+            },
+            exitTransition = {
+                if (motion) fadeOut(tween(120)) else ExitTransition.None
+            },
+        ) {
+            composable(NavRoutes.DEVICES) {
+                ScreenScroll {
+                    DevicesScreen(
+                        state = devicesState,
+                        onRefresh = devicesVm::refresh,
+                        onPair = devicesVm::pair,
+                        onRetryPair = devicesVm::retryPair,
+                        onDismissPairError = devicesVm::dismissPairError,
+                        onOpenDevice = { nodeId -> navController.navigate(NavRoutes.deviceDetail(nodeId)) },
+                        onOpenRename = devicesVm::openRenameDialog,
+                        onRenameChange = devicesVm::onRenameChange,
+                        onConfirmRename = devicesVm::confirmRename,
+                        onDismissRename = devicesVm::dismissRenameDialog,
+                        onApproveIncoming = devicesVm::approveIncoming,
+                        onDenyIncoming = devicesVm::denyIncoming,
+                        onDismissIncoming = devicesVm::dismissIncomingDialog,
+                        onReviewIncoming = devicesVm::reviewIncoming,
+                        onDismissMessage = devicesVm::dismissMessage,
+                        onClearError = devicesVm::clearError,
+                    )
+                }
+            }
+            composable(NavRoutes.SEND) {
+                ScreenScroll {
+                    SendScreen(
+                        state = sendState,
+                        onTextChange = sendVm::onTextChange,
+                        onPickImage = { pickupImage.launch("image/*") },
+                        onPickFile = { pickupFile.launch(arrayOf("*/*")) },
+                        onClearAttachment = sendVm::clearAttachment,
+                        onToggleTarget = sendVm::toggleTarget,
+                        onSelectAllTargets = sendVm::selectAllTargets,
+                        onSend = sendVm::send,
+                        onCancelOutbox = sendVm::cancelOutbox,
+                        onRetryOutbox = sendVm::retryOutbox,
+                        onDismissMessage = sendVm::dismissMessage,
+                        onClearError = sendVm::clearError,
+                    )
+                }
+            }
+            composable(NavRoutes.INBOX) {
+                ScreenScroll {
+                    InboxScreen(
+                        state = inboxState,
+                        onSelectSegment = inboxVm::selectSegment,
+                        onRefresh = inboxVm::refresh,
+                        onCopyText = inboxVm::copyText,
+                        onOpenItem = inboxVm::openItem,
+                        onShareItem = inboxVm::shareItem,
+                        onDeleteItem = inboxVm::deleteItem,
+                        onDismissMessage = inboxVm::dismissMessage,
+                        onClearError = inboxVm::clearError,
+                    )
+                }
+            }
+            composable(NavRoutes.SETTINGS) {
+                ScreenScroll {
+                    SettingsScreen(
+                        state = settingsState,
+                        onServiceToggle = settingsVm::setServiceEnabled,
+                        onNotificationsToggle = settingsVm::setNotificationsEnabled,
+                        onRequestNotifications = permission.request,
+                        onOpenNotificationSettings = settingsVm::openNotificationSettings,
+                        onAuthKeyChange = settingsVm::onAuthKeyChange,
+                        onSignIn = settingsVm::signInWithAuthKey,
+                        onDeviceNameChange = settingsVm::onDeviceNameInputChange,
+                        onRename = settingsVm::renameDevice,
+                        onClipboardMasterToggle = settingsVm::setClipboardMaster,
+                        onClipboardDeviceToggle = settingsVm::setClipboardDevice,
+                        onOpenDevice = { nodeId -> navController.navigate(NavRoutes.deviceDetail(nodeId)) },
+                        onDismissMessage = settingsVm::dismissMessage,
+                        onClearError = settingsVm::clearError,
+                    )
+                }
+            }
+            composable(
+                route = NavRoutes.DEVICE_DETAIL_PATTERN,
+                arguments = listOf(navArgument("nodeId") { type = NavType.StringType }),
+            ) { entry ->
+                val nodeId = entry.arguments?.getString("nodeId").orEmpty()
+                LaunchedEffect(nodeId) {
+                    devicesVm.attachDetail(nodeId)
+                }
+                LaunchedEffect(devicesState.detailUnpaired) {
+                    if (devicesState.detailUnpaired) {
+                        devicesVm.clearDetailUnpaired()
+                        navController.popBackStack()
+                    }
+                }
+                ScreenScroll {
+                    DeviceDetailContent(
+                        state = devicesState,
+                        onBack = { navController.popBackStack() },
+                        onToggleGrant = devicesVm::toggleDetailGrant,
+                        onRequestUnpair = devicesVm::requestUnpair,
+                        onDismissUnpair = devicesVm::dismissUnpairConfirm,
+                        onConfirmUnpair = devicesVm::confirmUnpair,
+                    )
+                }
+            }
+        }
+
+        val connectionState = devicesState.status?.connectionState
+        if (connectionState == ConnectionState.OfflineError || connectionState == ConnectionState.Connecting) {
+            InfoBanner(
+                message = if (connectionState == ConnectionState.OfflineError) {
+                    "Tailnet offline. Reconnecting automatically."
+                } else {
+                    "Connecting to your tailnet…"
+                },
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                testTag = "shell_connection_banner",
+            )
+        }
+
+        if (!isDetail) {
+            Hairline()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.canvas)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                rootTabs.forEach { tab ->
+                    val selected = currentRoute == tab.route
+                    RootTabPill(
+                        label = tab.label,
+                        selected = selected,
+                        onClick = { navigateTab(tab.route) },
+                        testTag = "tab_${tab.route}",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RootTabPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTaildotsColors.current
+    val shape = RoundedCornerShape(50)
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .testTag(testTag)
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(if (selected) colors.buttonActive else colors.buttonBase)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TaildotsStyles.button,
+            color = if (selected) colors.buttonActiveInk else colors.buttonInk,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ScreenScroll(content: @Composable ColumnScope.() -> Unit) {
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun OnboardingRoute(
+    viewModel: ConnectionViewModel,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val permission = rememberNotificationPermissionState()
+    val uriHandler = LocalUriHandler.current
+    LaunchedEffect(state.authUrl) {
+        val url = state.authUrl ?: return@LaunchedEffect
+        runCatching { uriHandler.openUri(url) }
+            .onSuccess { viewModel.authUrlOpened() }
+            .onFailure { viewModel.onBrowserOpenFailed("Could not open the browser. Try again.") }
+    }
+    OnboardingScreen(
+        state = state,
+        notificationsPermitted = permission.granted,
+        onDeviceNameChange = viewModel::onDeviceNameChange,
+        onAuthKeyChange = viewModel::onAuthKeyChange,
+        onBrowserLogin = viewModel::startBrowserLogin,
+        onKeyLogin = viewModel::loginWithAuthKey,
+        onRetryBrowser = viewModel::retryBrowserLogin,
+        onRetryKey = viewModel::retryKeyLogin,
+        onRetryCore = viewModel::retryCore,
+        onRequestNotifications = permission.request,
+    )
+}
+
+@Composable
+fun TaildotsRoot() {
+    val connectionVm: ConnectionViewModel = koinViewModel()
+    val state by connectionVm.state.collectAsStateWithLifecycle()
+    val colors = LocalTaildotsColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas),
+    ) {
+        if (state.showOnboarding) {
+            OnboardingRoute(connectionVm)
+        } else {
+            MainShell()
+        }
+    }
+}

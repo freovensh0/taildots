@@ -1,0 +1,37 @@
+{
+  "project": "taildots",
+  "version": {
+    "file": "VERSION",
+    "pattern": "^(\\d+\\.\\d+\\.\\d+)$"
+  },
+  "sourceRoots": ["cmd", "internal", "android/app/src"],
+  "sharedPaths": [
+    "internal/protocol/**",
+    "internal/store/**",
+    "internal/config/**",
+    "internal/daemon/**",
+    "internal/androidbridge/**",
+    "internal/notify/**"
+  ],
+  "bannedPaths": [
+    "**/build/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "*.apk",
+    "*.aab",
+    "*.class",
+    "*.pyc",
+    "**/__pycache__/**"
+  ],
+  "docs": {
+    "plan": "docs/plan.md",
+    "features": "docs/features",
+    "releases": "docs/releases",
+    "readme": "README.md",
+    "agents": "AGENTS.md"
+  },
+  "commands": {
+    "test": "./scripts/test.sh",
+    "build": "./scripts/build.sh"
+  }
+}

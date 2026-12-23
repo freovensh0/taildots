@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, InnerClasses
+-dontwarn kotlinx.serialization.**
+-keep class app.taildots.bridge.** { *; }
+-keep class go.** { *; }

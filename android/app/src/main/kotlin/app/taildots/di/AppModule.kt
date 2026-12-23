@@ -1,0 +1,95 @@
+package app.taildots.di
+
+import android.os.Build
+import androidx.room.Room
+import app.taildots.BuildConfig
+import app.taildots.core.CoreBridgeFactory
+import app.taildots.core.CoreBridgeProvider
+import app.taildots.core.CoreController
+import app.taildots.core.CoreEnvironment
+import app.taildots.core.CoreFileSink
+import app.taildots.core.GoCoreBridgeFactory
+import app.taildots.core.Validators
+import app.taildots.data.local.DeviceDao
+import app.taildots.data.local.InboxDao
+import app.taildots.data.local.SettingsDao
+import app.taildots.data.local.TaildotsDatabase
+import app.taildots.data.repository.DefaultSettingsRepository
+import app.taildots.data.repository.DefaultTailnetRepository
+import app.taildots.data.repository.SettingsRepository
+import app.taildots.data.repository.TailnetRepository
+import app.taildots.notifications.TaildotsNotifier
+import app.taildots.platform.AndroidAppInfoProvider
+import app.taildots.platform.AndroidBackgroundServiceController
+import app.taildots.platform.AndroidFileImporter
+import app.taildots.platform.AndroidItemLauncher
+import app.taildots.platform.AndroidNotificationPermissionChecker
+import app.taildots.platform.AppInfoProvider
+import app.taildots.platform.BackgroundServiceController
+import app.taildots.platform.ClipboardForegroundController
+import app.taildots.platform.DeepLinkBus
+import app.taildots.platform.FileImporter
+import app.taildots.platform.ItemLauncher
+import app.taildots.platform.MediaStoreFileSink
+import app.taildots.platform.NotificationPermissionChecker
+import app.taildots.platform.ShareIntentReader
+import app.taildots.platform.SharePayloadStore
+import app.taildots.presentation.devices.DevicesViewModel
+import app.taildots.presentation.inbox.InboxViewModel
+import app.taildots.presentation.onboarding.ConnectionViewModel
+import app.taildots.presentation.send.SendViewModel
+import app.taildots.presentation.settings.SettingsViewModel
+import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.Module
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.bind
+import org.koin.dsl.module
+
+val appModule: Module = module {
+    single<CoroutineDispatcher> { Dispatchers.IO }
+
+    single {
+        Room.databaseBuilder(androidContext(), TaildotsDatabase::class.java, TaildotsDatabase.NAME)
+            .build()
+    }
+    single<SettingsDao> { get<TaildotsDatabase>().settingsDao() }
+    single<DeviceDao> { get<TaildotsDatabase>().deviceDao() }
+    single<InboxDao> { get<TaildotsDatabase>().inboxDao() }
+
+    single<CoreBridgeFactory> { GoCoreBridgeFactory() }
+    single<CoreFileSink> { MediaStoreFileSink(androidContext()) }
+    single {
+        val base = File(androidContext().filesDir, "core")
+        CoreEnvironment(
+            configDir = File(base, "config"),
+            dataDir = File(base, "data"),
+            version = BuildConfig.VERSION_NAME,
+            defaultHostname = Validators.defaultDeviceName(Build.MODEL),
+        )
+    }
+    single { CoreController(get(), get(), get(), get()) }
+    single<CoreBridgeProvider> { get<CoreController>() }
+
+    single<SettingsRepository> { DefaultSettingsRepository(get(), get()) }
+    single<TailnetRepository> { DefaultTailnetRepository(get(), get(), get(), get()) }
+
+    single<BackgroundServiceController> { AndroidBackgroundServiceController(androidContext()) }
+    single<NotificationPermissionChecker> { AndroidNotificationPermissionChecker(androidContext()) }
+    single<AppInfoProvider> { AndroidAppInfoProvider() }
+    single<FileImporter> { AndroidFileImporter(androidContext(), get()) }
+    single<ItemLauncher> { AndroidItemLauncher(androidContext()) }
+    single { SharePayloadStore() }
+    single { ShareIntentReader(androidContext(), get()) }
+    single { DeepLinkBus() }
+    single { ClipboardForegroundController(androidContext(), get()) }
+    single { TaildotsNotifier(androidContext()) }
+
+    viewModel { ConnectionViewModel(get(), get(), get(), get()) }
+    viewModel { DevicesViewModel(get()) }
+    viewModel { SendViewModel(get(), get(), get(), get()) }
+    viewModel { InboxViewModel(get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
+}

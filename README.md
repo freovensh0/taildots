@@ -1,0 +1,56 @@
+# taildots
+
+taildots is a privacy-first, zero-telemetry device ecosystem for my devices on an existing
+Tailscale tailnet. It sends text, images and files between Linux and Android, optionally
+auto-syncs the text clipboard, and adds a built-in remote shell for working on another PC.
+Later releases bring full Unbraid parity to Android so Tailscale and VPN/proxy routes can
+run together in Android's single VPN slot.
+
+## Status
+
+v0.1.0 implementation is in place. Go and Android automated tests pass through
+`./scripts/test.sh`, and `./scripts/build.sh` produces the Linux binary and Android debug
+APK. Manual verification on real tailnet devices and Android hardware is still open
+before the v0.1.0 features are marked Done.
+
+## Usage
+
+Linux:
+
+```bash
+taildots up
+taildots login
+taildots
+taildots send phone --text "hello"
+taildots send laptop --file ./notes.md
+taildots inbox
+```
+
+Android (Android 13 or newer, arm64): download the latest debug APK from the
+[`debug-latest` prerelease](https://github.com/freovensh0/taildots/releases/tag/debug-latest)
+or directly from
+[`taildots-0.1.0-debug.apk`](https://github.com/freovensh0/taildots/releases/download/debug-latest/taildots-0.1.0-debug.apk).
+Install it, sign in to the existing tailnet with the browser or an auth key, pair devices,
+then send from the Send tab or the Android share sheet.
+
+The `debug-latest` prerelease is a test build from the latest master commit and is not a
+versioned v0.1.0 release.
+
+## Development
+
+```bash
+./scripts/test.sh
+./scripts/build.sh
+```
+
+Android APKs are built on GitHub through the `Android debug build` workflow in
+`.github/workflows/android-debug.yml`. Pushes to `master`, pull requests and manual
+dispatches build and test the project; non-pull-request runs also upload the debug APK to
+the `debug-latest` prerelease.
+
+Full plan and decisions: [`docs/plan.md`](docs/plan.md). Agent rules: [`AGENTS.md`](AGENTS.md).
+
+## Version
+
+Current version: `0.1.0`. Test builds never create a versioned release tag; v0.1.0
+releases are explicitly requested after manual verification and tagged `v0.1.0`.

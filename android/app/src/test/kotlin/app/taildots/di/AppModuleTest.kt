@@ -1,0 +1,61 @@
+package app.taildots.di
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import app.taildots.core.CoreBridgeProvider
+import app.taildots.core.CoreController
+import app.taildots.data.repository.SettingsRepository
+import app.taildots.data.repository.TailnetRepository
+import app.taildots.notifications.TaildotsNotifier
+import app.taildots.platform.AppInfoProvider
+import app.taildots.platform.BackgroundServiceController
+import app.taildots.platform.ClipboardForegroundController
+import app.taildots.platform.DeepLinkBus
+import app.taildots.platform.FileImporter
+import app.taildots.platform.ItemLauncher
+import app.taildots.platform.NotificationPermissionChecker
+import app.taildots.platform.SharePayloadStore
+import org.junit.After
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.core.context.GlobalContext
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
+class AppModuleTest {
+
+    @After
+    fun tearDown() {
+        stopKoin()
+    }
+
+    @Test
+    fun appModuleWiresProductionDependencies() {
+        startKoin {
+            androidContext(ApplicationProvider.getApplicationContext())
+            modules(appModule)
+        }
+        val koin = GlobalContext.get()
+        val controller = koin.get<CoreController>()
+        assertNotNull(controller)
+        assertTrue(controller is CoreBridgeProvider)
+        assertNotNull(koin.get<SettingsRepository>())
+        assertNotNull(koin.get<TailnetRepository>())
+        assertNotNull(koin.get<BackgroundServiceController>())
+        assertNotNull(koin.get<NotificationPermissionChecker>())
+        assertNotNull(koin.get<AppInfoProvider>())
+        assertNotNull(koin.get<FileImporter>())
+        assertNotNull(koin.get<ItemLauncher>())
+        assertNotNull(koin.get<SharePayloadStore>())
+        assertNotNull(koin.get<DeepLinkBus>())
+        assertNotNull(koin.get<ClipboardForegroundController>())
+        assertNotNull(koin.get<TaildotsNotifier>())
+    }
+}

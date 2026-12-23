@@ -1,0 +1,24 @@
+# Build output
+/taildots
+/dist/
+/bin/
+*.test
+*.out
+/vendor/
+
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+android/app/libs/
+
+# Local env and secrets
+.env
+.secrets/
+
+# OS and editor
+.DS_Store
+*.swp
