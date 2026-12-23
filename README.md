@@ -26,10 +26,8 @@ taildots send laptop --file ./notes.md
 taildots inbox
 ```
 
-Android (Android 13 or newer, arm64): download the latest debug APK from the
-[`debug-latest` prerelease](https://github.com/freovensh0/taildots/releases/tag/debug-latest)
-or directly from
-[`taildots-0.1.0-debug.apk`](https://github.com/freovensh0/taildots/releases/download/debug-latest/taildots-0.1.0-debug.apk).
+Android (Android 13 or newer, arm64): download the latest commit-suffixed debug APK from the
+[`debug-latest` prerelease](https://github.com/freovensh0/taildots/releases/tag/debug-latest).
 Install it, sign in to the existing tailnet with the browser or an auth key, pair devices,
 then send from the Send tab or the Android share sheet.
 
