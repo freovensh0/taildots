@@ -251,6 +251,22 @@ func (c *Core) startPeerServer() {
 	}()
 }
 
+func (c *Core) restartPeerServer() {
+	c.mu.Lock()
+	oldSrv := c.peerSrv
+	oldLn := c.peerLn
+	c.peerSrv = nil
+	c.peerLn = nil
+	c.mu.Unlock()
+	if oldSrv != nil {
+		_ = oldSrv.Close()
+	}
+	if oldLn != nil {
+		_ = oldLn.Close()
+	}
+	c.startPeerServer()
+}
+
 func (c *Core) pollLoop() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -417,6 +433,7 @@ func (c *Core) Login(ctx context.Context, authKey string) (protocol.StatusRespon
 				c.setStatusError(err)
 				return c.Status(ctx), err
 			}
+			c.restartPeerServer()
 		} else {
 			if err := tsnode.Start(ctx); err != nil {
 				c.setStatusError(err)
@@ -428,6 +445,7 @@ func (c *Core) Login(ctx context.Context, authKey string) (protocol.StatusRespon
 			c.setStatusError(err)
 			return c.Status(ctx), err
 		}
+		c.restartPeerServer()
 	}
 	return c.Status(ctx), nil
 }

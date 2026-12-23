@@ -28,11 +28,20 @@ type TSNetNode struct {
 	client *local.Client
 }
 
+func newTSNetServer(cfg TSNetConfig) *tsnet.Server {
+	return &tsnet.Server{
+		Dir:      cfg.Dir,
+		Hostname: cfg.Hostname,
+		AuthKey:  cfg.AuthKey,
+		UserLogf: func(string, ...any) {},
+	}
+}
+
 func NewTSNetNode(cfg TSNetConfig) *TSNetNode {
 	if cfg.Port == 0 {
 		cfg.Port = 47821
 	}
-	return &TSNetNode{cfg: cfg}
+	return &TSNetNode{cfg: cfg, server: newTSNetServer(cfg)}
 }
 
 func (n *TSNetNode) restart(cfg TSNetConfig) error {
@@ -44,13 +53,7 @@ func (n *TSNetNode) restart(cfg TSNetConfig) error {
 		n.client = nil
 	}
 	n.cfg = cfg
-	srv := &tsnet.Server{
-		Dir:      cfg.Dir,
-		Hostname: cfg.Hostname,
-		AuthKey:  cfg.AuthKey,
-		UserLogf: func(string, ...any) {},
-	}
-	n.server = srv
+	n.server = newTSNetServer(cfg)
 	return nil
 }
 
@@ -276,12 +279,13 @@ func (n *TSNetNode) Close() error {
 }
 
 type MockNode struct {
-	mu        sync.Mutex
-	StatusVal Status
-	PeerList  []Peer
-	WhoIsMap  map[string][2]string
-	Listeners map[int]net.Listener
-	DialFunc  func(ctx context.Context, addr string) (net.Conn, error)
+	mu          sync.Mutex
+	StatusVal   Status
+	PeerList    []Peer
+	WhoIsMap    map[string][2]string
+	Listeners   map[int]net.Listener
+	ListenCalls int
+	DialFunc    func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 func (m *MockNode) Start(ctx context.Context) error { return nil }
@@ -323,6 +327,7 @@ func (m *MockNode) Listen(port int) (net.Listener, error) {
 		m.Listeners = map[int]net.Listener{}
 	}
 	m.Listeners[port] = ln
+	m.ListenCalls++
 	m.mu.Unlock()
 	return ln, nil
 }
@@ -349,6 +354,12 @@ func (m *MockNode) ListenerAddr(port int) string {
 		return ""
 	}
 	return ln.Addr().String()
+}
+
+func (m *MockNode) ListenCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ListenCalls
 }
 
 func (m *MockNode) Close() error {

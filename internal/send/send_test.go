@@ -494,6 +494,10 @@ func TestOutboxRetryCancelAndSourceChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "file pending offline", func() bool {
+		cur, _, _, _ := sender.store.GetOutboxItem(fileItems[0].ID)
+		return cur.Status == protocol.StatusPending && cur.Attempts >= 1 && cur.Error == protocol.CodeDeviceOffline
+	})
 	if err := os.WriteFile(path, []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}

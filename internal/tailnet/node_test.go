@@ -93,3 +93,21 @@ func TestMockNodeDialFuncAndEmptyWhoIs(t *testing.T) {
 		t.Fatalf("Dial = %v called=%q", err, called)
 	}
 }
+
+func TestNewTSNetNodeInitializesServer(t *testing.T) {
+	dir := t.TempDir()
+	n := NewTSNetNode(TSNetConfig{Dir: dir, Hostname: "phone", Port: 47821})
+	n.mu.Lock()
+	srv := n.server
+	n.mu.Unlock()
+	if srv == nil {
+		t.Fatal("tsnet server was not initialized")
+	}
+	if srv.Dir != dir || srv.Hostname != "phone" || srv.AuthKey != "" {
+		t.Fatalf("server config = %+v", srv)
+	}
+	n.UpdateHostname("tablet")
+	if n.server.Hostname != "tablet" {
+		t.Fatalf("hostname = %q", n.server.Hostname)
+	}
+}

@@ -188,6 +188,23 @@ func TestLoginWritesAuthKeyAndStatusErrors(t *testing.T) {
 	}
 }
 
+func TestLoginAuthKeyRestartsPeerListener(t *testing.T) {
+	tc := startCore(t, nil)
+	if got := tc.node.ListenCount(); got != 1 {
+		t.Fatalf("initial listen count = %d", got)
+	}
+	var status protocol.StatusResponse
+	if err := localCall(t, tc, "login", map[string]any{"auth_key": "tskey-auth-new"}, &status); err != nil {
+		t.Fatal(err)
+	}
+	if got := tc.node.ListenCount(); got != 2 {
+		t.Fatalf("listen count after auth key login = %d", got)
+	}
+	if addr := tc.node.ListenerAddr(protocol.PeerPort); addr == "" {
+		t.Fatal("peer listener missing after auth key login")
+	}
+}
+
 func TestDiscoveryProbeTimeoutCacheAndRefresh(t *testing.T) {
 	hello := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/hello" {
