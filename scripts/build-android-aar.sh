@@ -30,15 +30,14 @@ if ! command -v javac >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! command -v gomobile >/dev/null 2>&1; then
-  GOBIN_PATH=$(go env GOPATH)/bin
-  if [ -x "$GOBIN_PATH/gomobile" ]; then
-    PATH="$GOBIN_PATH:$PATH"
-    export PATH
-  else
-    echo "error: gomobile not found; install it with: go install golang.org/x/mobile/cmd/gomobile@latest" >&2
-    exit 1
-  fi
+GOBIN_PATH=$(go env GOPATH)/bin
+if [ -d "$GOBIN_PATH" ]; then
+  PATH="$GOBIN_PATH:$PATH"
+  export PATH
+fi
+if ! command -v gomobile >/dev/null 2>&1 || ! command -v gobind >/dev/null 2>&1; then
+  echo "error: gomobile and gobind not found; install them with: go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest" >&2
+  exit 1
 fi
 
 out_dir="$ROOT/android/app/libs"
