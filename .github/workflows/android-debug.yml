@@ -71,8 +71,10 @@ jobs:
           version=$(tr -d '[:space:]' < VERSION)
           asset="taildots-${version}-debug.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$asset"
-          notes=$(printf 'Debug build of taildots %s from commit %s. Install on Android 13 or newer (arm64).' "$version" "$GITHUB_SHA")
+          sha256sum "$asset" > "$asset.sha256"
+          sum=$(cut -d' ' -f1 "$asset.sha256")
+          notes=$(printf 'Debug build of taildots %s from commit %s. Install on Android 13 or newer (arm64).\n\nSHA-256: %s' "$version" "$GITHUB_SHA" "$sum")
           if gh release view debug-latest >/dev/null 2>&1; then
             gh release delete debug-latest --yes --cleanup-tag
           fi
-          gh release create debug-latest --prerelease --target "$GITHUB_SHA" --title "Debug build (latest)" --notes "$notes" "$asset"
+          gh release create debug-latest --prerelease --target "$GITHUB_SHA" --title "Debug build (latest)" --notes "$notes" "$asset" "$asset.sha256"
