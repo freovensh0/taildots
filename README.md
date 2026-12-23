@@ -33,8 +33,9 @@ or directly from
 Install it, sign in to the existing tailnet with the browser or an auth key, pair devices,
 then send from the Send tab or the Android share sheet.
 
-The `debug-latest` prerelease is a test build from the latest master commit and is not a
-versioned v0.1.0 release.
+Each `debug-latest` release also includes a `.sha256` checksum file. The APK is signed
+with a stable debug key so later debug builds install over earlier ones. The prerelease
+is a test build from the latest master commit and is not a versioned v0.1.0 release.
 
 ## Development
 

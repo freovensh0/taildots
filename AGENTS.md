@@ -59,7 +59,9 @@ language they use.
 
 ## Boundaries
 
-- Never commit build output, local env files, keystores or generated bundles.
+- Never commit build output, local env files, keystores or generated bundles. Android
+  debug APKs use the stable debug keystore from the `TAILDOTS_DEBUG_KEYSTORE_BASE64`
+  repository secret in GitHub Actions; local builds fall back to the default debug key.
 - No emoji, no TODO or FIXME markers, no commented-out code.
 - One coherent change per commit: `type(scope): imperative summary` (lowercase, max 72
   characters total, no trailing period, why in the body for non-trivial changes).

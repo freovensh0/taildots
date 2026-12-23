@@ -8,6 +8,10 @@ plugins {
 }
 
 val javaToolchainVersion = libs.versions.javaToolchain.get()
+val debugKeystorePath = System.getenv("TAILDOTS_DEBUG_KEYSTORE")
+val debugKeystorePassword = System.getenv("TAILDOTS_DEBUG_KEYSTORE_PASSWORD")
+val debugKeyAlias = System.getenv("TAILDOTS_DEBUG_KEY_ALIAS")
+val debugKeyPassword = System.getenv("TAILDOTS_DEBUG_KEY_PASSWORD")
 
 android {
     namespace = "app.taildots"
@@ -25,15 +29,33 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-            enableV4Signing = false
+        if (debugKeystorePath != null) {
+            create("stableDebug") {
+                storeFile = file(debugKeystorePath)
+                storePassword = debugKeystorePassword
+                keyAlias = debugKeyAlias
+                keyPassword = debugKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+        } else {
+            getByName("debug") {
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
         }
     }
 
     buildTypes {
+        getByName("debug") {
+            if (debugKeystorePath != null) {
+                signingConfig = signingConfigs.getByName("stableDebug")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
