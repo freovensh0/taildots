@@ -71,7 +71,8 @@ class TerminalViewModelTest {
         val repo = FakeTailnetRepository()
         var remaining = listOf(approval())
         repo.incomingShellApprovalsHandler = { Result.success(remaining) }
-        repo.approveShellHandler = { _, _ ->
+        repo.approveShellHandler = { _, trust ->
+            assertEquals(true, trust)
             remaining = emptyList()
             Result.success(Unit)
         }
@@ -84,7 +85,7 @@ class TerminalViewModelTest {
         val state = vm.state.value
         assertNull(state.dialogApproval)
         assertTrue(state.approvals.isEmpty())
-        assertEquals("Shell access trusted for 15 minutes.", state.message)
+        assertEquals("Shell request approved. This device will not ask again until shell access is revoked.", state.message)
     }
 
     @Test

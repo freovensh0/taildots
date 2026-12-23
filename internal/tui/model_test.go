@@ -821,7 +821,7 @@ func TestCommandsAndClamping(t *testing.T) {
 	}
 }
 
-func TestShellTabShowsApprovalsAndApprovesOnceOrTrust(t *testing.T) {
+func TestShellTabShowsApprovalsAndApproves(t *testing.T) {
 	snap := sampleSnapshot()
 	snap.Incoming = nil
 	snap.ShellApprovals = []protocol.IncomingShellApproval{
@@ -842,11 +842,11 @@ func TestShellTabShowsApprovalsAndApprovesOnceOrTrust(t *testing.T) {
 	}
 	next, _ = m.Update(keyRune('5'))
 	m = next.(Model)
-	next, cmd := m.Update(keyRune('t'))
+	next, cmd := m.Update(keyRune('y'))
 	m = next.(Model)
 	runAction(t, cmd)
-	if fb.lastCall().name != "shell-approve" || strings.Join(fb.lastCall().args, " ") != "appr-1 on" {
-		t.Fatalf("trust call = %+v", fb.lastCall())
+	if fb.lastCall().name != "shell-approve" || strings.Join(fb.lastCall().args, " ") != "appr-1 off" {
+		t.Fatalf("approve call = %+v", fb.lastCall())
 	}
 }
 

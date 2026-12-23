@@ -426,9 +426,9 @@ func TestShellCLIValidationAndJSONErrors(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = Run(ctx, []string{"shell", "approve", "req", "--trust", "1h"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	code = Run(ctx, []string{"shell", "approve"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
 	if code != 2 {
-		t.Fatalf("shell trust too long code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+		t.Fatalf("shell approve missing id code=%d out=%q err=%q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()

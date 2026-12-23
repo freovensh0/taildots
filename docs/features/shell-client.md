@@ -26,8 +26,8 @@ one local terminal per invocation, and remote port forwarding.
   when the stored session token is still valid; otherwise it requests a new approval.
 - Session and approval commands:
   - `taildots shell requests [--json]`: list incoming shell approval requests.
-  - `taildots shell approve REQUEST_ID [--trust 15m] [--json]`: approve once or trust
-    the device for 15 minutes.
+  - `taildots shell approve REQUEST_ID [--json]`: approve the request and remember the
+    device until shell access is revoked.
   - `taildots shell deny REQUEST_ID [--json]`: deny a pending request.
   - `taildots shell sessions [--json]`: list local active sessions.
   - `taildots shell close SESSION_ID`: close a local session.
@@ -46,7 +46,7 @@ one local terminal per invocation, and remote port forwarding.
   unavailable.
 - TUI: add a fifth Shell tab (key `5`) listing pending shell approvals and active
   sessions; approvals open a modal with device, kind, cwd and argv and actions approve
-  once, trust 15m, deny. Selecting a paired shell-granted device and pressing `Enter`
+  or deny. Selecting a paired shell-granted device and pressing `Enter`
   opens `taildots shell HOST` through `tea.ExecProcess`; active sessions can be closed.
   Tabs remain Devices, Inbox, Clipboard, Settings, Shell with keys `1`-`5`.
 - Visual system: quiet-instrument-ui terminal styling as in `linux-cli-tui`: monochrome
@@ -61,7 +61,7 @@ one local terminal per invocation, and remote port forwarding.
   with session id, remote exit, denied, expired, busy, error.
 - Exec: waiting for approval, running with live stdout/stderr, completed with exit code,
   timed out, cancelled, denied, expired, error; JSON output in `--json` mode.
-- Requests list: pending approvals with device, kind, cwd, argv and age; approve, trust,
+- Requests list: pending approvals with device, kind, cwd, argv and age; approve and
   deny actions; empty state.
 - Sessions list: local active sessions with kind, peer, cwd, attached state and age;
   close action; empty state.

@@ -26,17 +26,19 @@ port forwarding. Android terminal works only while the app is open in the foregr
 - Terminal rendering: monospace grid view rendering ANSI/VT output with 16-color and
   256-color support, cursor movement, clear/scroll, and a dark terminal canvas independent
   of the app theme; output buffer is bounded (5000 lines) and not persisted.
-- Input: on-screen keyboard with a compact key row for Esc, Tab, Ctrl, arrows and a
-  toggleable extra row; Ctrl combines with the next character; IME composition sends
-  committed text. Window size changes send resize frames.
+- Input: command bar with a persistent text buffer that sends on Enter/Send without
+  clearing typed characters per keystroke; compact key row for Esc, Tab, Ctrl, arrows
+  and a toggleable extra row; Ctrl combines with the next character; IME composition
+  sends committed text. Window size changes send resize frames.
 - Disconnect keeps the remote session alive; a Disconnect button detaches and the tab
   shows the session id and Reconnect action. Reconnect reuses the in-memory session token
   when still valid, otherwise requests a new approval. Leaving the app or backgrounding
   detaches without closing the remote session.
 - Incoming shell approvals from paired devices appear in the Terminal tab as a pending
   list and as a high-priority notification with Approve and Deny actions; the in-app
-  dialog shows device name, kind, cwd and argv and offers Approve once, Trust 15 min and
-  Deny. Notification text never includes command text.
+  dialog shows device name, kind, cwd and argv and offers Approve and Deny; approving
+  remembers the device until shell access is revoked. Notification text never includes
+  command text.
 - Shell bridge calls are exposed through the existing gomobile AAR and wrapped in the
   Kotlin `CoreBridge`/repository layer: list/approve/deny shell requests, list/close
   sessions, open attach stream with initial cols/rows, read output chunks, write input,
@@ -57,8 +59,8 @@ port forwarding. Android terminal works only while the app is open in the foregr
 - Terminal view: output grid, status line with device name and connection state, key row,
   Disconnect and Close session actions, keyboard focus handling, back button pops to
   Terminal tab root before leaving the tab.
-- Approval notification actions open the app on the Terminal tab and either approve once
-  or deny the request; Trust 15 min is available in the in-app dialog.
+- Approval notification actions open the app on the Terminal tab and either approve or
+  deny the request; approving remembers the device until shell access is revoked.
 - Screen rotation and configuration changes keep the attached session and output buffer
   via ViewModel and saved state; the terminal re-sends the new grid size.
 
@@ -98,6 +100,7 @@ port forwarding. Android terminal works only while the app is open in the foregr
 - [ ] Go bridge tests cover shell approval/session bridge methods and stream chunking.
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
 - [ ] Manual Android 13+ arm64 device test on the real tailnet: open shell to Linux with
-      local approval, type commands, Ctrl/ESC/Tab/arrows, resize on rotation, disconnect
-      and reconnect, approve/deny an incoming shell request from the phone, and
-      background/foreground behavior.
+      local approval, type commands in the command bar, Ctrl/ESC/Tab/arrows, resize on
+      rotation, disconnect and reconnect, approve/deny an incoming shell request from the
+      phone, second request auto-approved after first approval, and background/foreground
+      behavior.

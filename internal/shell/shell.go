@@ -177,7 +177,7 @@ func clampSize(cols, rows int) (int, int) {
 }
 
 // Request creates a shell approval for a paired peer, or immediately starts a
-// session when the peer has unexpired trust.
+// session when the peer was already approved for shell access.
 func (m *Manager) Request(dev protocol.Device, payload protocol.ShellRequestPayload) (protocol.ShellApprovalResponse, error) {
 	if err := m.shellGrant(dev); err != nil {
 		return protocol.ShellApprovalResponse{}, err
@@ -224,9 +224,8 @@ func (m *Manager) Request(dev protocol.Device, payload protocol.ShellRequestPayl
 		ExpiresAt: now.Add(protocol.ShellApprovalTTL),
 	}
 	rec := base
-	if until, trusted, err := m.store.GetShellTrust(dev.NodeID, now); err == nil && trusted {
+	if trusted, err := m.store.GetShellTrust(dev.NodeID, now); err == nil && trusted {
 		rec.Status = protocol.ShellStatusApproved
-		rec.ExpiresAt = until
 	}
 	if err := m.store.CreateShellApproval(rec, cwd, payload.Argv, cols, rows); err != nil {
 		return protocol.ShellApprovalResponse{}, err
@@ -296,9 +295,8 @@ func (m *Manager) Approve(id string, trust bool) (protocol.ShellApprovalResponse
 	if len(m.sessions) >= protocol.MaxShellSessions {
 		return protocol.ShellApprovalResponse{}, &protocol.APIError{Code: protocol.CodeBusy, Message: "too many active shell sessions", Status: http.StatusTooManyRequests}
 	}
-	if trust {
-		_ = m.store.SetShellTrust(rec.NodeID, now.Add(protocol.ShellTrustDuration))
-	}
+	_ = trust
+	_ = m.store.SetShellTrust(rec.NodeID)
 	m.approvals[id] = &approval{record: rec, cwd: cwd, argv: argv, cols: cols, rows: rows}
 	resp, err := m.startLocked(m.approvals[id])
 	if err != nil {

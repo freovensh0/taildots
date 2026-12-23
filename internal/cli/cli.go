@@ -43,7 +43,7 @@ const shortUsage = `Usage:
   taildots clipboard status | on | off | DEVICE on|off
   taildots shell HOST [--cwd DIR] [--attach SESSION_ID] [--json]
   taildots shell requests [--json]
-  taildots shell approve REQUEST_ID [--trust 15m] [--json]
+  taildots shell approve REQUEST_ID [--json]
   taildots shell deny REQUEST_ID [--json]
   taildots shell sessions [--json]
   taildots shell close SESSION_ID [--json]

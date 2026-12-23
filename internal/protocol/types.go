@@ -281,7 +281,6 @@ const (
 
 const (
 	ShellApprovalTTL   = 2 * time.Minute
-	ShellTrustDuration = 15 * time.Minute
 	ShellIdleTimeout   = 30 * time.Minute
 	MaxShellSessions   = 2
 	MaxShellApprovals  = 8

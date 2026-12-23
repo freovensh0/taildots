@@ -73,25 +73,17 @@ func cmdShellRequests(ctx context.Context, args []string, stdout io.Writer) erro
 }
 
 func cmdShellApprove(ctx context.Context, args []string, stdout io.Writer) error {
-	p, err := parseFlags(args, []string{"trust"}, []string{"json"})
+	p, err := parseFlags(args, nil, []string{"json"})
 	if err != nil {
 		return usagef("%v", err)
 	}
 	if len(p.Positionals) != 1 {
 		return usagef("shell approve requires a request id")
 	}
-	trust := false
-	if p.has("trust") {
-		d, err := time.ParseDuration(p.value("trust"))
-		if err != nil || d <= 0 || d > protocol.ShellTrustDuration {
-			return usagef("--trust must be a duration up to 15m")
-		}
-		trust = true
-	}
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var resp protocol.ShellApprovalResponse
-	if err := localCall(callCtx, "shell_approve", map[string]any{"request_id": p.Positionals[0], "trust": trust}, &resp); err != nil {
+	if err := localCall(callCtx, "shell_approve", map[string]any{"request_id": p.Positionals[0], "trust": true}, &resp); err != nil {
 		return err
 	}
 	if p.Bools["json"] {

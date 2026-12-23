@@ -311,7 +311,7 @@ func (m Model) renderShell() []string {
 		target := devices[m.shellDeviceIdx]
 		lines = append(lines, fmt.Sprintf("  Shell target: < %s >  (%d/%d)", target.Name, m.shellDeviceIdx+1, len(devices)))
 	}
-	lines = append(lines, styleDim.Render(" Enter approve/open  t trust 15m  n deny  x close session  [/] target"))
+	lines = append(lines, styleDim.Render(" Enter approve/open  n deny  x close session  [/] target"))
 	return lines
 }
 
@@ -347,7 +347,7 @@ func (m Model) renderModal() []string {
 			"  g          edit grants for selected paired device",
 			"  c          copy received text in Inbox",
 			"  d          delete item in Inbox",
-			"  5          Shell tab: y approve, t trust 15m, n deny, x close, Enter open",
+			"  5          Shell tab: y approve, n deny, x close, Enter open",
 			"  ?          toggle this help",
 			"  q          quit",
 			"",
@@ -364,7 +364,7 @@ func (m Model) renderModal() []string {
 			fmt.Sprintf("  Command: %s", orDefault(shellRequestDetail(req), "interactive shell")),
 			fmt.Sprintf("  Expires: %s", req.ExpiresAt.Format("15:04:05")),
 			"",
-			styleDim.Render("  y approve once   t trust 15m   n deny   Esc deny"),
+			styleDim.Render("  y approve   n deny   Esc deny"),
 		}
 	case modalPair:
 		lines := []string{

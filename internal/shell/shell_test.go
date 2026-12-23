@@ -375,9 +375,9 @@ func TestTrustAutoApprovesAndRevokeClears(t *testing.T) {
 	if first.Status != protocol.ShellStatusApproved {
 		t.Fatalf("first = %+v", first)
 	}
-	until, trusted, err := st.GetShellTrust("peer-1", time.Now())
-	if err != nil || !trusted || until.Before(time.Now().Add(14*time.Minute)) {
-		t.Fatalf("trust = %v %v %v", until, trusted, err)
+	trusted, err := st.GetShellTrust("peer-1", time.Now())
+	if err != nil || !trusted {
+		t.Fatalf("trust = %v %v", trusted, err)
 	}
 	second, err := m.Request(dev, protocol.ShellRequestPayload{Kind: protocol.ShellKindSession})
 	if err != nil {
@@ -387,7 +387,7 @@ func TestTrustAutoApprovesAndRevokeClears(t *testing.T) {
 		t.Fatalf("trusted request = %+v", second)
 	}
 	m.ClosePeer("peer-1")
-	if _, trusted, _ := st.GetShellTrust("peer-1", time.Now()); trusted {
+	if trusted, _ := st.GetShellTrust("peer-1", time.Now()); trusted {
 		t.Fatal("trust survived ClosePeer")
 	}
 	if _, ok := m.SessionInfo(second.SessionID); ok {

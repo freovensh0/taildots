@@ -718,25 +718,25 @@ func (s *Store) ExpireShellApprovals(now time.Time) error {
 	return err
 }
 
-func (s *Store) SetShellTrust(nodeID string, until time.Time) error {
-	_, err := s.db.Exec(`INSERT INTO shell_trust(node_id,until) VALUES(?,?) ON CONFLICT(node_id) DO UPDATE SET until=excluded.until`, nodeID, until.Unix())
+func (s *Store) SetShellTrust(nodeID string) error {
+	_, err := s.db.Exec(`INSERT INTO shell_trust(node_id,until) VALUES(?,0) ON CONFLICT(node_id) DO UPDATE SET until=0`, nodeID)
 	return err
 }
 
-func (s *Store) GetShellTrust(nodeID string, now time.Time) (time.Time, bool, error) {
+func (s *Store) GetShellTrust(nodeID string, now time.Time) (bool, error) {
 	var until int64
 	err := s.db.QueryRow(`SELECT until FROM shell_trust WHERE node_id=?`, nodeID).Scan(&until)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return time.Time{}, false, err
+		return false, err
 	}
-	if until <= now.Unix() {
+	if until > 0 && until <= now.Unix() {
 		_, _ = s.db.Exec(`DELETE FROM shell_trust WHERE node_id=?`, nodeID)
-		return time.Time{}, false, nil
+		return false, nil
 	}
-	return time.Unix(until, 0), true, nil
+	return true, nil
 }
 
 func (s *Store) ClearShellTrust(nodeID string) error {

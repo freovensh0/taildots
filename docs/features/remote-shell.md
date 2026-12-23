@@ -10,7 +10,7 @@ status: In progress
 
 Provide the built-in remote shell server inside the existing taildots daemon so a paired,
 shell-granted device can request a PTY session or run a single command on this machine,
-with per-request local approval and a time-limited device trust option.
+with a one-time local approval per paired device that is remembered until shell access is revoked.
 
 Out of scope: root or privilege escalation, running commands without an approved shell
 grant, shell access from unpaired devices, persistent session restore after daemon
@@ -27,13 +27,13 @@ support, and Android acting as a shell server (Android is a client only in v0.2.
 - Every new request (interactive session or exec command) requires the `shell` grant on
   the requesting paired device plus a local approval. Default grants stay send on,
   clipboard off, shell off.
-- Approval options: approve once, deny, or trust the requesting device for 15 minutes
-  (`device_15m`); trust is stored with an expiry and lets further requests from that
-  device skip the prompt until it expires. Trust can be revoked with `grants --shell off`
-  or by denying/clearing trust.
+- Approval is asked once per paired device: approving stores a persistent shell trust
+  for that device, so later sessions or commands from the same device start without
+  another prompt. Denying rejects the request; trust is cleared when the `shell` grant
+  is turned off, the device is unpaired, or the user denies/clears trust explicitly.
 - Approval requests are stored in SQLite (`shell_approvals`, schema migration) with
   statuses pending, approved, denied, expired, cancelled; pending requests expire after
-  2 minutes. Trust lives in `shell_trust(node_id, until)`.
+  2 minutes. Persistent trust lives in `shell_trust(node_id)`.
 - Runtime sessions live in memory only; a daemon restart closes them and expires pending
   approvals. No output, command text or clipboard content is stored or logged.
 - Limits: at most 2 active shell sessions (PTY or exec) per server, at most 8 pending
@@ -51,7 +51,7 @@ support, and Android acting as a shell server (Android is a client only in v0.2.
   timeout; closing the session or shell exit ends it. Exec sessions end when the process
   exits or is cancelled.
 - Local control API and Android bridge expose: list incoming shell approvals, approve
-  (once or trust 15m), deny, list active sessions, close a session, open an attach stream
+  once (persisting trust), deny, list active sessions, close a session, open an attach stream
   to a peer session, read/write/resize/close that stream, and run an exec request for the
   Android terminal client. Bridge methods use JSON state and base64/byte chunks for PTY
   I/O.
@@ -67,7 +67,8 @@ support, and Android acting as a shell server (Android is a client only in v0.2.
   (`taildots shell requests`, Shell tab approval modal); approving starts the PTY or exec
   process and notifies the requester.
 - Incoming approval on Android: notification with Approve/Deny actions plus approval
-  dialog in the Terminal tab showing device, kind, cwd and argv; trust option available.
+  dialog in the Terminal tab showing device, kind, cwd and argv; approving remembers the
+  device until shell access is revoked.
 - Approval states: pending, approved, denied, expired, cancelled, failed.
 - Session states: pending approval, starting, attached, detached, exited, closed, failed.
 - Exec states: pending approval, running, completed with exit code, timed out, cancelled,
@@ -116,14 +117,15 @@ support, and Android acting as a shell server (Android is a client only in v0.2.
 
 ## Done criteria
 
-- [ ] Unit tests cover approval lifecycle (once, trust 15m, deny, expiry, cancel),
-      grant and unpaired enforcement, session limit and pending limit, cwd validation,
-      session token hashing and reattach rules.
+- [ ] Unit tests cover approval lifecycle (persistent trust, deny, expiry, cancel),
+      trust cleared on revoke/unpair, grant and unpaired enforcement, session limit and
+      pending limit, cwd validation, session token hashing and reattach rules.
 - [ ] Integration tests with a mock tailnet node cover request, approval, WebSocket
       attach, stdin/stdout/resize/exit frames, exec stdout/stderr separation and exit
       codes, timeout/cancel, reattach and cleanup on daemon stop.
 - [ ] Tests confirm logs and notifications never include command text, output or tokens.
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual two-device test on the real tailnet: shell approval once and 15m trust,
-      deny and expiry, interactive PTY session with resize and reattach, exec with
-      separate streams and exit codes, grant revocation mid-session and daemon restart.
+- [ ] Manual two-device test on the real tailnet: shell approval remembered across
+      requests, deny and expiry, interactive PTY session with resize and reattach, exec
+      with separate streams and exit codes, grant revocation mid-session and daemon
+      restart.

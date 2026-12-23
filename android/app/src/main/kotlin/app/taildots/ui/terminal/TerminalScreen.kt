@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +42,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.taildots.core.IncomingShellApproval
@@ -174,14 +178,8 @@ fun TerminalScreen(
                     testTag = "shell_approval_deny",
                 )
                 PillButton(
-                    text = "Trust 15m",
+                    text = "Approve",
                     onClick = { onApproveApproval(approval.approvalId, true) },
-                    enabled = !state.approvalBusy,
-                    testTag = "shell_approval_trust",
-                )
-                PillButton(
-                    text = "Approve once",
-                    onClick = { onApproveApproval(approval.approvalId, false) },
                     enabled = !state.approvalBusy,
                     style = PillStyle.Active,
                     testTag = "shell_approval_approve",
@@ -211,7 +209,7 @@ fun TerminalScreen(
                     modifier = Modifier.testTag("shell_approval_detail"),
                 )
                 Text(
-                    text = "Approving lets this paired device run commands on this phone's taildots core only if the shell grant is on.",
+                    text = "Approving remembers this device until its shell grant is turned off or it is unpaired.",
                     style = TaildotsStyles.bodySmall,
                     color = colors.muted,
                 )
@@ -282,8 +280,7 @@ private fun TerminalHome(
                     approval = approval,
                     busy = state.approvalBusy,
                     onReview = { onReviewApproval(approval) },
-                    onApprove = { onApproveApproval(approval.approvalId, false) },
-                    onTrust = { onApproveApproval(approval.approvalId, true) },
+                    onApprove = { onApproveApproval(approval.approvalId, true) },
                     onDeny = { onDenyApproval(approval.approvalId) },
                 )
                 Spacer(Modifier.height(8.dp))
@@ -382,7 +379,6 @@ private fun ApprovalRow(
     busy: Boolean,
     onReview: () -> Unit,
     onApprove: () -> Unit,
-    onTrust: () -> Unit,
     onDeny: () -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
@@ -415,12 +411,6 @@ private fun ApprovalRow(
                 enabled = !busy,
                 style = PillStyle.Signal,
                 testTag = "shell_approval_row_deny_${approval.approvalId}",
-            )
-            PillButton(
-                text = "Trust 15m",
-                onClick = onTrust,
-                enabled = !busy,
-                testTag = "shell_approval_row_trust_${approval.approvalId}",
             )
             PillButton(
                 text = "Approve",
@@ -563,12 +553,14 @@ private fun ActiveTerminal(
             TerminalInput(
                 ctrlArmed = ctrlArmed,
                 onToggleCtrl = { ctrlArmed = !ctrlArmed },
-                onText = { text ->
+                onSend = { text ->
                     if (ctrlArmed && text.isNotEmpty()) {
                         latestOnCtrl(text.first())
                         ctrlArmed = false
+                    } else if (text.isNotEmpty()) {
+                        latestOnInput(text + "\r")
                     } else {
-                        latestOnInput(text)
+                        onKey(TerminalKey.Enter)
                     }
                 },
                 onKey = { key ->
@@ -584,11 +576,16 @@ private fun ActiveTerminal(
 private fun TerminalInput(
     ctrlArmed: Boolean,
     onToggleCtrl: () -> Unit,
-    onText: (String) -> Unit,
+    onSend: (String) -> Unit,
     onKey: (TerminalKey) -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
     var fieldValue by remember { mutableStateOf("") }
+    val submit = {
+        val text = fieldValue
+        fieldValue = ""
+        onSend(text)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -603,13 +600,16 @@ private fun TerminalInput(
         ) {
             BasicTextField(
                 value = fieldValue,
-                onValueChange = { value ->
-                    fieldValue = ""
-                    if (value.isNotEmpty()) {
-                        if (value == "\n") onKey(TerminalKey.Enter) else onText(value)
-                    }
-                },
+                onValueChange = { fieldValue = it.replace("\n", "") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Ascii,
+                    imeAction = ImeAction.Send,
+                ),
+                keyboardActions = KeyboardActions(onSend = { submit() }),
                 textStyle = TaildotsStyles.mono.copy(color = colors.text),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.text),
                 modifier = Modifier
                     .weight(1f)
                     .background(colors.field, RoundedCornerShape(50))
@@ -617,7 +617,7 @@ private fun TerminalInput(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("terminal_input"),
                 decorationBox = { inner ->
-                    Box {
+                    Box(contentAlignment = Alignment.CenterStart) {
                         if (fieldValue.isEmpty()) {
                             Text(
                                 text = if (ctrlArmed) "Ctrl + next key…" else "Type a command",
@@ -629,7 +629,7 @@ private fun TerminalInput(
                     }
                 },
             )
-            KeyPill("Enter", onClick = { onKey(TerminalKey.Enter) }, testTag = "terminal_key_enter")
+            KeyPill("Send", onClick = { submit() }, testTag = "terminal_key_enter")
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -122,7 +122,7 @@ class TerminalViewModel(
                         approvalBusy = false,
                         dialogApproval = current.dialogApproval?.takeUnless { it.approvalId == requestId },
                         approvals = current.approvals.filterNot { it.approvalId == requestId },
-                        message = if (trust) "Shell access trusted for 15 minutes." else "Shell request approved.",
+                        message = "Shell request approved. This device will not ask again until shell access is revoked.",
                     )
                 }
                 refresh(manual = true)

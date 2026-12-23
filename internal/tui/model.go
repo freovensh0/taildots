@@ -580,11 +580,6 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, actionCmd("Approved shell request", func(ctx context.Context) error {
 				return m.backend.ApproveShell(ctx, req.ApprovalID, false)
 			})
-		case "t":
-			m.modal = modalNone
-			return m, actionCmd("Approved shell request for 15m", func(ctx context.Context) error {
-				return m.backend.ApproveShell(ctx, req.ApprovalID, true)
-			})
 		case "n", "esc":
 			m.modal = modalNone
 			return m, actionCmd("Denied shell request", func(ctx context.Context) error {
