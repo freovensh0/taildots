@@ -21,7 +21,9 @@ class CoreController(
 
     enum class Owner {
         Service,
+        ServiceKeepAlive,
         App,
+        Login,
     }
 
     private val mutex = Mutex()

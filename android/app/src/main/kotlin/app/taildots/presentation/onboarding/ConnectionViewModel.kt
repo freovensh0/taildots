@@ -11,7 +11,10 @@ import app.taildots.core.Validators
 import app.taildots.data.repository.SettingsRepository
 import app.taildots.data.repository.TailnetRepository
 import app.taildots.platform.BackgroundServiceController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,12 +64,17 @@ class ConnectionViewModel(
     private var deviceNameEdited = false
     private var openedAuthUrl: String? = null
     private var serviceStartRequested = false
+    private var serviceKeepAlive = false
     private var loginTimeoutJob: Job? = null
+    private var loginKeepAlive = false
 
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
-                if (!settings.serviceEnabled) serviceStartRequested = false
+                if (!settings.serviceEnabled) {
+                    serviceStartRequested = false
+                    releaseServiceKeepAlive()
+                }
                 _state.update { current ->
                     current.copy(
                         serviceEnabled = settings.serviceEnabled,
@@ -124,10 +132,12 @@ class ConnectionViewModel(
         }
         startLoginTimeout(browser = true)
         viewModelScope.launch {
+            acquireLoginKeepAlive()
             repository.login("")
                 .onSuccess { status -> handleLoginStatus(status, renameTo = current.deviceName, browser = true) }
                 .onFailure { error ->
                     clearLoginTimeout()
+                    releaseLoginKeepAlive()
                     _state.update {
                         it.copy(
                             browserBusy = false,
@@ -164,10 +174,12 @@ class ConnectionViewModel(
         }
         startLoginTimeout(browser = false)
         viewModelScope.launch {
+            acquireLoginKeepAlive()
             repository.login(key)
                 .onSuccess { status -> handleLoginStatus(status, renameTo = current.deviceName, browser = false) }
                 .onFailure { error ->
                     clearLoginTimeout()
+                    releaseLoginKeepAlive()
                     val message = CoreErrors.loginMessage(error)
                     _state.update {
                         it.copy(
@@ -197,6 +209,7 @@ class ConnectionViewModel(
     fun onBrowserOpenFailed(message: String) {
         clearLoginTimeout()
         _state.update { it.copy(browserBusy = false, error = message, authUrl = null) }
+        viewModelScope.launch { releaseLoginKeepAlive() }
     }
 
     fun refresh() {
@@ -220,6 +233,7 @@ class ConnectionViewModel(
             delay(loginTimeoutMs)
             val current = _state.value
             if (browser && current.browserBusy) {
+                releaseLoginKeepAlive()
                 _state.update {
                     it.copy(
                         browserBusy = false,
@@ -228,6 +242,7 @@ class ConnectionViewModel(
                     )
                 }
             } else if (!browser && current.keyBusy) {
+                releaseLoginKeepAlive()
                 val message = "Sign-in timed out. Check the connection and try again."
                 _state.update {
                     it.copy(
@@ -339,19 +354,63 @@ class ConnectionViewModel(
             }
             maybeStartService()
         }
+        releaseLoginKeepAlive()
     }
 
     private suspend fun maybeStartService() {
         val settings = settingsRepository.current()
         val current = _state.value
         if (settings.serviceEnabled && current.status?.hasDevice == true) {
+            if (!serviceKeepAlive) {
+                serviceKeepAlive = coreController.acquire(CoreController.Owner.ServiceKeepAlive).isSuccess
+            }
             if (!serviceStartRequested) {
                 serviceStartRequested = true
-                serviceController.start()
+                if (!serviceKeepAlive || !serviceController.start()) {
+                    serviceStartRequested = false
+                    releaseServiceKeepAlive()
+                }
             }
         } else if (!settings.serviceEnabled) {
             serviceStartRequested = false
+            releaseServiceKeepAlive()
         }
+    }
+
+    private suspend fun releaseServiceKeepAlive() {
+        if (!serviceKeepAlive) return
+        serviceKeepAlive = false
+        runCatching { coreController.release(CoreController.Owner.ServiceKeepAlive) }
+    }
+
+    private suspend fun acquireLoginKeepAlive() {
+        if (loginKeepAlive) return
+        val result = coreController.acquire(CoreController.Owner.Login)
+        if (result.isSuccess) {
+            loginKeepAlive = true
+        } else {
+            runCatching { coreController.release(CoreController.Owner.Login) }
+        }
+    }
+
+    private suspend fun releaseLoginKeepAlive() {
+        if (!loginKeepAlive) return
+        loginKeepAlive = false
+        runCatching { coreController.release(CoreController.Owner.Login) }
+    }
+
+    override fun onCleared() {
+        val releaseLogin = loginKeepAlive
+        val releaseService = serviceKeepAlive
+        loginKeepAlive = false
+        serviceKeepAlive = false
+        if (releaseLogin || releaseService) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                if (releaseLogin) runCatching { coreController.release(CoreController.Owner.Login) }
+                if (releaseService) runCatching { coreController.release(CoreController.Owner.ServiceKeepAlive) }
+            }
+        }
+        super.onCleared()
     }
 
     private suspend fun refreshStatus() {

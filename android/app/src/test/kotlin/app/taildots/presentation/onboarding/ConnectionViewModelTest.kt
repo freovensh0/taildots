@@ -17,6 +17,8 @@ import app.taildots.testing.MainDispatcherRule
 import app.taildots.testing.status
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +55,15 @@ class ConnectionViewModelTest {
 
         private fun mainDispatcher(scheduler: kotlinx.coroutines.test.TestCoroutineScheduler) =
             kotlinx.coroutines.test.StandardTestDispatcher(scheduler)
+    }
+
+    private fun <T> runOnMain(fixture: Fixture, block: suspend () -> T): T {
+        var result: Result<T>? = null
+        CoroutineScope(mainRule.dispatcher).launch {
+            result = runCatching { block() }
+        }
+        mainRule.runCurrent()
+        return result!!.getOrThrow()
     }
 
     private fun createViewModel(
@@ -190,7 +201,7 @@ class ConnectionViewModelTest {
 
     @Test
     fun authKeyLoginRenamesDeviceAndStartsService() = runTest(mainRule.bodyDispatcher) {
-        val fixture = Fixture(testScheduler, AppSettings(serviceEnabled = true))
+        val fixture = Fixture(mainRule.scheduler, AppSettings(serviceEnabled = true))
         fixture.repository.statusHandler = {
             Result.success(status(state = "needs_login", deviceId = null))
         }
@@ -395,6 +406,72 @@ class ConnectionViewModelTest {
         assertEquals("Could not open the browser. Try again.", vm.state.value.error)
         assertFalse(vm.state.value.browserBusy)
         assertNull(vm.state.value.authUrl)
+    }
+
+    @Test
+    fun browserLoginKeepsCoreAliveWhileBrowserIsOpen() = runTest(mainRule.bodyDispatcher) {
+        val fixture = Fixture(mainRule.scheduler)
+        fixture.repository.statusHandler = {
+            Result.success(status(state = "needs_login", deviceId = null))
+        }
+        fixture.repository.loginHandler = {
+            Result.success(status(state = "needs_login", authUrl = "https://login.example/a"))
+        }
+        val acquired = runOnMain(fixture) { fixture.coreController.acquire(CoreController.Owner.App) }
+        assertTrue(acquired.isSuccess)
+        val vm = createViewModel(fixture)
+        mainRule.runCurrent()
+
+        vm.onDeviceNameChange("phone")
+        vm.startBrowserLogin()
+        mainRule.runCurrent()
+        assertEquals("https://login.example/a", vm.state.value.authUrl)
+        assertEquals(1, fixture.bridgeFactory.bridge.started)
+
+        val released = runOnMain(fixture) { fixture.coreController.release(CoreController.Owner.App) }
+        assertTrue(released.isSuccess)
+        assertEquals(0, fixture.bridgeFactory.bridge.stopped)
+        assertNotNull(fixture.coreController.current())
+
+        fixture.repository.statusHandler = {
+            Result.success(status(state = "running", deviceId = "self-1", deviceName = "phone"))
+        }
+        vm.refresh()
+        mainRule.runCurrent()
+        assertFalse(vm.state.value.browserBusy)
+        assertFalse(vm.state.value.showOnboarding)
+        assertEquals(1, fixture.serviceController.starts)
+        assertEquals(0, fixture.bridgeFactory.bridge.stopped)
+        assertNotNull(fixture.coreController.current())
+
+        fixture.settingsRepository.mutable.value = AppSettings(serviceEnabled = false)
+        mainRule.runCurrent()
+        assertEquals(1, fixture.bridgeFactory.bridge.stopped)
+        assertNull(fixture.coreController.current())
+    }
+
+    @Test
+    fun serviceStartFailureReleasesOwnerAndRetriesOnRefresh() = runTest(mainRule.bodyDispatcher) {
+        val fixture = Fixture(mainRule.scheduler)
+        fixture.serviceController.startResult = false
+        fixture.repository.statusHandler = {
+            Result.success(status(state = "running", deviceId = "self-1", deviceName = "phone"))
+        }
+        val vm = createViewModel(fixture)
+        mainRule.runCurrent()
+
+        assertEquals(1, fixture.serviceController.starts)
+        assertNull(fixture.coreController.current())
+        assertEquals(1, fixture.bridgeFactory.bridge.started)
+        assertEquals(1, fixture.bridgeFactory.bridge.stopped)
+
+        fixture.serviceController.startResult = true
+        vm.refresh()
+        mainRule.runCurrent()
+
+        assertEquals(2, fixture.serviceController.starts)
+        assertEquals(2, fixture.bridgeFactory.bridge.started)
+        assertNotNull(fixture.coreController.current())
     }
 
     @Test

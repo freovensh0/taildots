@@ -11,13 +11,13 @@ import app.taildots.BuildConfig
 import app.taildots.service.TaildotsService
 
 interface BackgroundServiceController {
-    fun start()
+    fun start(): Boolean
     fun stop()
 }
 
 class AndroidBackgroundServiceController(context: Context) : BackgroundServiceController {
     private val appContext = context.applicationContext
-    override fun start() = TaildotsService.start(appContext)
+    override fun start(): Boolean = runCatching { TaildotsService.start(appContext) }.isSuccess
     override fun stop() = TaildotsService.stop(appContext)
 }
 

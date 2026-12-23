@@ -210,8 +210,10 @@ class FakeSettingsRepository(initial: AppSettings = AppSettings()) : SettingsRep
 class FakeBackgroundServiceController : BackgroundServiceController {
     var starts = 0
     var stops = 0
-    override fun start() {
+    var startResult = true
+    override fun start(): Boolean {
         starts += 1
+        return startResult
     }
 
     override fun stop() {

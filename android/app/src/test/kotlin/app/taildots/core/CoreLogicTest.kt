@@ -445,6 +445,28 @@ class CoreControllerTest {
     }
 
     @Test
+    fun loginOwnerKeepsCoreRunningUntilReleased() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val factory = FakeCoreBridgeFactory()
+        val controller = CoreController(factory, FakeCoreFileSink(), environment(), dispatcher)
+
+        assertTrue(controller.acquire(CoreController.Owner.App).isSuccess)
+        assertTrue(controller.acquire(CoreController.Owner.Login).isSuccess)
+        assertTrue(controller.acquire(CoreController.Owner.ServiceKeepAlive).isSuccess)
+        assertTrue(controller.release(CoreController.Owner.App).isSuccess)
+        assertEquals(0, factory.bridge.stopped)
+        assertNotNull(controller.current())
+
+        assertTrue(controller.release(CoreController.Owner.Login).isSuccess)
+        assertEquals(0, factory.bridge.stopped)
+        assertNotNull(controller.current())
+
+        assertTrue(controller.release(CoreController.Owner.ServiceKeepAlive).isSuccess)
+        assertEquals(1, factory.bridge.stopped)
+        assertNull(controller.current())
+    }
+
+    @Test
     fun startFailureSetsStartErrorAndCanRetry() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val bridge = FakeCoreBridge().apply { startError = IllegalStateException("socket denied") }
