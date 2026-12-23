@@ -39,6 +39,7 @@ import app.taildots.presentation.inbox.InboxViewModel
 import app.taildots.presentation.onboarding.ConnectionViewModel
 import app.taildots.presentation.send.SendViewModel
 import app.taildots.presentation.settings.SettingsViewModel
+import app.taildots.presentation.terminal.TerminalViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -92,4 +93,5 @@ val appModule: Module = module {
     viewModel { SendViewModel(get(), get(), get(), get()) }
     viewModel { InboxViewModel(get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { TerminalViewModel(get()) }
 }

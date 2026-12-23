@@ -18,7 +18,7 @@ var (
 	styleSelected = lipgloss.NewStyle().Reverse(true)
 )
 
-var tabNames = []string{"DEVICES", "INBOX", "CLIPBOARD", "SETTINGS"}
+var tabNames = []string{"DEVICES", "INBOX", "CLIPBOARD", "SETTINGS", "SHELL"}
 
 func (m Model) View() string {
 	if m.width < 80 || m.height < 24 {
@@ -57,6 +57,8 @@ func (m Model) View() string {
 			body = m.renderClipboard()
 		case TabSettings:
 			body = m.renderSettings()
+		case TabShell:
+			body = m.renderShell()
 		}
 	}
 	if len(body) > bodyHeight {
@@ -265,13 +267,78 @@ func (m Model) renderSettings() []string {
 	return lines
 }
 
+func (m Model) renderShell() []string {
+	lines := []string{styleBold.Render(" SHELL") + "  remote shell approvals and active sessions"}
+	rows := len(m.snap.ShellApprovals) + len(m.snap.ShellSessions)
+	idx := 0
+	if len(m.snap.ShellApprovals) > 0 {
+		lines = append(lines, styleBold.Render(" Pending approvals"))
+		for _, a := range m.snap.ShellApprovals {
+			row := "  " + fitName(a.Name, 16) + "  " + a.Kind + "  " + shellRequestDetail(a)
+			row = fitLine(row, m.width-1)
+			if idx == m.shellIndex {
+				lines = append(lines, styleSelected.Render(row))
+			} else {
+				lines = append(lines, row)
+			}
+			idx++
+		}
+	}
+	if len(m.snap.ShellSessions) > 0 {
+		lines = append(lines, styleBold.Render(" Active sessions"))
+		for _, s := range m.snap.ShellSessions {
+			row := "  " + shortSessionID(s.SessionID) + "  " + fitName(s.PeerName, 16) + "  " + s.Kind + "  " + s.Status
+			if len(s.Argv) > 0 {
+				row += "  " + strings.Join(s.Argv, " ")
+			}
+			row = fitLine(row, m.width-1)
+			if idx == m.shellIndex {
+				lines = append(lines, styleSelected.Render(row))
+			} else {
+				lines = append(lines, row)
+			}
+			idx++
+		}
+	}
+	if rows == 0 {
+		lines = append(lines, "", "  No pending shell approvals or active sessions.")
+	}
+	lines = append(lines, "")
+	devices := m.shellGrantedDevices()
+	if len(devices) == 0 {
+		lines = append(lines, "  No paired device with the shell grant.")
+	} else {
+		target := devices[m.shellDeviceIdx]
+		lines = append(lines, fmt.Sprintf("  Shell target: < %s >  (%d/%d)", target.Name, m.shellDeviceIdx+1, len(devices)))
+	}
+	lines = append(lines, styleDim.Render(" Enter approve/open  t trust 15m  n deny  x close session  [/] target"))
+	return lines
+}
+
+func shellRequestDetail(a protocol.IncomingShellApproval) string {
+	if len(a.Argv) > 0 {
+		return strings.Join(a.Argv, " ")
+	}
+	if a.Cwd != "" {
+		return a.Cwd
+	}
+	return "interactive"
+}
+
+func shortSessionID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
 func (m Model) renderModal() []string {
 	switch m.modal {
 	case modalHelp:
 		return []string{
 			styleBold.Render(" KEY HELP"),
 			"",
-			"  1-4        switch tabs (Devices, Inbox, Clipboard, Settings)",
+			"  1-5        switch tabs (Devices, Inbox, Clipboard, Settings, Shell)",
 			"  j/k arrows move selection",
 			"  Enter      act on selected row",
 			"  s          send text to checked/selected paired device",
@@ -280,10 +347,24 @@ func (m Model) renderModal() []string {
 			"  g          edit grants for selected paired device",
 			"  c          copy received text in Inbox",
 			"  d          delete item in Inbox",
+			"  5          Shell tab: y approve, t trust 15m, n deny, x close, Enter open",
 			"  ?          toggle this help",
 			"  q          quit",
 			"",
 			styleDim.Render(" Esc closes this panel."),
+		}
+	case modalShellApproval:
+		req := m.shellReq
+		return []string{
+			styleBold.Render(" SHELL REQUEST"),
+			"",
+			fmt.Sprintf("  From: %s (%s)", req.Name, req.NodeID),
+			fmt.Sprintf("  Kind: %s", req.Kind),
+			fmt.Sprintf("  Cwd:  %s", orDefault(req.Cwd, "home")),
+			fmt.Sprintf("  Command: %s", orDefault(shellRequestDetail(req), "interactive shell")),
+			fmt.Sprintf("  Expires: %s", req.ExpiresAt.Format("15:04:05")),
+			"",
+			styleDim.Render("  y approve once   t trust 15m   n deny   Esc deny"),
 		}
 	case modalPair:
 		lines := []string{

@@ -105,6 +105,15 @@ class MainActivity : ComponentActivity() {
                     deepLinkBus.openTab(TAB_INBOX)
                 }
             }
+            ACTION_SHELL_APPROVAL -> {
+                val requestId = intent.getStringExtra(EXTRA_SHELL_REQUEST_ID).orEmpty()
+                val approve = intent.getBooleanExtra(EXTRA_SHELL_APPROVE, false)
+                consumeIntent(intent)
+                if (requestId.isNotEmpty()) {
+                    deepLinkBus.openTab(TAB_TERMINAL)
+                    deepLinkBus.shellDecision(requestId, approve)
+                }
+            }
         }
     }
 
@@ -114,17 +123,23 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_CLIPBOARD_TEXT)
         intent.removeExtra(Intent.EXTRA_TEXT)
         intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.removeExtra(EXTRA_SHELL_REQUEST_ID)
+        intent.removeExtra(EXTRA_SHELL_APPROVE)
     }
 
     companion object {
         const val ACTION_OPEN_TAB = "app.taildots.action.OPEN_TAB"
         const val ACTION_COPY_CLIPBOARD = "app.taildots.action.COPY_CLIPBOARD"
+        const val ACTION_SHELL_APPROVAL = "app.taildots.action.SHELL_APPROVAL"
         const val EXTRA_TAB = "tab"
         const val EXTRA_CLIPBOARD_TEXT = "clipboard_text"
+        const val EXTRA_SHELL_REQUEST_ID = "shell_request_id"
+        const val EXTRA_SHELL_APPROVE = "shell_approve"
 
         const val TAB_DEVICES = "devices"
         const val TAB_SEND = "send"
         const val TAB_INBOX = "inbox"
         const val TAB_SETTINGS = "settings"
+        const val TAB_TERMINAL = "terminal"
     }
 }

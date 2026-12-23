@@ -14,17 +14,20 @@ import app.taildots.MainActivity
 import app.taildots.R
 import app.taildots.core.InboxItem
 import app.taildots.core.IncomingPairRequest
+import app.taildots.core.IncomingShellApproval
 
 object NotificationChannels {
     const val SERVICE = "taildots_service"
     const val INBOX = "taildots_inbox"
     const val PAIRING = "taildots_pairing"
     const val CLIPBOARD = "taildots_clipboard"
+    const val SHELL = "taildots_shell"
 
     const val SERVICE_NOTIFICATION_ID = 1001
     const val CLIPBOARD_NOTIFICATION_ID = 1002
     const val INBOX_NOTIFICATION_BASE = 3000
     const val PAIRING_NOTIFICATION_BASE = 2000
+    const val SHELL_NOTIFICATION_BASE = 4000
 
     fun ensure(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -45,7 +48,11 @@ object NotificationChannels {
             description = "Alerts for clipboard text received while in the background"
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
-        manager.createNotificationChannels(listOf(service, inbox, pairing, clipboard))
+        val shell = NotificationChannel(SHELL, "Shell requests", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Alerts when a paired device requests remote shell access"
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+        manager.createNotificationChannels(listOf(service, inbox, pairing, clipboard, shell))
     }
 }
 
@@ -121,6 +128,43 @@ class TaildotsNotifier(context: Context) {
         runCatching { manager?.cancel(pairingId(requestId)) }
     }
 
+    fun notifyShellRequest(approval: IncomingShellApproval) {
+        if (!canPost()) return
+        val device = approval.name.ifBlank { "Paired device" }
+        val kindLabel = if (approval.isExec) "Run command" else "Open shell"
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val approveIntent = Intent(appContext, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_SHELL_APPROVAL
+            putExtra(MainActivity.EXTRA_SHELL_REQUEST_ID, approval.approvalId)
+            putExtra(MainActivity.EXTRA_SHELL_APPROVE, true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val denyIntent = Intent(appContext, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_SHELL_APPROVAL
+            putExtra(MainActivity.EXTRA_SHELL_REQUEST_ID, approval.approvalId)
+            putExtra(MainActivity.EXTRA_SHELL_APPROVE, false)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val approvePending = PendingIntent.getActivity(appContext, 40 + shellId(approval.approvalId), approveIntent, flags)
+        val denyPending = PendingIntent.getActivity(appContext, 50 + shellId(approval.approvalId), denyIntent, flags)
+        val notification = NotificationCompat.Builder(appContext, NotificationChannels.SHELL)
+            .setSmallIcon(R.drawable.ic_taildots_notification)
+            .setContentTitle("Shell request")
+            .setContentText("$device: $kindLabel")
+            .setContentIntent(openTabIntent(MainActivity.TAB_TERMINAL, requestCode = 41))
+            .addAction(R.drawable.ic_taildots_notification, "Deny", denyPending)
+            .addAction(R.drawable.ic_taildots_notification, "Approve", approvePending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
+        runCatching { manager?.notify(shellNotificationId(approval.approvalId), notification) }
+    }
+
+    fun cancelShellRequest(requestId: String) {
+        runCatching { manager?.cancel(shellNotificationId(requestId)) }
+    }
+
     fun notifyClipboard(text: String, sender: String) {
         if (!canPost() || text.isEmpty()) return
         val device = sender.ifBlank { "device" }
@@ -187,4 +231,9 @@ class TaildotsNotifier(context: Context) {
 
     private fun pairingId(requestId: String): Int =
         NotificationChannels.PAIRING_NOTIFICATION_BASE + (requestId.hashCode() and 0x3FF)
+
+    private fun shellId(requestId: String): Int = (requestId.hashCode() and 0x1FF)
+
+    private fun shellNotificationId(requestId: String): Int =
+        NotificationChannels.SHELL_NOTIFICATION_BASE + shellId(requestId)
 }

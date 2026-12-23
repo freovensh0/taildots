@@ -32,6 +32,9 @@ func (c *Core) runJanitor() {
 	_, _ = c.store.ExpireOutbox(now)
 	_, _ = c.store.ExpireInbox(now)
 	_ = c.store.ExpirePairRequests(now)
+	if c.shell != nil {
+		c.shell.Reap(now)
+	}
 	c.send.Receiver().CleanupTransfers(24 * time.Hour)
 }
 

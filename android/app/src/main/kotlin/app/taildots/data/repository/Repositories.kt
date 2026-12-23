@@ -7,7 +7,11 @@ import app.taildots.core.Grants
 import app.taildots.core.InboxItem
 import app.taildots.core.IncomingPairRequest
 import app.taildots.core.OutboxItem
+import app.taildots.core.IncomingShellApproval
 import app.taildots.core.PendingClipboard
+import app.taildots.core.ShellClientSession
+import app.taildots.core.ShellFrame
+import app.taildots.core.ShellSessionInfo
 import kotlinx.coroutines.flow.Flow
 
 data class AppSettings(
@@ -61,4 +65,21 @@ interface TailnetRepository {
     suspend fun clearPendingClipboard()
     suspend fun setClipboardForeground(foreground: Boolean)
     suspend fun takeClipboardWrite(): String
+
+    suspend fun incomingShellApprovals(): Result<List<IncomingShellApproval>>
+    suspend fun approveShell(requestId: String, trust: Boolean): Result<Unit>
+    suspend fun denyShell(requestId: String): Result<Unit>
+    suspend fun shellSessions(): Result<List<ShellSessionInfo>>
+    suspend fun closeShellSession(sessionId: String): Result<Unit>
+    suspend fun shellClientSessions(): Result<List<ShellClientSession>>
+    suspend fun openShell(target: String, kind: String, cols: Int, rows: Int, argv: List<String> = emptyList()): Result<ShellClientSession>
+    suspend fun attachShellExisting(target: String, sessionId: String, cols: Int, rows: Int): Result<ShellClientSession>
+    suspend fun shellClientStatus(localId: String): Result<ShellClientSession>
+    suspend fun waitShellApproval(localId: String): Result<ShellClientSession>
+    suspend fun attachShell(localId: String): Result<Unit>
+    suspend fun readShellFrame(localId: String, waitMs: Int): Result<ShellFrame>
+    suspend fun writeShell(localId: String, kind: Int, data: ByteArray): Result<Unit>
+    suspend fun resizeShell(localId: String, cols: Int, rows: Int): Result<Unit>
+    suspend fun detachShell(localId: String): Result<Unit>
+    suspend fun cancelShell(localId: String): Result<Unit>
 }

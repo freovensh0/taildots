@@ -455,3 +455,51 @@ func TestLocalOperationsGrantsSendInboxClipboard(t *testing.T) {
 		t.Fatalf("unexpected pending clipboard %q", text)
 	}
 }
+
+func TestShellLocalApprovalAndExecViaLocalCalls(t *testing.T) {
+	tc := startCore(t, nil)
+	// Directly exercise the shell manager through the local API handlers that are
+	// reachable without a real peer request.
+	var sessions []protocol.ShellSessionInfo
+	if err := localCall(t, tc, "shell_sessions", nil, &sessions); err != nil || sessions == nil {
+		t.Fatalf("shell_sessions = %+v err=%v", sessions, err)
+	}
+	var incoming []protocol.IncomingShellApproval
+	if err := localCall(t, tc, "shell_incoming", nil, &incoming); err != nil || len(incoming) != 0 {
+		t.Fatalf("shell_incoming = %+v err=%v", incoming, err)
+	}
+	var clientSessions []protocol.ShellClientSession
+	if err := localCall(t, tc, "shell_client_sessions", nil, &clientSessions); err != nil || len(clientSessions) != 0 {
+		t.Fatalf("shell_client_sessions = %+v err=%v", clientSessions, err)
+	}
+	if err := localCall(t, tc, "shell_close", map[string]string{"session_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("close missing shell session err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_approve", map[string]any{"request_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("approve missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_deny", map[string]string{"request_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("deny missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_cancel", map[string]string{"local_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("cancel missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_read", map[string]any{"local_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("read missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_write", map[string]any{"local_id": "missing", "kind": 1, "data": "AA=="}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("write missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_write", map[string]any{"local_id": "x", "kind": 1, "data": "!!!"}, nil); errCode(err) != protocol.CodeBadRequest {
+		t.Fatalf("write bad base64 err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_resize", map[string]any{"local_id": "missing", "cols": 80, "rows": 24}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("resize missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_detach", map[string]string{"local_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("detach missing err = %v", err)
+	}
+	if err := localCall(t, tc, "shell_attach", map[string]string{"local_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
+		t.Fatalf("attach missing err = %v", err)
+	}
+}

@@ -36,6 +36,22 @@ interface CoreBridge {
     fun clearPendingClipboard()
     fun setClipboardForeground(foreground: Boolean)
     fun takeClipboardWrite(): String
+    fun incomingShellApprovalsJSON(): String
+    fun approveShellJSON(requestId: String, trust: Boolean): String
+    fun denyShell(requestId: String)
+    fun shellSessionsJSON(): String
+    fun closeShellSession(sessionId: String)
+    fun shellClientSessionsJSON(): String
+    fun openShellJSON(target: String, kind: String, cwd: String, cols: Long, rows: Long, argvJson: String): String
+    fun attachShellExistingJSON(target: String, sessionId: String, cols: Long, rows: Long): String
+    fun shellClientStatusJSON(localId: String): String
+    fun waitShellApprovalJSON(localId: String): String
+    fun attachShellJSON(localId: String): String
+    fun readShellFrameJSON(localId: String, waitMs: Long): String
+    fun writeShell(localId: String, kind: Long, base64Data: String)
+    fun resizeShell(localId: String, cols: Long, rows: Long)
+    fun detachShell(localId: String)
+    fun cancelShell(localId: String)
 }
 
 fun interface CoreFileSink {
@@ -104,4 +120,22 @@ class GoCoreBridge(private val delegate: Bridge_) : CoreBridge {
     override fun clearPendingClipboard() = delegate.clearPendingClipboard()
     override fun setClipboardForeground(foreground: Boolean) = delegate.setClipboardForeground(foreground)
     override fun takeClipboardWrite(): String = delegate.takeClipboardWrite()
+    override fun incomingShellApprovalsJSON(): String = delegate.incomingShellApprovalsJSON()
+    override fun approveShellJSON(requestId: String, trust: Boolean): String = delegate.approveShellJSON(requestId, trust)
+    override fun denyShell(requestId: String) = delegate.denyShell(requestId)
+    override fun shellSessionsJSON(): String = delegate.shellSessionsJSON()
+    override fun closeShellSession(sessionId: String) = delegate.closeShellSession(sessionId)
+    override fun shellClientSessionsJSON(): String = delegate.shellClientSessionsJSON()
+    override fun openShellJSON(target: String, kind: String, cwd: String, cols: Long, rows: Long, argvJson: String): String =
+        delegate.openShellJSON(target, kind, cwd, cols, rows, argvJson)
+    override fun attachShellExistingJSON(target: String, sessionId: String, cols: Long, rows: Long): String =
+        delegate.attachShellExistingJSON(target, sessionId, cols, rows)
+    override fun shellClientStatusJSON(localId: String): String = delegate.shellClientStatusJSON(localId)
+    override fun waitShellApprovalJSON(localId: String): String = delegate.waitShellApprovalJSON(localId)
+    override fun attachShellJSON(localId: String): String = delegate.attachShellJSON(localId)
+    override fun readShellFrameJSON(localId: String, waitMs: Long): String = delegate.readShellFrameJSON(localId, waitMs)
+    override fun writeShell(localId: String, kind: Long, base64Data: String) = delegate.writeShell(localId, kind, base64Data)
+    override fun resizeShell(localId: String, cols: Long, rows: Long) = delegate.resizeShell(localId, cols, rows)
+    override fun detachShell(localId: String) = delegate.detachShell(localId)
+    override fun cancelShell(localId: String) = delegate.cancelShell(localId)
 }

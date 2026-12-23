@@ -79,6 +79,18 @@ func (f *fakeBackend) SetClipboardDevice(ctx context.Context, device string, ena
 	f.record("clip-device", append([]string{device}, boolStrings(enabled)...)...)
 	return f.actionErr
 }
+func (f *fakeBackend) ApproveShell(ctx context.Context, requestID string, trust bool) error {
+	f.record("shell-approve", append([]string{requestID}, boolStrings(trust)...)...)
+	return f.actionErr
+}
+func (f *fakeBackend) DenyShell(ctx context.Context, requestID string) error {
+	f.record("shell-deny", requestID)
+	return f.actionErr
+}
+func (f *fakeBackend) CloseShellSession(ctx context.Context, sessionID string) error {
+	f.record("shell-close", sessionID)
+	return f.actionErr
+}
 
 func boolStrings(b bool) []string {
 	if b {
@@ -319,7 +331,7 @@ func TestTabNavigationAndQuit(t *testing.T) {
 	}
 	next, _ = m.Update(keyType(tea.KeyShiftTab))
 	m = next.(Model)
-	if m.tab != TabSettings {
+	if m.tab != TabShell {
 		t.Fatalf("shift-tab wrap = %v", m.tab)
 	}
 	next, cmd := m.Update(keyRune('q'))
@@ -806,5 +818,110 @@ func TestCommandsAndClamping(t *testing.T) {
 	_ = next
 	if cmd == nil {
 		t.Fatal("empty clipboard master toggle missing")
+	}
+}
+
+func TestShellTabShowsApprovalsAndApprovesOnceOrTrust(t *testing.T) {
+	snap := sampleSnapshot()
+	snap.Incoming = nil
+	snap.ShellApprovals = []protocol.IncomingShellApproval{
+		{ApprovalID: "appr-1", NodeID: "node-b", Name: "phone", Kind: protocol.ShellKindExec, Cwd: "/tmp", Argv: []string{"ls", "-la"}, ExpiresAt: time.Now().Add(2 * time.Minute)},
+	}
+	fb := &fakeBackend{snap: snap}
+	m := NewModel(fb, "0.1.0-test")
+	next, _ := m.Update(snapshotMsg{snap: snap})
+	m = next.(Model)
+	if m.modal != modalShellApproval {
+		t.Fatalf("modal = %v", m.modal)
+	}
+	view := m.View()
+	for _, want := range []string{"SHELL REQUEST", "phone", "exec", "/tmp", "ls -la"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view missing %q:\n%s", want, view)
+		}
+	}
+	next, _ = m.Update(keyRune('5'))
+	m = next.(Model)
+	next, cmd := m.Update(keyRune('t'))
+	m = next.(Model)
+	runAction(t, cmd)
+	if fb.lastCall().name != "shell-approve" || strings.Join(fb.lastCall().args, " ") != "appr-1 on" {
+		t.Fatalf("trust call = %+v", fb.lastCall())
+	}
+}
+
+func runAction(t *testing.T, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	msg := cmd()
+	if action, ok := msg.(actionMsg); ok && action.err != nil {
+		t.Fatalf("action error: %v", action.err)
+	}
+}
+
+func TestShellTabDeniesAndClosesSession(t *testing.T) {
+	snap := sampleSnapshot()
+	snap.Incoming = nil
+	snap.ShellApprovals = []protocol.IncomingShellApproval{
+		{ApprovalID: "appr-2", NodeID: "node-b", Name: "phone", Kind: protocol.ShellKindSession, ExpiresAt: time.Now().Add(2 * time.Minute)},
+	}
+	fb := &fakeBackend{snap: snap}
+	m := NewModel(fb, "0.1.0-test")
+	next, _ := m.Update(snapshotMsg{snap: snap})
+	m = next.(Model)
+	next, cmd := m.Update(keyRune('n'))
+	m = next.(Model)
+	runAction(t, cmd)
+	if fb.lastCall().name != "shell-deny" || fb.lastCall().args[0] != "appr-2" {
+		t.Fatalf("deny call = %+v", fb.lastCall())
+	}
+	snap = sampleSnapshot()
+	snap.Incoming = nil
+	snap.ShellSessions = []protocol.ShellSessionInfo{
+		{SessionID: "session-123456", PeerID: "node-b", PeerName: "phone", Kind: protocol.ShellKindSession, Status: protocol.ShellSessionAttached},
+	}
+	fb = &fakeBackend{snap: snap}
+	m = NewModel(fb, "0.1.0-test")
+	next, _ = m.Update(snapshotMsg{snap: snap})
+	m = next.(Model)
+	next, _ = m.Update(keyRune('5'))
+	m = next.(Model)
+	if !strings.Contains(m.View(), "session-") {
+		t.Fatalf("shell view missing session:\n%s", m.View())
+	}
+	next, cmd = m.Update(keyRune('x'))
+	m = next.(Model)
+	runAction(t, cmd)
+	if fb.lastCall().name != "shell-close" || fb.lastCall().args[0] != "session-123456" {
+		t.Fatalf("close call = %+v", fb.lastCall())
+	}
+}
+
+func TestShellTargetPickerAndOpenCommand(t *testing.T) {
+	snap := sampleSnapshot()
+	snap.Incoming = nil
+	snap.Devices = []protocol.Device{
+		{NodeID: "node-b", Name: "phone", Online: true, Paired: true, Grants: protocol.Grants{Send: true, Shell: true}},
+		{NodeID: "node-c", Name: "laptop", Online: true, Paired: true, Grants: protocol.Grants{Send: true, Shell: true}},
+	}
+	fb := &fakeBackend{snap: snap}
+	m := NewModel(fb, "0.1.0-test")
+	next, _ := m.Update(snapshotMsg{snap: snap})
+	m = next.(Model)
+	next, _ = m.Update(keyRune('5'))
+	m = next.(Model)
+	if !strings.Contains(m.View(), "phone") {
+		t.Fatalf("picker view:\n%s", m.View())
+	}
+	next, _ = m.Update(keyRune(']'))
+	m = next.(Model)
+	if m.shellDeviceIdx != 1 || !strings.Contains(m.View(), "laptop") {
+		t.Fatalf("picker idx=%d view:\n%s", m.shellDeviceIdx, m.View())
+	}
+	_, cmd := m.handleShellKey("enter")
+	if cmd == nil {
+		t.Fatal("enter should launch shell command")
 	}
 }

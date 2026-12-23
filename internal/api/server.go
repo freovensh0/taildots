@@ -9,11 +9,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/coder/websocket"
 	"github.com/freovensh0/taildots/internal/clipboard"
+
 	"github.com/freovensh0/taildots/internal/pair"
 	"github.com/freovensh0/taildots/internal/protocol"
 	"github.com/freovensh0/taildots/internal/send"
+	"github.com/freovensh0/taildots/internal/shell"
 	"github.com/freovensh0/taildots/internal/store"
 	"github.com/freovensh0/taildots/internal/tailnet"
 )
@@ -24,11 +28,17 @@ type Server struct {
 	pair      *pair.Service
 	send      *send.Service
 	clipboard *clipboard.Manager
+	shell     *shell.Manager
 	version   string
 }
 
 func NewServer(st *store.Store, node tailnet.Node, pairSvc *pair.Service, sendSvc *send.Service, clip *clipboard.Manager, version string) *Server {
 	return &Server{store: st, node: node, pair: pairSvc, send: sendSvc, clipboard: clip, version: version}
+}
+
+func (s *Server) WithShell(m *shell.Manager) *Server {
+	s.shell = m
+	return s
 }
 
 func (s *Server) Handler() http.Handler {
@@ -41,6 +51,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/transfers", s.auth(s.handleTransfers))
 	mux.HandleFunc("/v1/transfers/", s.auth(s.handleTransferPath))
 	mux.HandleFunc("/v1/clipboard", s.auth(s.handleClipboard))
+	mux.HandleFunc("/v1/shell/requests", s.auth(s.handleShellRequests))
+	mux.HandleFunc("/v1/shell/approvals/", s.auth(s.handleShellApproval))
+	mux.HandleFunc("/v1/shell/sessions/", s.auth(s.handleShellSession))
 	return mux
 }
 
@@ -291,6 +304,169 @@ func (s *Server) handleClipboard(w http.ResponseWriter, r *http.Request, dev pro
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) shellServer(w http.ResponseWriter) bool {
+	if s.shell == nil {
+		protocol.WriteError(w, http.StatusServiceUnavailable, protocol.CodeInternal, "shell server unavailable")
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleShellRequests(w http.ResponseWriter, r *http.Request, dev protocol.Device) {
+	if !s.shellServer(w) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		protocol.WriteError(w, http.StatusMethodNotAllowed, protocol.CodeBadRequest, "method not allowed")
+		return
+	}
+	if !dev.Grants.Shell {
+		protocol.WriteError(w, http.StatusForbidden, protocol.CodeForbidden, "shell grant is off")
+		return
+	}
+	var payload protocol.ShellRequestPayload
+	if err := decodeBody(r, &payload, 256<<10); err != nil {
+		protocol.WriteError(w, http.StatusBadRequest, protocol.CodeBadRequest, "invalid request")
+		return
+	}
+	resp, err := s.shell.Request(dev, payload)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleShellApproval(w http.ResponseWriter, r *http.Request, dev protocol.Device) {
+	if !s.shellServer(w) {
+		return
+	}
+	if !dev.Grants.Shell {
+		protocol.WriteError(w, http.StatusForbidden, protocol.CodeForbidden, "shell grant is off")
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/v1/shell/approvals/")
+	if id == "" || strings.Contains(id, "/") {
+		protocol.WriteError(w, http.StatusNotFound, protocol.CodeNotFound, "not found")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		resp, err := s.shell.Poll(dev.NodeID, id)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	case http.MethodDelete:
+		if err := s.shell.Cancel(dev.NodeID, id); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	default:
+		protocol.WriteError(w, http.StatusMethodNotAllowed, protocol.CodeBadRequest, "method not allowed")
+	}
+}
+
+func (s *Server) handleShellSession(w http.ResponseWriter, r *http.Request, dev protocol.Device) {
+	if !s.shellServer(w) {
+		return
+	}
+	if !dev.Grants.Shell {
+		protocol.WriteError(w, http.StatusForbidden, protocol.CodeForbidden, "shell grant is off")
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/v1/shell/sessions/")
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 || parts[0] == "" {
+		protocol.WriteError(w, http.StatusNotFound, protocol.CodeNotFound, "not found")
+		return
+	}
+	id, action := parts[0], parts[1]
+	switch action {
+	case "attach":
+		if r.Method != http.MethodGet {
+			protocol.WriteError(w, http.StatusMethodNotAllowed, protocol.CodeBadRequest, "method not allowed")
+			return
+		}
+		s.attachShellWebSocket(w, r, dev, id)
+	case "close":
+		if r.Method != http.MethodPost {
+			protocol.WriteError(w, http.StatusMethodNotAllowed, protocol.CodeBadRequest, "method not allowed")
+			return
+		}
+		if err := s.shell.ClosePeerSession(dev.NodeID, id); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	default:
+		protocol.WriteError(w, http.StatusNotFound, protocol.CodeNotFound, "not found")
+	}
+}
+
+func (s *Server) attachShellWebSocket(w http.ResponseWriter, r *http.Request, dev protocol.Device, sessionID string) {
+	token := strings.TrimSpace(r.Header.Get("X-Taildots-Session-Token"))
+	stream, err := s.shell.Attach(dev.NodeID, sessionID, token)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		stream.Detach()
+		return
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer stream.Detach()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		defer cancel()
+		for {
+			typ, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if typ != websocket.MessageBinary || len(data) == 0 {
+				continue
+			}
+			kind, payload := data[0], data[1:]
+			switch kind {
+			case protocol.ShellFrameStdin:
+				stream.WriteInput(payload)
+			case protocol.ShellFrameResize:
+				var resize protocol.ShellResizeFrame
+				if err := json.Unmarshal(payload, &resize); err == nil {
+					stream.Resize(resize.Cols, resize.Rows)
+				}
+			}
+		}
+	}()
+	for {
+		kind, payload, ok := stream.Next(ctx.Done())
+		if !ok {
+			return
+		}
+		frame := make([]byte, 1+len(payload))
+		frame[0] = kind
+		copy(frame[1:], payload)
+		writeCtx, cancelWrite := context.WithTimeout(ctx, 10*time.Second)
+		err := conn.Write(writeCtx, websocket.MessageBinary, frame)
+		cancelWrite()
+		if err != nil {
+			return
+		}
+		if kind == protocol.ShellFrameExit {
+			_ = conn.Close(websocket.StatusNormalClosure, "exit")
+			return
+		}
+	}
 }
 
 func bearerToken(r *http.Request) string {

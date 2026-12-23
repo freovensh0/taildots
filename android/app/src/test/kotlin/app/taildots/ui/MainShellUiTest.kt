@@ -29,6 +29,7 @@ import app.taildots.presentation.inbox.InboxViewModel
 import app.taildots.presentation.onboarding.ConnectionViewModel
 import app.taildots.presentation.send.SendViewModel
 import app.taildots.presentation.settings.SettingsViewModel
+import app.taildots.presentation.terminal.TerminalViewModel
 import app.taildots.testing.FakeAppInfoProvider
 import app.taildots.testing.FakeBackgroundServiceController
 import app.taildots.testing.FakeCoreBridgeFactory
@@ -133,6 +134,12 @@ class MainShellUiTest {
                 InboxViewModel(
                     repository = get(),
                     launcher = get(),
+                    pollIntervalMs = 1_000_000L,
+                )
+            }
+            viewModel {
+                TerminalViewModel(
+                    repository = get(),
                     pollIntervalMs = 1_000_000L,
                 )
             }

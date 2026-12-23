@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -287,6 +288,155 @@ func (c *Core) dispatch(ctx context.Context, method string, raw json.RawMessage)
 		c.clipboard.PollOnce(ctx, time.Now())
 		_ = c.clipboard.FlushPending(ctx, time.Now().Add(c.clipboard.Debounce))
 		return c.ClipboardState()
+	case "shell_incoming":
+		return c.IncomingShellApprovals()
+	case "shell_approve":
+		var p struct {
+			ID    string `json:"request_id"`
+			Trust bool   `json:"trust"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.ApproveShell(ctx, p.ID, p.Trust)
+	case "shell_deny":
+		var p struct {
+			ID string `json:"request_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		if err := c.DenyShell(ctx, p.ID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "ok"}, nil
+	case "shell_sessions":
+		return c.ShellSessions()
+	case "shell_close":
+		var p struct {
+			ID string `json:"session_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		if err := c.CloseShellSession(ctx, p.ID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "ok"}, nil
+	case "shell_client_sessions":
+		return c.shellClient.List(), nil
+	case "shell_open":
+		var p struct {
+			Target string   `json:"target"`
+			Kind   string   `json:"kind"`
+			Cwd    string   `json:"cwd"`
+			Cols   int      `json:"cols"`
+			Rows   int      `json:"rows"`
+			Argv   []string `json:"argv"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.OpenShell(ctx, p.Target, p.Kind, p.Cwd, p.Cols, p.Rows, p.Argv)
+	case "shell_attach_existing":
+		var p struct {
+			Target    string `json:"target"`
+			SessionID string `json:"session_id"`
+			Cols      int    `json:"cols"`
+			Rows      int    `json:"rows"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.AttachShellExisting(ctx, p.Target, p.SessionID, p.Cols, p.Rows)
+	case "shell_client_status":
+		var p struct {
+			LocalID string `json:"local_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.ShellClientStatus(ctx, p.LocalID)
+	case "shell_wait_approval":
+		var p struct {
+			LocalID string `json:"local_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.WaitShellApproval(ctx, p.LocalID)
+	case "shell_attach":
+		var p struct {
+			LocalID string `json:"local_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.AttachShell(ctx, p.LocalID)
+	case "shell_read":
+		var p struct {
+			LocalID string `json:"local_id"`
+			WaitMS  int    `json:"wait_ms"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		return c.ReadShellFrame(ctx, p.LocalID, time.Duration(p.WaitMS)*time.Millisecond)
+	case "shell_write":
+		var p struct {
+			LocalID string `json:"local_id"`
+			Kind    int    `json:"kind"`
+			Data    string `json:"data"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		data, err := base64.StdEncoding.DecodeString(p.Data)
+		if err != nil {
+			return nil, badParam(err)
+		}
+		if p.Kind < 0 || p.Kind > 255 {
+			return nil, badParam(errors.New("kind out of range"))
+		}
+		if err := c.WriteShell(p.LocalID, byte(p.Kind), data); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "ok"}, nil
+	case "shell_resize":
+		var p struct {
+			LocalID string `json:"local_id"`
+			Cols    int    `json:"cols"`
+			Rows    int    `json:"rows"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		if err := c.ResizeShell(p.LocalID, p.Cols, p.Rows); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "ok"}, nil
+	case "shell_detach":
+		var p struct {
+			LocalID string `json:"local_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		if err := c.DetachShell(p.LocalID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "ok"}, nil
+	case "shell_cancel":
+		var p struct {
+			LocalID string `json:"local_id"`
+		}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, badParam(err)
+		}
+		if err := c.CancelShell(p.LocalID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "ok"}, nil
 	default:
 		return nil, &LocalError{Code: "unknown_method", Message: "unknown method: " + method}
 	}

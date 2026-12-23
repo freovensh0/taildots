@@ -14,6 +14,7 @@ import (
 	"github.com/freovensh0/taildots/internal/pair"
 	"github.com/freovensh0/taildots/internal/protocol"
 	"github.com/freovensh0/taildots/internal/send"
+	"github.com/freovensh0/taildots/internal/shell"
 	"github.com/freovensh0/taildots/internal/store"
 	"github.com/freovensh0/taildots/internal/tailnet"
 )
@@ -260,5 +261,84 @@ func TestDecodeBodyAndErrorHelpers(t *testing.T) {
 	writeAPIError(rec, context.DeadlineExceeded)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("plain error = %d", rec.Code)
+	}
+}
+
+func TestShellEndpointsApprovalAndWebSocket(t *testing.T) {
+	f := newAPIFixture(t)
+	shellMgr := shell.NewManager(f.store, nil)
+	t.Cleanup(shellMgr.Close)
+	f.srv.WithShell(shellMgr)
+	noShell := f.pairToken(t, protocol.Grants{Send: true})
+	req := httptest.NewRequest(http.MethodPost, "/v1/shell/requests", bytes.NewReader([]byte(`{"kind":"session"}`)))
+	req.RemoteAddr = "127.0.0.1:9999"
+	req.Header.Set("Authorization", "Bearer "+noShell)
+	rec := httptest.NewRecorder()
+	f.srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("no grant = %d body=%s", rec.Code, rec.Body.String())
+	}
+	token := f.pairToken(t, protocol.Grants{Send: true, Shell: true})
+	if rec := f.do(t, http.MethodGet, "/v1/shell/requests", token, ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("shell requests GET = %d", rec.Code)
+	}
+	if rec := f.do(t, http.MethodPost, "/v1/shell/requests", token, `{bad`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("shell requests bad json = %d", rec.Code)
+	}
+	if rec := f.do(t, http.MethodPost, "/v1/shell/requests", token, `{"kind":"bogus"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("shell bad kind = %d", rec.Code)
+	}
+	if rec := f.do(t, http.MethodPost, "/v1/shell/requests", token, `{"kind":"exec"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("shell exec no argv = %d", rec.Code)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/shell/requests", token, `{"kind":"session","cols":100,"rows":30}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("shell request = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp protocol.ShellApprovalResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Status != protocol.ShellStatusPending || resp.ApprovalID == "" {
+		t.Fatalf("shell request resp = %+v err=%v", resp, err)
+	}
+	if rec := f.do(t, http.MethodGet, "/v1/shell/approvals/"+resp.ApprovalID, token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("poll pending = %d", rec.Code)
+	}
+	if rec := f.do(t, http.MethodPost, "/v1/shell/approvals/"+resp.ApprovalID, token, ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("approval wrong method = %d", rec.Code)
+	}
+	if rec := f.do(t, http.MethodGet, "/v1/shell/approvals/", token, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("empty approval id = %d", rec.Code)
+	}
+	if rec := f.do(t, http.MethodGet, "/v1/shell/sessions/abc", token, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("bad session path = %d", rec.Code)
+	}
+	approved, err := shellMgr.Approve(resp.ApprovalID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(t, http.MethodGet, "/v1/shell/sessions/"+approved.SessionID+"/attach", token, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("attach without session token = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(t, http.MethodPost, "/v1/shell/sessions/"+approved.SessionID+"/close", token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("close session = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(t, http.MethodPost, "/v1/shell/sessions/"+approved.SessionID+"/close", token, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("close missing session = %d", rec.Code)
+	}
+}
+
+func TestShellDeletedApprovalAndNoManager(t *testing.T) {
+	f := newAPIFixture(t)
+	token := f.pairToken(t, protocol.Grants{Send: true, Shell: true})
+	if rec := f.do(t, http.MethodPost, "/v1/shell/requests", token, `{"kind":"session"}`); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no shell manager = %d", rec.Code)
+	}
+	shellMgr := shell.NewManager(f.store, nil)
+	t.Cleanup(shellMgr.Close)
+	f.srv.WithShell(shellMgr)
+	rec := f.do(t, http.MethodPost, "/v1/shell/requests", token, `{"kind":"session"}`)
+	var resp protocol.ShellApprovalResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec := f.do(t, http.MethodDelete, "/v1/shell/approvals/"+resp.ApprovalID, token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("cancel approval = %d body=%s", rec.Code, rec.Body.String())
 	}
 }

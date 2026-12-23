@@ -10,12 +10,14 @@ import (
 )
 
 type Snapshot struct {
-	Status    protocol.StatusResponse
-	Devices   []protocol.Device
-	Inbox     []protocol.InboxItem
-	Outbox    []protocol.OutboxItem
-	Clipboard daemon.ClipboardInfo
-	Incoming  []protocol.IncomingPairPrompt
+	Status         protocol.StatusResponse
+	Devices        []protocol.Device
+	Inbox          []protocol.InboxItem
+	Outbox         []protocol.OutboxItem
+	Clipboard      daemon.ClipboardInfo
+	Incoming       []protocol.IncomingPairPrompt
+	ShellApprovals []protocol.IncomingShellApproval
+	ShellSessions  []protocol.ShellSessionInfo
 }
 
 type Backend interface {
@@ -31,6 +33,9 @@ type Backend interface {
 	Rename(ctx context.Context, name string) error
 	SetClipboardMaster(ctx context.Context, enabled bool) error
 	SetClipboardDevice(ctx context.Context, device string, enabled bool) error
+	ApproveShell(ctx context.Context, requestID string, trust bool) error
+	DenyShell(ctx context.Context, requestID string) error
+	CloseShellSession(ctx context.Context, sessionID string) error
 }
 
 type localBackend struct {
@@ -71,8 +76,20 @@ func (b *localBackend) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err := b.call(callCtx, "incoming_pairs", nil, &snap.Incoming); err != nil {
 		return snap, err
 	}
+	if err := b.call(callCtx, "shell_incoming", nil, &snap.ShellApprovals); err != nil {
+		return snap, err
+	}
+	if err := b.call(callCtx, "shell_sessions", nil, &snap.ShellSessions); err != nil {
+		return snap, err
+	}
 	if snap.Devices == nil {
 		snap.Devices = []protocol.Device{}
+	}
+	if snap.ShellApprovals == nil {
+		snap.ShellApprovals = []protocol.IncomingShellApproval{}
+	}
+	if snap.ShellSessions == nil {
+		snap.ShellSessions = []protocol.ShellSessionInfo{}
 	}
 	if snap.Inbox == nil {
 		snap.Inbox = []protocol.InboxItem{}
@@ -138,4 +155,17 @@ func (b *localBackend) SetClipboardMaster(ctx context.Context, enabled bool) err
 func (b *localBackend) SetClipboardDevice(ctx context.Context, device string, enabled bool) error {
 	var info daemon.ClipboardInfo
 	return b.call(ctx, "clipboard_set_device", map[string]any{"device": device, "enabled": enabled}, &info)
+}
+
+func (b *localBackend) ApproveShell(ctx context.Context, requestID string, trust bool) error {
+	var resp protocol.ShellApprovalResponse
+	return b.call(ctx, "shell_approve", map[string]any{"request_id": requestID, "trust": trust}, &resp)
+}
+
+func (b *localBackend) DenyShell(ctx context.Context, requestID string) error {
+	return b.call(ctx, "shell_deny", map[string]string{"request_id": requestID}, nil)
+}
+
+func (b *localBackend) CloseShellSession(ctx context.Context, sessionID string) error {
+	return b.call(ctx, "shell_close", map[string]string{"session_id": sessionID}, nil)
 }

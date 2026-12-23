@@ -12,6 +12,7 @@ import app.taildots.core.ConnectionState
 import app.taildots.core.CoreController
 import app.taildots.core.CoreStatus
 import app.taildots.core.IncomingPairRequest
+import app.taildots.core.IncomingShellApproval
 import app.taildots.data.repository.SettingsRepository
 import app.taildots.data.repository.TailnetRepository
 import app.taildots.notifications.NotificationChannels
@@ -43,6 +44,7 @@ class TaildotsService : Service(), KoinComponent {
 
     private var lastStatusLabel: String? = null
     private val notifiedPairs = mutableSetOf<String>()
+    private val notifiedShell = mutableSetOf<String>()
     private val seenInbox = linkedSetOf<String>()
     private var lastClipboardSignature: String? = null
 
@@ -98,6 +100,7 @@ class TaildotsService : Service(), KoinComponent {
     private suspend fun pollOnce() {
         repository.status().onSuccess { status -> updateServiceNotification(status) }
         repository.incomingPairs().onSuccess { requests -> handleIncomingPairs(requests) }
+        repository.incomingShellApprovals().onSuccess { requests -> handleIncomingShell(requests) }
         repository.inbox().onSuccess { items ->
             val unseen = items.filter { it.isReceived && it.id !in seenInbox }
             if (unseen.isNotEmpty()) {
@@ -136,6 +139,20 @@ class TaildotsService : Service(), KoinComponent {
         stale.forEach { id ->
             notifiedPairs.remove(id)
             notifier.cancelPairingRequest(id)
+        }
+    }
+
+    private fun handleIncomingShell(requests: List<IncomingShellApproval>) {
+        val activeIds = requests.map { it.approvalId }.toSet()
+        requests.forEach { request ->
+            if (notifiedShell.add(request.approvalId) && notificationsEnabled) {
+                notifier.notifyShellRequest(request)
+            }
+        }
+        val stale = notifiedShell.filter { it !in activeIds }
+        stale.forEach { id ->
+            notifiedShell.remove(id)
+            notifier.cancelShellRequest(id)
         }
     }
 

@@ -1,7 +1,7 @@
 ---
 feature: android-terminal
 release: v0.2.0
-status: Approved
+status: In progress
 ---
 
 # Android terminal client

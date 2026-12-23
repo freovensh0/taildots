@@ -429,3 +429,52 @@ func TestBridgeDeferredErrorFromWriteFunc(t *testing.T) {
 	}
 	_ = core
 }
+
+func TestBridgeShellMethods(t *testing.T) {
+	node := &tailnet.MockNode{
+		StatusVal: tailnet.Status{State: tailnet.StateRunning, DeviceID: "android-id", DeviceName: "Android Phone"},
+		WhoIsMap:  map[string][2]string{"127.0.0.1": {"peer-1", "laptop"}},
+	}
+	b := newStartedBridge(t, node, &fakeSink{raw: `{"path":"content://x","name":"x"}`})
+	raw, err := b.IncomingShellApprovalsJSON()
+	if err != nil || strings.TrimSpace(raw) != "[]" {
+		t.Fatalf("incoming shell = %q err=%v", raw, err)
+	}
+	raw, err = b.ShellSessionsJSON()
+	if err != nil || strings.TrimSpace(raw) != "[]" {
+		t.Fatalf("shell sessions = %q err=%v", raw, err)
+	}
+	raw, err = b.ShellClientSessionsJSON()
+	if err != nil || strings.TrimSpace(raw) != "[]" {
+		t.Fatalf("shell client sessions = %q err=%v", raw, err)
+	}
+	if _, err := b.ApproveShellJSON("missing", false); err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Fatalf("approve missing err = %v", err)
+	}
+	if err := b.DenyShell("missing"); err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Fatalf("deny missing err = %v", err)
+	}
+	if err := b.CloseShellSession("missing"); err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Fatalf("close missing err = %v", err)
+	}
+	if _, err := b.OpenShellJSON("missing-node", "session", "", 80, 24, ""); err == nil {
+		t.Fatal("open shell missing target should fail")
+	}
+	if _, err := b.OpenShellJSON("peer-1", "session", "", 80, 24, "{bad"); err == nil || !strings.Contains(err.Error(), "invalid argv") {
+		t.Fatalf("open shell bad argv err = %v", err)
+	}
+	for name, err := range map[string]error{
+		"status": func() error { _, err := b.ShellClientStatusJSON("missing"); return err }(),
+		"wait":   func() error { _, err := b.WaitShellApprovalJSON("missing"); return err }(),
+		"attach": func() error { _, err := b.AttachShellJSON("missing"); return err }(),
+		"read":   func() error { _, err := b.ReadShellFrameJSON("missing", 10); return err }(),
+		"write":  b.WriteShell("missing", 1, "AA=="),
+		"resize": b.ResizeShell("missing", 80, 24),
+		"detach": b.DetachShell("missing"),
+		"cancel": b.CancelShell("missing"),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "not_found") {
+			t.Fatalf("%s missing err = %v", name, err)
+		}
+	}
+}

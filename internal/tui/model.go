@@ -19,6 +19,7 @@ const (
 	TabInbox
 	TabClipboard
 	TabSettings
+	TabShell
 	tabCount
 )
 
@@ -32,6 +33,7 @@ const (
 	modalRename
 	modalHelp
 	modalDetail
+	modalShellApproval
 )
 
 type snapshotMsg struct {
@@ -67,6 +69,8 @@ type Model struct {
 	inboxIndex     int
 	clipboardIndex int
 	settingsIndex  int
+	shellIndex     int
+	shellDeviceIdx int
 	checked        map[string]bool
 
 	modal modalKind
@@ -79,6 +83,7 @@ type Model struct {
 	sendInput   string
 	renameInput string
 	detailItem  protocol.InboxItem
+	shellReq    protocol.IncomingShellApproval
 }
 
 func NewModel(backend Backend, version string) Model {
@@ -178,6 +183,25 @@ func (m *Model) clampIndices() {
 	if m.settingsIndex < 0 {
 		m.settingsIndex = 0
 	}
+	shellRows := len(m.snap.ShellApprovals) + len(m.snap.ShellSessions)
+	if shellRows == 0 {
+		shellRows = 1
+	}
+	if m.shellIndex >= shellRows {
+		m.shellIndex = shellRows - 1
+	}
+	if m.shellIndex < 0 {
+		m.shellIndex = 0
+	}
+	shellDevices := m.shellGrantedDevices()
+	if len(shellDevices) == 0 {
+		m.shellDeviceIdx = 0
+	} else if m.shellDeviceIdx >= len(shellDevices) {
+		m.shellDeviceIdx = len(shellDevices) - 1
+	}
+	if m.shellDeviceIdx < 0 {
+		m.shellDeviceIdx = 0
+	}
 	for id := range m.checked {
 		found := false
 		for _, d := range m.snap.Devices {
@@ -211,6 +235,33 @@ func (m *Model) syncPairModal() {
 		m.pairReq = m.snap.Incoming[0]
 		m.pairGrants = m.pairReq.Grants
 	}
+	if m.modal == modalShellApproval {
+		found := false
+		for _, req := range m.snap.ShellApprovals {
+			if req.ApprovalID == m.shellReq.ApprovalID {
+				found = true
+				m.shellReq = req
+				break
+			}
+		}
+		if !found {
+			m.modal = modalNone
+		}
+	}
+	if m.modal == modalNone && len(m.snap.ShellApprovals) > 0 {
+		m.modal = modalShellApproval
+		m.shellReq = m.snap.ShellApprovals[0]
+	}
+}
+
+func (m Model) shellGrantedDevices() []protocol.Device {
+	var out []protocol.Device
+	for _, d := range m.snap.Devices {
+		if d.Paired && d.Grants.Shell && !d.Self {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -230,7 +281,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		m.modal = modalHelp
 		return m, nil
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		idx := int(key[0] - '1')
 		m.tab = Tab(idx)
 		m.notice = ""
@@ -255,6 +306,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleClipboardKey(key)
 	case TabSettings:
 		return m.handleSettingsKey(key)
+	case TabShell:
+		return m.handleShellKey(key)
 	}
 	return m, nil
 }
@@ -456,6 +509,58 @@ func (m Model) handleSettingsKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleShellKey(key string) (tea.Model, tea.Cmd) {
+	rows := len(m.snap.ShellApprovals) + len(m.snap.ShellSessions)
+	devices := m.shellGrantedDevices()
+	switch key {
+	case "up", "k":
+		if m.shellIndex > 0 {
+			m.shellIndex--
+		}
+		return m, nil
+	case "down", "j":
+		if rows > 0 && m.shellIndex < rows-1 {
+			m.shellIndex++
+		}
+		return m, nil
+	case "[":
+		if m.shellDeviceIdx > 0 {
+			m.shellDeviceIdx--
+		}
+		return m, nil
+	case "]":
+		if m.shellDeviceIdx < len(devices)-1 {
+			m.shellDeviceIdx++
+		}
+		return m, nil
+	}
+	if len(m.snap.ShellApprovals) > 0 && m.shellIndex < len(m.snap.ShellApprovals) {
+		req := m.snap.ShellApprovals[m.shellIndex]
+		switch key {
+		case "enter":
+			m.shellReq = req
+			m.modal = modalShellApproval
+		}
+		return m, nil
+	}
+	sessIdx := m.shellIndex - len(m.snap.ShellApprovals)
+	if sessIdx >= 0 && sessIdx < len(m.snap.ShellSessions) {
+		sess := m.snap.ShellSessions[sessIdx]
+		if key == "x" {
+			id := sess.SessionID
+			return m, actionCmd("Closed shell session "+id, func(ctx context.Context) error {
+				return m.backend.CloseShellSession(ctx, id)
+			})
+		}
+		return m, nil
+	}
+	if key == "enter" && len(devices) > 0 {
+		target := devices[m.shellDeviceIdx]
+		return m, launchShell(target)
+	}
+	return m, nil
+}
+
 func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if msg.Type == tea.KeyRunes {
@@ -465,6 +570,26 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case modalHelp, modalDetail:
 		if key == "esc" || key == "enter" || key == "q" || key == "?" {
 			m.modal = modalNone
+		}
+		return m, nil
+	case modalShellApproval:
+		req := m.shellReq
+		switch key {
+		case "y", "enter":
+			m.modal = modalNone
+			return m, actionCmd("Approved shell request", func(ctx context.Context) error {
+				return m.backend.ApproveShell(ctx, req.ApprovalID, false)
+			})
+		case "t":
+			m.modal = modalNone
+			return m, actionCmd("Approved shell request for 15m", func(ctx context.Context) error {
+				return m.backend.ApproveShell(ctx, req.ApprovalID, true)
+			})
+		case "n", "esc":
+			m.modal = modalNone
+			return m, actionCmd("Denied shell request", func(ctx context.Context) error {
+				return m.backend.DenyShell(ctx, req.ApprovalID)
+			})
 		}
 		return m, nil
 	case modalPair:

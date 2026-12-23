@@ -19,6 +19,7 @@ import (
 	"github.com/freovensh0/taildots/internal/pair"
 	"github.com/freovensh0/taildots/internal/protocol"
 	"github.com/freovensh0/taildots/internal/send"
+	"github.com/freovensh0/taildots/internal/shell"
 	"github.com/freovensh0/taildots/internal/store"
 	"github.com/freovensh0/taildots/internal/tailnet"
 )
@@ -34,17 +35,21 @@ type Options struct {
 	DefaultHostname    string
 	Port               int
 	DisableLocalSocket bool
+	ShellPath          string
+	HomeDir            string
 }
 
 type Core struct {
 	opts Options
 
-	store     *store.Store
-	node      tailnet.Node
-	pair      *pair.Service
-	send      *send.Service
-	clipboard *clipboard.Manager
-	api       *api.Server
+	store       *store.Store
+	node        tailnet.Node
+	pair        *pair.Service
+	send        *send.Service
+	clipboard   *clipboard.Manager
+	shell       *shell.Manager
+	shellClient *shell.ClientHub
+	api         *api.Server
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -130,7 +135,15 @@ func (c *Core) Start(parent context.Context) error {
 	if fa, ok := c.opts.ClipboardAdapter.(*clipboard.FuncAdapter); ok && fa.Manual {
 		c.clipboard.SetManualInput(true)
 	}
-	c.api = api.NewServer(c.store, c.node, c.pair, c.send, c.clipboard, c.opts.Version)
+	c.shell = shell.NewManager(c.store, c.opts.Notifier)
+	c.shell.SetPaths(c.opts.ShellPath, c.opts.HomeDir)
+	c.shellClient = shell.NewClientHub(c.store, c.node)
+	c.pair.OnUnpaired = func(nodeID string) {
+		if c.shell != nil {
+			c.shell.ClosePeer(nodeID)
+		}
+	}
+	c.api = api.NewServer(c.store, c.node, c.pair, c.send, c.clipboard, c.opts.Version).WithShell(c.shell)
 	c.status = protocol.StatusResponse{State: string(tailnet.StateStarting), DeviceName: deviceName, Version: c.opts.Version}
 
 	c.ctx, c.cancel = context.WithCancel(parent)
@@ -380,6 +393,12 @@ func (c *Core) cleanup() error {
 	if c.localLn != nil {
 		_ = c.localLn.Close()
 		c.localLn = nil
+	}
+	if c.shell != nil {
+		c.shell.Close()
+	}
+	if c.shellClient != nil {
+		c.shellClient.CloseAll()
 	}
 	if c.node != nil {
 		if err := c.node.Close(); err != nil && firstErr == nil {

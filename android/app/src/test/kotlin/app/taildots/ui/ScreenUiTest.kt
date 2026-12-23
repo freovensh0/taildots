@@ -1099,4 +1099,172 @@ class ScreenUiTest {
         assertTrue(ConnectionState.Running.label.isNotBlank())
         assertFalse(ConnectionState.Stopped.label.isBlank())
     }
+
+    private fun shellApproval() = app.taildots.core.IncomingShellApproval(
+        approvalId = "approval-1",
+        nodeId = "peer-1",
+        name = "laptop",
+        kind = "exec",
+        cwd = "/home/deploy",
+        argv = listOf("uname", "-a"),
+        expiresAt = 1_700_000_000_000L,
+    )
+
+    @Test
+    fun terminalHomeShowsDevicesApprovalsAndActions() {
+        var opened = ""
+        var approved: Pair<String, Boolean>? = null
+        var denied = ""
+        var closed = ""
+        var refreshed = 0
+        val state = app.taildots.presentation.terminal.TerminalUiState(
+            devices = listOf(device(id = "peer-1", name = "laptop", grants = Grants(send = true, clipboard = false, shell = true))),
+            approvals = listOf(shellApproval()),
+            sessions = listOf(app.taildots.core.ShellSessionInfo("s-1", "peer-1", "laptop", "exec", "/tmp", listOf("ls"), "attached", true, 80, 24, 0L)),
+            loading = false,
+        )
+        setScreen(scrollable = false) {
+            app.taildots.ui.terminal.TerminalScreen(
+                state = state,
+                onOpenDevice = { opened = it },
+                onReconnect = {},
+                onDisconnect = {},
+                onCloseActive = {},
+                onResize = { _, _ -> },
+                onInput = {},
+                onKey = {},
+                onCtrl = {},
+                onApproveApproval = { id, trust -> approved = id to trust },
+                onDenyApproval = { denied = it },
+                onDismissApproval = {},
+                onReviewApproval = {},
+                onCloseSession = { closed = it },
+                onRefresh = { refreshed += 1 },
+                onClearError = {},
+                onDismissMessage = {},
+            )
+        }
+        compose.onNodeWithTag("terminal_screen").assertExists()
+        compose.onNodeWithTag("terminal_open_peer-1").performScrollTo().performClick()
+        assertEquals("peer-1", opened)
+        compose.onNodeWithTag("terminal_refresh").performScrollTo().performClick()
+        assertEquals(1, refreshed)
+        compose.onNodeWithTag("shell_approval_row_approve_approval-1").performScrollTo().performClick()
+        assertEquals("approval-1" to false, approved)
+        compose.onNodeWithTag("shell_approval_row_deny_approval-1").performScrollTo().performClick()
+        assertEquals("approval-1", denied)
+        compose.onNodeWithTag("terminal_close_s-1").performScrollTo().performClick()
+        assertEquals("s-1", closed)
+    }
+
+    @Test
+    fun terminalHomeShowsEmptyState() {
+        setScreen(scrollable = false) {
+            app.taildots.ui.terminal.TerminalScreen(
+                state = app.taildots.presentation.terminal.TerminalUiState(loading = false),
+                onOpenDevice = {},
+                onReconnect = {},
+                onDisconnect = {},
+                onCloseActive = {},
+                onResize = { _, _ -> },
+                onInput = {},
+                onKey = {},
+                onCtrl = {},
+                onApproveApproval = { _, _ -> },
+                onDenyApproval = {},
+                onDismissApproval = {},
+                onReviewApproval = {},
+                onCloseSession = {},
+                onRefresh = {},
+                onClearError = {},
+                onDismissMessage = {},
+            )
+        }
+        compose.onNodeWithTag("terminal_no_devices").assertExists()
+    }
+
+    @Test
+    fun terminalApprovalDialogActions() {
+        var approved: Pair<String, Boolean>? = null
+        var denied = ""
+        val state = app.taildots.presentation.terminal.TerminalUiState(
+            approvals = listOf(shellApproval()),
+            dialogApproval = shellApproval(),
+            loading = false,
+        )
+        setScreen(scrollable = false) {
+            app.taildots.ui.terminal.TerminalScreen(
+                state = state,
+                onOpenDevice = {},
+                onReconnect = {},
+                onDisconnect = {},
+                onCloseActive = {},
+                onResize = { _, _ -> },
+                onInput = {},
+                onKey = {},
+                onCtrl = {},
+                onApproveApproval = { id, trust -> approved = id to trust },
+                onDenyApproval = { denied = it },
+                onDismissApproval = {},
+                onReviewApproval = {},
+                onCloseSession = {},
+                onRefresh = {},
+                onClearError = {},
+                onDismissMessage = {},
+            )
+        }
+        compose.onNodeWithTag("shell_approval_detail").assertExists()
+        compose.onNodeWithTag("shell_approval_trust").performClick()
+        assertEquals("approval-1" to true, approved)
+        compose.onNodeWithTag("shell_approval_deny").performClick()
+        assertEquals("approval-1", denied)
+    }
+
+    @Test
+    fun terminalAttachedShowsOutputAndKeys() {
+        var input = ""
+        var key: app.taildots.presentation.terminal.TerminalKey? = null
+        var disconnected = false
+        val state = app.taildots.presentation.terminal.TerminalUiState(
+            activeLocalId = "local-1",
+            activeSessionId = "s-1",
+            activeDevice = "laptop",
+            activeDeviceId = "peer-1",
+            connection = "attached",
+            terminalLines = listOf(
+                app.taildots.presentation.terminal.TerminalLine("hello", app.taildots.presentation.terminal.TerminalStyle(foreground = 2)),
+            ),
+            loading = false,
+        )
+        setScreen(scrollable = false) {
+            app.taildots.ui.terminal.TerminalScreen(
+                state = state,
+                onOpenDevice = {},
+                onReconnect = {},
+                onDisconnect = { disconnected = true },
+                onCloseActive = {},
+                onResize = { _, _ -> },
+                onInput = { input = it },
+                onKey = { key = it },
+                onCtrl = {},
+                onApproveApproval = { _, _ -> },
+                onDenyApproval = {},
+                onDismissApproval = {},
+                onReviewApproval = {},
+                onCloseSession = {},
+                onRefresh = {},
+                onClearError = {},
+                onDismissMessage = {},
+            )
+        }
+        compose.onNodeWithTag("terminal_output").assertExists()
+        compose.onNodeWithText("hello").assertExists()
+        compose.onNodeWithTag("terminal_connection_state").assertTextContains("ATTACHED")
+        compose.onNodeWithTag("terminal_input").performTextInput("ls")
+        assertEquals("ls", input)
+        compose.onNodeWithTag("terminal_key_esc").performClick()
+        assertEquals(app.taildots.presentation.terminal.TerminalKey.Escape, key)
+        compose.onNodeWithTag("terminal_disconnect").performClick()
+        assertTrue(disconnected)
+    }
 }

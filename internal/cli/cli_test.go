@@ -406,3 +406,46 @@ exit "${SYSTEMCTL_EXIT:-0}"
 		t.Fatalf("runDown missing systemctl = %v", err)
 	}
 }
+
+func TestShellCLIValidationAndJSONErrors(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(root, "run"))
+	ctx := context.Background()
+	var stdout, stderr bytes.Buffer
+	code := Run(ctx, []string{"shell"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	if code != 2 {
+		t.Fatalf("shell no args code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(ctx, []string{"shell", "laptop", "--cwd", "relative"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	if code != 2 {
+		t.Fatalf("shell relative cwd code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(ctx, []string{"shell", "approve", "req", "--trust", "1h"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	if code != 2 {
+		t.Fatalf("shell trust too long code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(ctx, []string{"shell", "requests"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	if code != 3 {
+		t.Fatalf("shell requests no daemon code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(ctx, []string{"exec", "laptop"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	if code != 2 {
+		t.Fatalf("exec missing command code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(ctx, []string{"exec", "laptop", "--timeout", "bad", "--", "echo", "hi"}, strings.NewReader(""), &stdout, &stderr, "0.1.0-test")
+	if code != 2 {
+		t.Fatalf("exec bad timeout code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+}

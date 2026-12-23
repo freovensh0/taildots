@@ -1,7 +1,7 @@
 ---
 feature: shell-client
 release: v0.2.0
-status: Approved
+status: In progress
 ---
 
 # Shell client and exec

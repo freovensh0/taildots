@@ -254,3 +254,137 @@ type StatusResponse struct {
 	OnlineCount int    `json:"online_count"`
 	Error       string `json:"error,omitempty"`
 }
+
+const (
+	ShellKindSession = "session"
+	ShellKindExec    = "exec"
+)
+
+const (
+	ShellStatusPending   = "pending"
+	ShellStatusApproved  = "approved"
+	ShellStatusDenied    = "denied"
+	ShellStatusExpired   = "expired"
+	ShellStatusCancelled = "cancelled"
+	ShellStatusFailed    = "failed"
+)
+
+const (
+	ShellSessionPending  = "pending"
+	ShellSessionStarting = "starting"
+	ShellSessionAttached = "attached"
+	ShellSessionDetached = "detached"
+	ShellSessionExited   = "exited"
+	ShellSessionClosed   = "closed"
+	ShellSessionFailed   = "failed"
+)
+
+const (
+	ShellApprovalTTL   = 2 * time.Minute
+	ShellTrustDuration = 15 * time.Minute
+	ShellIdleTimeout   = 30 * time.Minute
+	MaxShellSessions   = 2
+	MaxShellApprovals  = 8
+	MaxExecOutputBytes = 10 << 20
+	ShellClampColsMin  = 1
+	ShellClampColsMax  = 500
+	ShellClampRowsMin  = 1
+	ShellClampRowsMax  = 500
+	ShellDefaultCols   = 80
+	ShellDefaultRows   = 24
+)
+
+const (
+	ShellFrameStdin  byte = 1
+	ShellFrameStdout byte = 2
+	ShellFrameStderr byte = 3
+	ShellFrameResize byte = 4
+	ShellFrameExit   byte = 5
+	ShellFrameError  byte = 6
+)
+
+type ShellRequestPayload struct {
+	Kind string   `json:"kind"`
+	Cwd  string   `json:"cwd,omitempty"`
+	Cols int      `json:"cols,omitempty"`
+	Rows int      `json:"rows,omitempty"`
+	Argv []string `json:"argv,omitempty"`
+}
+
+type ShellApprovalResponse struct {
+	ApprovalID   string    `json:"approval_id,omitempty"`
+	Status       string    `json:"status"`
+	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	SessionID    string    `json:"session_id,omitempty"`
+	SessionToken string    `json:"session_token,omitempty"`
+	Error        string    `json:"error,omitempty"`
+}
+
+type ShellApprovalRecord struct {
+	ID        string    `json:"approval_id"`
+	NodeID    string    `json:"node_id"`
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type IncomingShellApproval struct {
+	ApprovalID string    `json:"approval_id"`
+	NodeID     string    `json:"node_id"`
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	Cwd        string    `json:"cwd,omitempty"`
+	Argv       []string  `json:"argv,omitempty"`
+	Cols       int       `json:"cols,omitempty"`
+	Rows       int       `json:"rows,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+type ShellSessionInfo struct {
+	SessionID  string    `json:"session_id"`
+	PeerID     string    `json:"peer_id,omitempty"`
+	PeerName   string    `json:"peer_name,omitempty"`
+	Kind       string    `json:"kind"`
+	Cwd        string    `json:"cwd,omitempty"`
+	Argv       []string  `json:"argv,omitempty"`
+	Cols       int       `json:"cols,omitempty"`
+	Rows       int       `json:"rows,omitempty"`
+	Status     string    `json:"status"`
+	Attached   bool      `json:"attached"`
+	CreatedAt  time.Time `json:"created_at,omitempty"`
+	DetachedAt time.Time `json:"detached_at,omitempty"`
+}
+
+type ShellClientSession struct {
+	LocalID    string    `json:"local_id"`
+	ApprovalID string    `json:"approval_id,omitempty"`
+	Status     string    `json:"status"`
+	PeerID     string    `json:"peer_id,omitempty"`
+	PeerName   string    `json:"peer_name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	SessionID  string    `json:"session_id,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at,omitempty"`
+}
+
+type ShellExitFrame struct {
+	ExitCode int    `json:"exit_code"`
+	Error    string `json:"error,omitempty"`
+}
+
+type ShellResizeFrame struct {
+	Cols int `json:"cols"`
+	Rows int `json:"rows"`
+}
+
+type ShellErrorFrame struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type ShellFrame struct {
+	Type byte   `json:"type"`
+	Data string `json:"data,omitempty"`
+}

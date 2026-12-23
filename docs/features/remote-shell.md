@@ -1,7 +1,7 @@
 ---
 feature: remote-shell
 release: v0.2.0
-status: Approved
+status: In progress
 ---
 
 # Remote shell server

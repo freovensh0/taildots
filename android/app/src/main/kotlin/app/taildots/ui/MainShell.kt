@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,6 +40,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -57,6 +61,8 @@ import app.taildots.presentation.inbox.InboxViewModel
 import app.taildots.presentation.onboarding.ConnectionViewModel
 import app.taildots.presentation.send.SendViewModel
 import app.taildots.presentation.settings.SettingsViewModel
+import app.taildots.presentation.terminal.TerminalKey
+import app.taildots.presentation.terminal.TerminalViewModel
 import app.taildots.ui.components.Hairline
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.rememberNotificationPermissionState
@@ -66,6 +72,7 @@ import app.taildots.ui.inbox.InboxScreen
 import app.taildots.ui.onboarding.OnboardingScreen
 import app.taildots.ui.send.SendScreen
 import app.taildots.ui.settings.SettingsScreen
+import app.taildots.ui.terminal.TerminalScreen
 import app.taildots.ui.theme.LocalAnimationsEnabled
 import app.taildots.ui.theme.LocalTaildotsColors
 import app.taildots.ui.theme.TaildotsStyles
@@ -81,6 +88,7 @@ private val rootTabs = listOf(
     RootTab(NavRoutes.DEVICES, "Devices"),
     RootTab(NavRoutes.SEND, "Send"),
     RootTab(NavRoutes.INBOX, "Inbox"),
+    RootTab(NavRoutes.TERMINAL, "Terminal"),
     RootTab(NavRoutes.SETTINGS, "Settings"),
 )
 
@@ -96,12 +104,14 @@ fun MainShell() {
     val sendVm: SendViewModel = koinViewModel()
     val inboxVm: InboxViewModel = koinViewModel()
     val settingsVm: SettingsViewModel = koinViewModel()
+    val terminalVm: TerminalViewModel = koinViewModel()
     val deepLinkBus: DeepLinkBus = koinInject()
 
     val devicesState by devicesVm.state.collectAsStateWithLifecycle()
     val sendState by sendVm.state.collectAsStateWithLifecycle()
     val inboxState by inboxVm.state.collectAsStateWithLifecycle()
     val settingsState by settingsVm.state.collectAsStateWithLifecycle()
+    val terminalState by terminalVm.state.collectAsStateWithLifecycle()
 
     val permission = rememberNotificationPermissionState()
     val pickupImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -143,6 +153,28 @@ fun MainShell() {
         val tab = pendingTab ?: return@LaunchedEffect
         navigateTab(tab)
         deepLinkBus.consume(tab)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE && terminalVm.state.value.connection == "attached") {
+                terminalVm.disconnect()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val pendingShell by deepLinkBus.pendingShell.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingShell) {
+        val decision = pendingShell ?: return@LaunchedEffect
+        if (decision.approve) {
+            terminalVm.approveApproval(decision.requestId, false)
+        } else {
+            terminalVm.denyApproval(decision.requestId)
+        }
+        deepLinkBus.consumeShell(decision.requestId)
     }
 
     val colors = LocalTaildotsColors.current
@@ -220,6 +252,27 @@ fun MainShell() {
                         onClearError = inboxVm::clearError,
                     )
                 }
+            }
+            composable(NavRoutes.TERMINAL) {
+                TerminalScreen(
+                    state = terminalState,
+                    onOpenDevice = { nodeId -> terminalVm.openDevice(nodeId) },
+                    onReconnect = { terminalVm.reconnect() },
+                    onDisconnect = terminalVm::disconnect,
+                    onCloseActive = terminalVm::closeActive,
+                    onResize = terminalVm::resize,
+                    onInput = { text -> terminalVm.sendInput(text) },
+                    onKey = { key: TerminalKey -> terminalVm.sendInput("", key) },
+                    onCtrl = terminalVm::sendCtrl,
+                    onApproveApproval = terminalVm::approveApproval,
+                    onDenyApproval = terminalVm::denyApproval,
+                    onDismissApproval = terminalVm::dismissApprovalDialog,
+                    onReviewApproval = terminalVm::reviewApproval,
+                    onCloseSession = terminalVm::closeSession,
+                    onRefresh = { terminalVm.refresh(manual = true) },
+                    onClearError = terminalVm::clearError,
+                    onDismissMessage = terminalVm::dismissMessage,
+                )
             }
             composable(NavRoutes.SETTINGS) {
                 ScreenScroll {

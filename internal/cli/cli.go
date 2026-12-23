@@ -13,6 +13,7 @@ import (
 	"github.com/freovensh0/taildots/internal/config"
 	"github.com/freovensh0/taildots/internal/daemon"
 	"github.com/freovensh0/taildots/internal/protocol"
+	"github.com/freovensh0/taildots/internal/shellclient"
 	"github.com/freovensh0/taildots/internal/tui"
 )
 
@@ -40,6 +41,13 @@ const shortUsage = `Usage:
   taildots inbox copy ID
   taildots inbox delete ID
   taildots clipboard status | on | off | DEVICE on|off
+  taildots shell HOST [--cwd DIR] [--attach SESSION_ID] [--json]
+  taildots shell requests [--json]
+  taildots shell approve REQUEST_ID [--trust 15m] [--json]
+  taildots shell deny REQUEST_ID [--json]
+  taildots shell sessions [--json]
+  taildots shell close SESSION_ID [--json]
+  taildots exec HOST [--cwd DIR] [--timeout DURATION] [--json] -- CMD [ARGS...]
   taildots version [--json]
   taildots daemon --foreground`
 
@@ -109,16 +117,33 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdInbox(ctx, args[1:], stdout)
 	case "clipboard":
 		err = cmdClipboard(ctx, args[1:], stdout)
+	case "shell":
+		err = cmdShell(ctx, args[1:], stdin, stdout, stderr)
+	case "exec":
+		err = cmdExec(ctx, args[1:], stdin, stdout, stderr)
 	default:
 		err = usagef("unknown command %q", args[0])
 	}
 	if err == nil {
 		return 0
 	}
+	var exitErr *shellclient.ExitError
+	if errors.As(err, &exitErr) {
+		return shellclient.ClampExit(exitErr.Code)
+	}
 	return handleError(err, jsonMode, stdout, stderr)
 }
 
 func handleError(err error, jsonMode bool, stdout, stderr io.Writer) int {
+	var se *shellclient.UsageError
+	if errors.As(err, &se) {
+		if jsonMode {
+			printJSONError(stdout, "bad_request", se.Message)
+		} else {
+			fmt.Fprintln(stderr, "error:", se.Message)
+		}
+		return 2
+	}
 	var ue *usageError
 	if errors.As(err, &ue) {
 		if jsonMode {

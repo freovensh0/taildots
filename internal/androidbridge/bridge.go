@@ -25,6 +25,7 @@ type FileSink interface {
 }
 
 type Bridge struct {
+	localSocket     string
 	configDir       string
 	dataDir         string
 	version         string
@@ -64,11 +65,15 @@ func (b *Bridge) Start() error {
 	if err := os.Setenv("TS_LOGS_DIR", logsDir); err != nil {
 		return fmt.Errorf("set TS_LOGS_DIR: %w", err)
 	}
+	socketPath := filepath.Join(b.dataDir, "taildots.sock")
+	_ = os.Remove(socketPath)
+	b.localSocket = socketPath
 	paths := config.Paths{
 		ConfigDir: b.configDir,
 		DataDir:   b.dataDir,
 		DBPath:    filepath.Join(b.dataDir, "taildots.db"),
 		TSNetDir:  filepath.Join(b.dataDir, "tsnet"),
+		Socket:    socketPath,
 	}
 	adapter := &clipboard.FuncAdapter{
 		AdapterName: "android",
@@ -94,7 +99,7 @@ func (b *Bridge) Start() error {
 		ClipboardAdapter:   adapter,
 		TransfersDir:       filepath.Join(b.dataDir, "transfers"),
 		DefaultHostname:    b.defaultHostname,
-		DisableLocalSocket: true,
+		DisableLocalSocket: false,
 		Port:               protocol.PeerPort,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -504,4 +509,150 @@ func (b *Bridge) ClearPendingClipboard() {
 	if core, err := b.getCore(); err == nil {
 		core.ClearPendingClipboard()
 	}
+}
+
+func (b *Bridge) shellEndpoint() (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.core == nil || b.localSocket == "" {
+		return "", fmt.Errorf("taildots core is not running")
+	}
+	return b.localSocket, nil
+}
+
+func (b *Bridge) shellCall(method string, params, out any) error {
+	return b.shellCallTimeout(method, params, out, 10*time.Second)
+}
+
+func (b *Bridge) shellCallTimeout(method string, params, out any, timeout time.Duration) error {
+	socket, err := b.shellEndpoint()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return daemon.CallLocal(ctx, socket, method, params, out)
+}
+
+func (b *Bridge) IncomingShellApprovalsJSON() (string, error) {
+	var list []protocol.IncomingShellApproval
+	if err := b.shellCall("shell_incoming", nil, &list); err != nil {
+		return "", err
+	}
+	if list == nil {
+		list = []protocol.IncomingShellApproval{}
+	}
+	return jsonString(list)
+}
+
+func (b *Bridge) ApproveShellJSON(requestID string, trust bool) (string, error) {
+	var resp protocol.ShellApprovalResponse
+	if err := b.shellCall("shell_approve", map[string]any{"request_id": requestID, "trust": trust}, &resp); err != nil {
+		return "", err
+	}
+	return jsonString(resp)
+}
+
+func (b *Bridge) DenyShell(requestID string) error {
+	return b.shellCall("shell_deny", map[string]string{"request_id": requestID}, nil)
+}
+
+func (b *Bridge) ShellSessionsJSON() (string, error) {
+	var list []protocol.ShellSessionInfo
+	if err := b.shellCall("shell_sessions", nil, &list); err != nil {
+		return "", err
+	}
+	if list == nil {
+		list = []protocol.ShellSessionInfo{}
+	}
+	return jsonString(list)
+}
+
+func (b *Bridge) CloseShellSession(sessionID string) error {
+	return b.shellCall("shell_close", map[string]string{"session_id": sessionID}, nil)
+}
+
+func (b *Bridge) ShellClientSessionsJSON() (string, error) {
+	var list []protocol.ShellClientSession
+	if err := b.shellCall("shell_client_sessions", nil, &list); err != nil {
+		return "", err
+	}
+	if list == nil {
+		list = []protocol.ShellClientSession{}
+	}
+	return jsonString(list)
+}
+
+func (b *Bridge) OpenShellJSON(target, kind, cwd string, cols, rows int, argvJSON string) (string, error) {
+	var argv []string
+	if argvJSON != "" {
+		if err := json.Unmarshal([]byte(argvJSON), &argv); err != nil {
+			return "", fmt.Errorf("invalid argv: %w", err)
+		}
+	}
+	var sess protocol.ShellClientSession
+	if err := b.shellCall("shell_open", map[string]any{
+		"target": target, "kind": kind, "cwd": cwd, "cols": cols, "rows": rows, "argv": argv,
+	}, &sess); err != nil {
+		return "", err
+	}
+	return jsonString(sess)
+}
+
+func (b *Bridge) AttachShellExistingJSON(target, sessionID string, cols, rows int) (string, error) {
+	var sess protocol.ShellClientSession
+	if err := b.shellCall("shell_attach_existing", map[string]any{
+		"target": target, "session_id": sessionID, "cols": cols, "rows": rows,
+	}, &sess); err != nil {
+		return "", err
+	}
+	return jsonString(sess)
+}
+
+func (b *Bridge) ShellClientStatusJSON(localID string) (string, error) {
+	var sess protocol.ShellClientSession
+	if err := b.shellCall("shell_client_status", map[string]string{"local_id": localID}, &sess); err != nil {
+		return "", err
+	}
+	return jsonString(sess)
+}
+
+func (b *Bridge) WaitShellApprovalJSON(localID string) (string, error) {
+	var sess protocol.ShellClientSession
+	if err := b.shellCallTimeout("shell_wait_approval", map[string]string{"local_id": localID}, &sess, protocol.ShellApprovalTTL+30*time.Second); err != nil {
+		return "", err
+	}
+	return jsonString(sess)
+}
+
+func (b *Bridge) AttachShellJSON(localID string) (string, error) {
+	var sess protocol.ShellClientSession
+	if err := b.shellCall("shell_attach", map[string]string{"local_id": localID}, &sess); err != nil {
+		return "", err
+	}
+	return jsonString(sess)
+}
+
+func (b *Bridge) ReadShellFrameJSON(localID string, waitMS int) (string, error) {
+	var frame protocol.ShellFrame
+	if err := b.shellCall("shell_read", map[string]any{"local_id": localID, "wait_ms": waitMS}, &frame); err != nil {
+		return "", err
+	}
+	return jsonString(frame)
+}
+
+func (b *Bridge) WriteShell(localID string, kind int, base64Data string) error {
+	return b.shellCall("shell_write", map[string]any{"local_id": localID, "kind": kind, "data": base64Data}, nil)
+}
+
+func (b *Bridge) ResizeShell(localID string, cols, rows int) error {
+	return b.shellCall("shell_resize", map[string]any{"local_id": localID, "cols": cols, "rows": rows}, nil)
+}
+
+func (b *Bridge) DetachShell(localID string) error {
+	return b.shellCall("shell_detach", map[string]string{"local_id": localID}, nil)
+}
+
+func (b *Bridge) CancelShell(localID string) error {
+	return b.shellCall("shell_cancel", map[string]string{"local_id": localID}, nil)
 }

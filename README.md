@@ -8,10 +8,10 @@ run together in Android's single VPN slot.
 
 ## Status
 
-v0.1.0 implementation is in place. Go and Android automated tests pass through
-`./scripts/test.sh`, and `./scripts/build.sh` produces the Linux binary and Android debug
-APK. Manual verification on real tailnet devices and Android hardware is still open
-before the v0.1.0 features are marked Done.
+v0.1.0 implementation is in place and verified on a phone and Linux host; its features
+stay In progress until the remaining manual checks are ticked. v0.2.0 (remote shell) is
+in progress. Go and Android automated tests pass through `./scripts/test.sh`, and
+`./scripts/build.sh` produces the Linux binary and Android debug APK.
 
 ## Usage
 
@@ -24,6 +24,11 @@ taildots
 taildots send phone --text "hello"
 taildots send laptop --file ./notes.md
 taildots inbox
+taildots shell phone
+taildots shell requests
+taildots shell approve REQUEST_ID --trust 15m
+taildots exec phone -- uname -a
+taildots exec phone --json -- ls -la /tmp
 ```
 
 Android (Android 13 or newer, arm64): download the latest commit-suffixed debug APK from the

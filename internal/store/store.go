@@ -115,11 +115,31 @@ CREATE TABLE IF NOT EXISTS outbox_items (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox_items(status, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_inbox_created ON inbox_items(created_at);
+CREATE TABLE IF NOT EXISTS shell_approvals (
+  id TEXT PRIMARY KEY,
+  node_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  cwd TEXT NOT NULL DEFAULT '',
+  argv TEXT NOT NULL DEFAULT '[]',
+  cols INTEGER NOT NULL DEFAULT 80,
+  rows INTEGER NOT NULL DEFAULT 24,
+  status TEXT NOT NULL DEFAULT 'pending',
+  session_id TEXT NOT NULL DEFAULT '',
+  session_token_hash TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shell_approvals_status ON shell_approvals(status, expires_at);
+CREATE TABLE IF NOT EXISTS shell_trust (
+  node_id TEXT PRIMARY KEY,
+  until INTEGER NOT NULL
+);
 `)
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	_, err = s.db.Exec(`PRAGMA user_version = 1`)
+	_, err = s.db.Exec(`PRAGMA user_version = 2`)
 	return err
 }
 
@@ -596,4 +616,130 @@ func (s *Store) CloseExpired(now time.Time) error {
 		return err
 	}
 	return s.ExpirePairRequests(now)
+}
+
+func (s *Store) CreateShellApproval(r protocol.ShellApprovalRecord, cwd string, argv []string, cols, rows int) error {
+	rawArgv, _ := json.Marshal(argv)
+	_, err := s.db.Exec(`INSERT INTO shell_approvals(id,node_id,name,kind,cwd,argv,cols,rows,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.NodeID, r.Name, r.Kind, cwd, string(rawArgv), cols, rows, r.Status, r.CreatedAt.Unix(), r.ExpiresAt.Unix())
+	return err
+}
+
+func (s *Store) GetShellApproval(id string) (protocol.ShellApprovalRecord, error) {
+	var r protocol.ShellApprovalRecord
+	var created, expires int64
+	err := s.db.QueryRow(`SELECT id,node_id,name,kind,status,created_at,expires_at FROM shell_approvals WHERE id=?`, id).
+		Scan(&r.ID, &r.NodeID, &r.Name, &r.Kind, &r.Status, &created, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	r.CreatedAt = time.Unix(created, 0)
+	r.ExpiresAt = time.Unix(expires, 0)
+	return r, nil
+}
+
+func (s *Store) GetShellApprovalRequest(id string) (protocol.ShellApprovalRecord, string, []string, int, int, error) {
+	var r protocol.ShellApprovalRecord
+	var cwd, rawArgv string
+	var cols, rows int
+	var created, expires int64
+	err := s.db.QueryRow(`SELECT id,node_id,name,kind,status,cwd,argv,cols,rows,created_at,expires_at FROM shell_approvals WHERE id=?`, id).
+		Scan(&r.ID, &r.NodeID, &r.Name, &r.Kind, &r.Status, &cwd, &rawArgv, &cols, &rows, &created, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, "", nil, 0, 0, ErrNotFound
+	}
+	if err != nil {
+		return r, "", nil, 0, 0, err
+	}
+	var argv []string
+	_ = json.Unmarshal([]byte(rawArgv), &argv)
+	r.CreatedAt = time.Unix(created, 0)
+	r.ExpiresAt = time.Unix(expires, 0)
+	return r, cwd, argv, cols, rows, nil
+}
+
+func (s *Store) ListShellApprovals(status string) ([]protocol.IncomingShellApproval, error) {
+	rows, err := s.db.Query(`SELECT id,node_id,name,kind,cwd,argv,cols,rows,expires_at FROM shell_approvals WHERE status=? ORDER BY created_at DESC`, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []protocol.IncomingShellApproval
+	for rows.Next() {
+		var a protocol.IncomingShellApproval
+		var cwd, rawArgv string
+		var expires int64
+		if err := rows.Scan(&a.ApprovalID, &a.NodeID, &a.Name, &a.Kind, &cwd, &rawArgv, &a.Cols, &a.Rows, &expires); err != nil {
+			return nil, err
+		}
+		a.Cwd = cwd
+		_ = json.Unmarshal([]byte(rawArgv), &a.Argv)
+		a.ExpiresAt = time.Unix(expires, 0)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SetShellApprovalStatus(id, status string) error {
+	res, err := s.db.Exec(`UPDATE shell_approvals SET status=? WHERE id=?`, status, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) BridgeShellApproval(id, status, sessionID, tokenHash string) error {
+	res, err := s.db.Exec(`UPDATE shell_approvals SET status=?, session_id=?, session_token_hash=? WHERE id=?`, status, sessionID, tokenHash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetShellApprovalSession(id string) (sessionID, tokenHash string, err error) {
+	err = s.db.QueryRow(`SELECT session_id, session_token_hash FROM shell_approvals WHERE id=?`, id).Scan(&sessionID, &tokenHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	return sessionID, tokenHash, err
+}
+
+func (s *Store) ExpireShellApprovals(now time.Time) error {
+	_, err := s.db.Exec(`UPDATE shell_approvals SET status=? WHERE status=? AND expires_at<=?`, protocol.ShellStatusExpired, protocol.ShellStatusPending, now.Unix())
+	return err
+}
+
+func (s *Store) SetShellTrust(nodeID string, until time.Time) error {
+	_, err := s.db.Exec(`INSERT INTO shell_trust(node_id,until) VALUES(?,?) ON CONFLICT(node_id) DO UPDATE SET until=excluded.until`, nodeID, until.Unix())
+	return err
+}
+
+func (s *Store) GetShellTrust(nodeID string, now time.Time) (time.Time, bool, error) {
+	var until int64
+	err := s.db.QueryRow(`SELECT until FROM shell_trust WHERE node_id=?`, nodeID).Scan(&until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if until <= now.Unix() {
+		_, _ = s.db.Exec(`DELETE FROM shell_trust WHERE node_id=?`, nodeID)
+		return time.Time{}, false, nil
+	}
+	return time.Unix(until, 0), true, nil
+}
+
+func (s *Store) ClearShellTrust(nodeID string) error {
+	_, err := s.db.Exec(`DELETE FROM shell_trust WHERE node_id=?`, nodeID)
+	return err
 }

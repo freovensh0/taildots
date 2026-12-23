@@ -138,6 +138,68 @@ data class PendingClipboard(
     val isEmpty: Boolean get() = text.isEmpty()
 }
 
+data class IncomingShellApproval(
+    val approvalId: String,
+    val nodeId: String,
+    val name: String,
+    val kind: String,
+    val cwd: String,
+    val argv: List<String>,
+    val cols: Int = 0,
+    val rows: Int = 0,
+    val expiresAt: Long = 0L,
+) {
+    val isExec: Boolean get() = kind == "exec"
+    val detail: String get() = if (argv.isNotEmpty()) argv.joinToString(" ") else cwd.ifBlank { "interactive" }
+}
+
+data class ShellSessionInfo(
+    val sessionId: String,
+    val peerId: String,
+    val peerName: String,
+    val kind: String,
+    val cwd: String,
+    val argv: List<String>,
+    val status: String,
+    val attached: Boolean,
+    val cols: Int,
+    val rows: Int,
+    val createdAt: Long,
+)
+
+data class ShellClientSession(
+    val localId: String,
+    val approvalId: String,
+    val status: String,
+    val peerId: String,
+    val peerName: String,
+    val kind: String,
+    val sessionId: String,
+    val error: String,
+    val expiresAt: Long,
+) {
+    val approved: Boolean get() = status == "approved" || status == "attached" || status == "detached"
+    val terminal: Boolean get() = approved || status == "denied" || status == "expired" || status == "cancelled" || status == "failed"
+}
+
+data class ShellFrame(
+    val type: Int,
+    val data: ByteArray,
+) {
+    val isTimeout: Boolean get() = type == 0
+    companion object {
+        const val STDIN = 1
+        const val STDOUT = 2
+        const val STDERR = 3
+        const val RESIZE = 4
+        const val EXIT = 5
+        const val ERROR = 6
+    }
+}
+
+data class ShellExit(val exitCode: Int, val error: String = "")
+data class ShellError(val code: String = "", val message: String = "")
+
 @Serializable
 internal data class GrantsDto(
     val send: Boolean = false,
@@ -246,6 +308,65 @@ internal data class PendingClipboardDto(
     val sender: String = "",
 )
 
+@Serializable
+internal data class IncomingShellApprovalDto(
+    @SerialName("approval_id") val approvalId: String = "",
+    @SerialName("node_id") val nodeId: String = "",
+    val name: String = "",
+    val kind: String = "session",
+    val cwd: String? = null,
+    val argv: List<String> = emptyList(),
+    val cols: Int = 0,
+    val rows: Int = 0,
+    @SerialName("expires_at") val expiresAt: String? = null,
+)
+
+@Serializable
+internal data class ShellSessionInfoDto(
+    @SerialName("session_id") val sessionId: String = "",
+    @SerialName("peer_id") val peerId: String? = null,
+    @SerialName("peer_name") val peerName: String? = null,
+    val kind: String = "session",
+    val cwd: String? = null,
+    val argv: List<String> = emptyList(),
+    val status: String = "",
+    val attached: Boolean = false,
+    val cols: Int = 0,
+    val rows: Int = 0,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+internal data class ShellClientSessionDto(
+    @SerialName("local_id") val localId: String = "",
+    @SerialName("approval_id") val approvalId: String = "",
+    val status: String = "",
+    @SerialName("peer_id") val peerId: String = "",
+    @SerialName("peer_name") val peerName: String = "",
+    val kind: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    val error: String = "",
+    @SerialName("expires_at") val expiresAt: String? = null,
+)
+
+@Serializable
+internal data class ShellFrameDto(
+    val type: Int = 0,
+    val data: String = "",
+)
+
+@Serializable
+internal data class ShellExitDto(
+    @SerialName("exit_code") val exitCode: Int = 0,
+    val error: String = "",
+)
+
+@Serializable
+internal data class ShellErrorDto(
+    val code: String = "",
+    val message: String = "",
+)
+
 object CoreJson {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -327,6 +448,84 @@ object CoreJson {
         val dto = json.decodeFromString(PendingClipboardDto.serializer(), raw)
         return PendingClipboard(text = dto.text, sender = dto.sender)
     }
+
+    fun parseShellApprovals(raw: String): List<IncomingShellApproval> =
+        json.decodeFromString(ListSerializer(IncomingShellApprovalDto.serializer()), raw)
+            .map {
+                IncomingShellApproval(
+                    approvalId = it.approvalId,
+                    nodeId = it.nodeId,
+                    name = it.name,
+                    kind = it.kind,
+                    cwd = it.cwd.orEmpty(),
+                    argv = it.argv,
+                    cols = it.cols,
+                    rows = it.rows,
+                    expiresAt = parseTime(it.expiresAt),
+                )
+            }
+
+    fun parseShellSessions(raw: String): List<ShellSessionInfo> =
+        json.decodeFromString(ListSerializer(ShellSessionInfoDto.serializer()), raw)
+            .map {
+                ShellSessionInfo(
+                    sessionId = it.sessionId,
+                    peerId = it.peerId.orEmpty(),
+                    peerName = it.peerName.orEmpty(),
+                    kind = it.kind,
+                    cwd = it.cwd.orEmpty(),
+                    argv = it.argv,
+                    status = it.status,
+                    attached = it.attached,
+                    cols = it.cols,
+                    rows = it.rows,
+                    createdAt = parseTime(it.createdAt),
+                )
+            }
+
+    fun parseShellClientSessions(raw: String): List<ShellClientSession> =
+        json.decodeFromString(ListSerializer(ShellClientSessionDto.serializer()), raw)
+            .map { it.toDomain() }
+
+    fun parseShellClientSession(raw: String): ShellClientSession =
+        json.decodeFromString(ShellClientSessionDto.serializer(), raw).toDomain()
+
+    private fun ShellClientSessionDto.toDomain(): ShellClientSession =
+        ShellClientSession(
+            localId = localId,
+            approvalId = approvalId,
+            status = status,
+            peerId = peerId,
+            peerName = peerName,
+            kind = kind,
+            sessionId = sessionId,
+            error = error,
+            expiresAt = parseTime(expiresAt),
+        )
+
+    fun parseShellFrame(raw: String): ShellFrame {
+        val dto = json.decodeFromString(ShellFrameDto.serializer(), raw)
+        val bytes = if (dto.data.isBlank()) ByteArray(0) else java.util.Base64.getDecoder().decode(dto.data)
+        return ShellFrame(type = dto.type, data = bytes)
+    }
+
+    fun parseShellExit(data: ByteArray): ShellExit {
+        val dto = json.decodeFromString(ShellExitDto.serializer(), data.decodeToString())
+        return ShellExit(exitCode = dto.exitCode, error = dto.error)
+    }
+
+    fun parseShellError(data: ByteArray): ShellError {
+        val dto = json.decodeFromString(ShellErrorDto.serializer(), data.decodeToString())
+        return ShellError(code = dto.code, message = dto.message)
+    }
+
+    fun encodeArgv(argv: List<String>): String =
+        json.encodeToString(ListSerializer(String.serializer()), argv)
+
+    fun encodeShellData(data: ByteArray): String = java.util.Base64.getEncoder().encodeToString(data)
+
+    fun encodeShellResize(cols: Int, rows: Int): ByteArray =
+        """{"cols":$cols,"rows":$rows}""".encodeToByteArray()
 
     fun encodeTargets(targets: List<String>): String =
         json.encodeToString(ListSerializer(String.serializer()), targets)

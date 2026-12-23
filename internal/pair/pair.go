@@ -29,6 +29,7 @@ type Service struct {
 	mu           sync.Mutex
 	OnIncoming   func(protocol.IncomingPairPrompt)
 	OnPaired     func(protocol.Device)
+	OnUnpaired   func(nodeID string)
 	pollInterval time.Duration
 }
 
@@ -326,6 +327,9 @@ func (s *Service) completeOutgoing(nodeID, name, requestID string, resp *protoco
 		return protocol.Device{}, err
 	}
 	_ = s.store.UpdatePairRequestStatus(requestID, "approved")
+	if !resp.Grants.Shell {
+		_ = s.store.ClearShellTrust(nodeID)
+	}
 	dev, err := s.store.GetDevice(nodeID)
 	if err != nil {
 		return protocol.Device{}, err
@@ -360,11 +364,25 @@ func (s *Service) Unpair(ctx context.Context, nodeID string) error {
 		_ = protocol.DoJSON(callCtx, client, http.MethodPost, "http://peer/v1/unpair", outgoing, protocol.PairUnpairPayload{NodeID: ""}, nil)
 		cancel()
 	}
-	return s.store.SetDeviceUnpaired(nodeID)
+	if err := s.store.SetDeviceUnpaired(nodeID); err != nil {
+		return err
+	}
+	_ = s.store.ClearShellTrust(nodeID)
+	if cb := s.OnUnpaired; cb != nil {
+		cb(nodeID)
+	}
+	return nil
 }
 
 func (s *Service) HandleRemoteUnpair(nodeID string) error {
-	return s.store.SetDeviceUnpaired(nodeID)
+	if err := s.store.SetDeviceUnpaired(nodeID); err != nil {
+		return err
+	}
+	_ = s.store.ClearShellTrust(nodeID)
+	if cb := s.OnUnpaired; cb != nil {
+		cb(nodeID)
+	}
+	return nil
 }
 
 func (s *Service) SetGrants(ctx context.Context, nodeID string, grants protocol.Grants) (protocol.Device, error) {
@@ -380,6 +398,12 @@ func (s *Service) SetGrants(ctx context.Context, nodeID string, grants protocol.
 	}
 	if err := s.store.SetDeviceGrants(nodeID, grants); err != nil {
 		return protocol.Device{}, err
+	}
+	if !grants.Shell {
+		_ = s.store.ClearShellTrust(nodeID)
+		if cb := s.OnUnpaired; cb != nil {
+			cb(nodeID)
+		}
 	}
 	return s.store.GetDevice(nodeID)
 }

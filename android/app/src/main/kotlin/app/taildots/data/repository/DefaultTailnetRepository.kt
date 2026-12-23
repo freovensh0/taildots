@@ -9,6 +9,10 @@ import app.taildots.core.CoreFailure
 import app.taildots.core.CoreJson
 import app.taildots.core.CoreStatus
 import app.taildots.core.Device
+import app.taildots.core.IncomingShellApproval
+import app.taildots.core.ShellClientSession
+import app.taildots.core.ShellFrame
+import app.taildots.core.ShellSessionInfo
 import app.taildots.core.Grants
 import app.taildots.core.InboxItem
 import app.taildots.core.IncomingPairRequest
@@ -140,6 +144,69 @@ class DefaultTailnetRepository(
 
     override suspend fun takeClipboardWrite(): String =
         withContext(ioDispatcher) { provider.current()?.takeClipboardWrite().orEmpty() }
+
+    override suspend fun incomingShellApprovals(): Result<List<IncomingShellApproval>> =
+        call { bridge -> CoreJson.parseShellApprovals(bridge.incomingShellApprovalsJSON()) }
+
+    override suspend fun approveShell(requestId: String, trust: Boolean): Result<Unit> =
+        call { bridge -> bridge.approveShellJSON(requestId, trust) }
+
+    override suspend fun denyShell(requestId: String): Result<Unit> =
+        call { bridge -> bridge.denyShell(requestId) }
+
+    override suspend fun shellSessions(): Result<List<ShellSessionInfo>> =
+        call { bridge -> CoreJson.parseShellSessions(bridge.shellSessionsJSON()) }
+
+    override suspend fun closeShellSession(sessionId: String): Result<Unit> =
+        call { bridge -> bridge.closeShellSession(sessionId) }
+
+    override suspend fun shellClientSessions(): Result<List<ShellClientSession>> =
+        call { bridge -> CoreJson.parseShellClientSessions(bridge.shellClientSessionsJSON()) }
+
+    override suspend fun openShell(
+        target: String,
+        kind: String,
+        cols: Int,
+        rows: Int,
+        argv: List<String>,
+    ): Result<ShellClientSession> =
+        call { bridge ->
+            CoreJson.parseShellClientSession(
+                bridge.openShellJSON(target, kind, "", cols.toLong(), rows.toLong(), CoreJson.encodeArgv(argv)),
+            )
+        }
+
+    override suspend fun attachShellExisting(
+        target: String,
+        sessionId: String,
+        cols: Int,
+        rows: Int,
+    ): Result<ShellClientSession> =
+        call { bridge -> CoreJson.parseShellClientSession(bridge.attachShellExistingJSON(target, sessionId, cols.toLong(), rows.toLong())) }
+
+    override suspend fun shellClientStatus(localId: String): Result<ShellClientSession> =
+        call { bridge -> CoreJson.parseShellClientSession(bridge.shellClientStatusJSON(localId)) }
+
+    override suspend fun waitShellApproval(localId: String): Result<ShellClientSession> =
+        call { bridge -> CoreJson.parseShellClientSession(bridge.waitShellApprovalJSON(localId)) }
+
+    override suspend fun attachShell(localId: String): Result<Unit> =
+        call { bridge -> bridge.attachShellJSON(localId) }
+
+    override suspend fun readShellFrame(localId: String, waitMs: Int): Result<ShellFrame> =
+        call { bridge -> CoreJson.parseShellFrame(bridge.readShellFrameJSON(localId, waitMs.toLong())) }
+
+    override suspend fun writeShell(localId: String, kind: Int, data: ByteArray): Result<Unit> =
+        call { bridge -> bridge.writeShell(localId, kind.toLong(), CoreJson.encodeShellData(data)) }
+
+    override suspend fun resizeShell(localId: String, cols: Int, rows: Int): Result<Unit> =
+        call { bridge -> bridge.resizeShell(localId, cols.toLong(), rows.toLong()) }
+
+    override suspend fun detachShell(localId: String): Result<Unit> =
+        call { bridge -> bridge.detachShell(localId) }
+
+    override suspend fun cancelShell(localId: String): Result<Unit> =
+        call { bridge -> bridge.cancelShell(localId) }
 
     private suspend fun cacheDevices(items: List<Device>) {
         withContext(ioDispatcher) { deviceDao.replaceAll(items.map { it.toEntity() }) }

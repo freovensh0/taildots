@@ -19,7 +19,7 @@ language they use.
 ## Layout
 
 - `cmd/taildots/` — Linux CLI and TUI binary entry point.
-- `internal/` — Go core packages (`tailnet`, `pair`, `api`, `daemon`, `store`, `protocol`, `config`, `send`, `clipboard`, `cli`, `tui`, `androidbridge`, `notify`).
+- `internal/` — Go core packages (`tailnet`, `pair`, `api`, `daemon`, `store`, `protocol`, `config`, `send`, `clipboard`, `shell`, `shellclient`, `cli`, `tui`, `androidbridge`, `notify`).
 - `bridge/` — gomobile-bindable facade that exposes the Go core to the Android AAR.
 - `android/` — Kotlin and Jetpack Compose app (`app.taildots`) and its Gradle project.
 - `scripts/` — plan gate and test/build/AAR tooling.

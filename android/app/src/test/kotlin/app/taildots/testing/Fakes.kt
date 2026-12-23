@@ -15,8 +15,12 @@ import app.taildots.core.Device
 import app.taildots.core.Grants
 import app.taildots.core.InboxItem
 import app.taildots.core.IncomingPairRequest
+import app.taildots.core.IncomingShellApproval
 import app.taildots.core.OutboxItem
 import app.taildots.core.PendingClipboard
+import app.taildots.core.ShellClientSession
+import app.taildots.core.ShellFrame
+import app.taildots.core.ShellSessionInfo
 import app.taildots.data.repository.AppSettings
 import app.taildots.data.repository.SettingsRepository
 import app.taildots.data.repository.TailnetRepository
@@ -325,6 +329,54 @@ class FakeTailnetRepository : TailnetRepository {
         Result.success(PendingClipboard())
     }
     var takeClipboardWriteValue: String = ""
+    var incomingShellApprovalsHandler: suspend () -> Result<List<IncomingShellApproval>> = { Result.success(emptyList()) }
+    var approveShellHandler: suspend (String, Boolean) -> Result<Unit> = { _, _ -> Result.success(Unit) }
+    var denyShellHandler: suspend (String) -> Result<Unit> = { Result.success(Unit) }
+    var shellSessionsHandler: suspend () -> Result<List<ShellSessionInfo>> = { Result.success(emptyList()) }
+    var closeShellSessionHandler: suspend (String) -> Result<Unit> = { Result.success(Unit) }
+    var shellClientSessionsHandler: suspend () -> Result<List<ShellClientSession>> = { Result.success(emptyList()) }
+    var openShellHandler: suspend (String, String, Int, Int, List<String>) -> Result<ShellClientSession> = { target, kind, _, _, _ ->
+        Result.success(
+            ShellClientSession(
+                localId = "local-1",
+                approvalId = "approval-1",
+                status = "pending",
+                peerId = target,
+                peerName = "laptop",
+                kind = kind,
+                sessionId = "",
+                error = "",
+                expiresAt = 0L,
+            ),
+        )
+    }
+    var attachShellExistingHandler: suspend (String, String, Int, Int) -> Result<ShellClientSession> = { target, sessionId, _, _ ->
+        Result.success(
+            ShellClientSession(
+                localId = "local-2",
+                approvalId = "approval-2",
+                status = "pending",
+                peerId = target,
+                peerName = "laptop",
+                kind = "session",
+                sessionId = sessionId,
+                error = "",
+                expiresAt = 0L,
+            ),
+        )
+    }
+    var shellClientStatusHandler: suspend (String) -> Result<ShellClientSession> = { localId ->
+        Result.success(ShellClientSession(localId = localId, approvalId = "a", status = "pending", peerId = "peer-1", peerName = "laptop", kind = "session", sessionId = "", error = "", expiresAt = 0L))
+    }
+    var waitShellApprovalHandler: suspend (String) -> Result<ShellClientSession> = { localId ->
+        Result.success(ShellClientSession(localId = localId, approvalId = "a", status = "approved", peerId = "peer-1", peerName = "laptop", kind = "session", sessionId = "session-1", error = "", expiresAt = 0L))
+    }
+    var attachShellHandler: suspend (String) -> Result<Unit> = { Result.success(Unit) }
+    var readShellFrameHandler: suspend (String, Int) -> Result<ShellFrame> = { _, _ -> Result.success(ShellFrame(0, ByteArray(0))) }
+    var writeShellHandler: suspend (String, Int, ByteArray) -> Result<Unit> = { _, _, _ -> Result.success(Unit) }
+    var resizeShellHandler: suspend (String, Int, Int) -> Result<Unit> = { _, _, _ -> Result.success(Unit) }
+    var detachShellHandler: suspend (String) -> Result<Unit> = { Result.success(Unit) }
+    var cancelShellHandler: suspend (String) -> Result<Unit> = { Result.success(Unit) }
 
     val calls = mutableListOf<String>()
     val paired = mutableListOf<String>()
@@ -342,6 +394,15 @@ class FakeTailnetRepository : TailnetRepository {
     val clipboardMasterCalls = mutableListOf<Boolean>()
     val clipboardDeviceCalls = mutableListOf<Pair<String, Boolean>>()
     val localClipboards = mutableListOf<String>()
+    val shellApproved = mutableListOf<Pair<String, Boolean>>()
+    val shellDenied = mutableListOf<String>()
+    val shellClosed = mutableListOf<String>()
+    val shellOpened = mutableListOf<List<Any>>()
+    val shellAttached = mutableListOf<String>()
+    val shellWritten = mutableListOf<Pair<Int, ByteArray>>()
+    val shellResized = mutableListOf<Pair<Int, Int>>()
+    val shellDetached = mutableListOf<String>()
+    val shellCancelled = mutableListOf<String>()
     var clearedPending = 0
     val foregroundCalls = mutableListOf<Boolean>()
 
@@ -510,6 +571,96 @@ class FakeTailnetRepository : TailnetRepository {
         val value = takeClipboardWriteValue
         takeClipboardWriteValue = ""
         return value
+    }
+
+    override suspend fun incomingShellApprovals(): Result<List<IncomingShellApproval>> {
+        calls += "incomingShellApprovals"
+        return incomingShellApprovalsHandler()
+    }
+
+    override suspend fun approveShell(requestId: String, trust: Boolean): Result<Unit> {
+        calls += "approveShell:$requestId:$trust"
+        shellApproved += requestId to trust
+        return approveShellHandler(requestId, trust)
+    }
+
+    override suspend fun denyShell(requestId: String): Result<Unit> {
+        calls += "denyShell:$requestId"
+        shellDenied += requestId
+        return denyShellHandler(requestId)
+    }
+
+    override suspend fun shellSessions(): Result<List<ShellSessionInfo>> {
+        calls += "shellSessions"
+        return shellSessionsHandler()
+    }
+
+    override suspend fun closeShellSession(sessionId: String): Result<Unit> {
+        calls += "closeShellSession:$sessionId"
+        shellClosed += sessionId
+        return closeShellSessionHandler(sessionId)
+    }
+
+    override suspend fun shellClientSessions(): Result<List<ShellClientSession>> {
+        calls += "shellClientSessions"
+        return shellClientSessionsHandler()
+    }
+
+    override suspend fun openShell(target: String, kind: String, cols: Int, rows: Int, argv: List<String>): Result<ShellClientSession> {
+        calls += "openShell:$target:$kind:$cols:$rows"
+        shellOpened += listOf(target, kind, cols, rows, argv)
+        return openShellHandler(target, kind, cols, rows, argv)
+    }
+
+    override suspend fun attachShellExisting(target: String, sessionId: String, cols: Int, rows: Int): Result<ShellClientSession> {
+        calls += "attachShellExisting:$target:$sessionId:$cols:$rows"
+        shellOpened += listOf(target, sessionId, cols, rows)
+        return attachShellExistingHandler(target, sessionId, cols, rows)
+    }
+
+    override suspend fun shellClientStatus(localId: String): Result<ShellClientSession> {
+        calls += "shellClientStatus:$localId"
+        return shellClientStatusHandler(localId)
+    }
+
+    override suspend fun waitShellApproval(localId: String): Result<ShellClientSession> {
+        calls += "waitShellApproval:$localId"
+        return waitShellApprovalHandler(localId)
+    }
+
+    override suspend fun attachShell(localId: String): Result<Unit> {
+        calls += "attachShell:$localId"
+        shellAttached += localId
+        return attachShellHandler(localId)
+    }
+
+    override suspend fun readShellFrame(localId: String, waitMs: Int): Result<ShellFrame> {
+        calls += "readShellFrame:$localId:$waitMs"
+        return readShellFrameHandler(localId, waitMs)
+    }
+
+    override suspend fun writeShell(localId: String, kind: Int, data: ByteArray): Result<Unit> {
+        calls += "writeShell:$localId:$kind"
+        shellWritten += kind to data.copyOf()
+        return writeShellHandler(localId, kind, data)
+    }
+
+    override suspend fun resizeShell(localId: String, cols: Int, rows: Int): Result<Unit> {
+        calls += "resizeShell:$localId:$cols:$rows"
+        shellResized += cols to rows
+        return resizeShellHandler(localId, cols, rows)
+    }
+
+    override suspend fun detachShell(localId: String): Result<Unit> {
+        calls += "detachShell:$localId"
+        shellDetached += localId
+        return detachShellHandler(localId)
+    }
+
+    override suspend fun cancelShell(localId: String): Result<Unit> {
+        calls += "cancelShell:$localId"
+        shellCancelled += localId
+        return cancelShellHandler(localId)
     }
 }
 
@@ -685,6 +836,96 @@ class FakeCoreBridge : CoreBridge {
     }
 
     override fun takeClipboardWrite(): String = clipboardWrite.also { clipboardWrite = "" }
+
+    var incomingShellApprovalsJson = "[]"
+    var approveShellJson = """{"approval_id":"approval-1","status":"approved"}"""
+    var shellSessionsJson = "[]"
+    var shellClientSessionsJson = "[]"
+    var openShellJson = """{"local_id":"local-1","approval_id":"approval-1","status":"pending","peer_id":"peer-1","peer_name":"laptop","kind":"session","session_id":"","error":""}"""
+    var attachShellExistingJson = """{"local_id":"local-2","approval_id":"approval-2","status":"pending","peer_id":"peer-1","peer_name":"laptop","kind":"session","session_id":"session-1","error":""}"""
+    var shellClientStatusJson = """{"local_id":"local-1","approval_id":"approval-1","status":"approved","peer_id":"peer-1","peer_name":"laptop","kind":"session","session_id":"session-1","error":""}"""
+    var waitShellApprovalJson = """{"local_id":"local-1","approval_id":"approval-1","status":"approved","peer_id":"peer-1","peer_name":"laptop","kind":"session","session_id":"session-1","error":""}"""
+    var attachShellJson = """{"local_id":"local-1","approval_id":"approval-1","status":"attached","peer_id":"peer-1","peer_name":"laptop","kind":"session","session_id":"session-1","error":""}"""
+    var readShellFrameJson = """{"type":0}"""
+    val shellCalls = mutableListOf<String>()
+    val shellWrites = mutableListOf<Triple<String, Int, String>>()
+    val shellResizes = mutableListOf<Triple<String, Int, Int>>()
+
+    override fun incomingShellApprovalsJSON(): String {
+        shellCalls += "incoming"
+        return incomingShellApprovalsJson
+    }
+
+    override fun approveShellJSON(requestId: String, trust: Boolean): String {
+        shellCalls += "approve:$requestId:$trust"
+        return approveShellJson
+    }
+
+    override fun denyShell(requestId: String) {
+        shellCalls += "deny:$requestId"
+    }
+
+    override fun shellSessionsJSON(): String {
+        shellCalls += "sessions"
+        return shellSessionsJson
+    }
+
+    override fun closeShellSession(sessionId: String) {
+        shellCalls += "close:$sessionId"
+    }
+
+    override fun shellClientSessionsJSON(): String {
+        shellCalls += "clientSessions"
+        return shellClientSessionsJson
+    }
+
+    override fun openShellJSON(target: String, kind: String, cwd: String, cols: Long, rows: Long, argvJson: String): String {
+        shellCalls += "open:$target:$kind:$cols:$rows:$argvJson"
+        return openShellJson
+    }
+
+    override fun attachShellExistingJSON(target: String, sessionId: String, cols: Long, rows: Long): String {
+        shellCalls += "attachExisting:$target:$sessionId:$cols:$rows"
+        return attachShellExistingJson
+    }
+
+    override fun shellClientStatusJSON(localId: String): String {
+        shellCalls += "status:$localId"
+        return shellClientStatusJson
+    }
+
+    override fun waitShellApprovalJSON(localId: String): String {
+        shellCalls += "wait:$localId"
+        return waitShellApprovalJson
+    }
+
+    override fun attachShellJSON(localId: String): String {
+        shellCalls += "attach:$localId"
+        return attachShellJson
+    }
+
+    override fun readShellFrameJSON(localId: String, waitMs: Long): String {
+        shellCalls += "read:$localId:$waitMs"
+        return readShellFrameJson
+    }
+
+    override fun writeShell(localId: String, kind: Long, base64Data: String) {
+        shellCalls += "write:$localId:$kind"
+        shellWrites += Triple(localId, kind.toInt(), base64Data)
+    }
+
+    override fun resizeShell(localId: String, cols: Long, rows: Long) {
+        shellCalls += "resize:$localId:$cols:$rows"
+        shellResizes += Triple(localId, cols.toInt(), rows.toInt())
+    }
+
+    override fun detachShell(localId: String) {
+        shellCalls += "detach:$localId"
+    }
+
+    override fun cancelShell(localId: String) {
+        shellCalls += "cancel:$localId"
+    }
 }
 
 class FakeCoreBridgeFactory(
