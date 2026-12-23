@@ -82,7 +82,8 @@ jobs:
         run: |
           set -eu
           version=$(tr -d '[:space:]' < VERSION)
-          asset="taildots-${version}-debug.apk"
+          short_sha=$(git rev-parse --short=7 HEAD)
+          asset="taildots-${version}-debug-${short_sha}.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$asset"
           sha256sum "$asset" > "$asset.sha256"
           sum=$(cut -d' ' -f1 "$asset.sha256")
