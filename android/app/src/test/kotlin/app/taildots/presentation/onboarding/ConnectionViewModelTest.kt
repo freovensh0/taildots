@@ -93,17 +93,49 @@ class ConnectionViewModelTest {
     }
 
     @Test
-    fun coreErrorIsShownAndRetryStartsBridge() = runTest(mainRule.bodyDispatcher) {
+    fun unavailableWhileCoreStartingKeepsLoadingUntilStatusArrives() = runTest(mainRule.bodyDispatcher) {
+        val fixture = Fixture(mainRule.scheduler)
+        var running = false
+        fixture.repository.statusHandler = {
+            if (running) {
+                Result.success(status(state = "running", deviceId = "self-1", deviceName = "phone"))
+            } else {
+                Result.failure(CoreFailure(CoreErrorKind.Unavailable, "tailnet core is not running"))
+            }
+        }
+        val vm = createViewModel(fixture)
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.loading)
+        assertNull(vm.state.value.coreError)
+        assertNull(vm.state.value.status)
+
+        running = true
+        vm.refresh()
+        mainRule.runCurrent()
+        assertFalse(vm.state.value.loading)
+        assertNull(vm.state.value.coreError)
+        assertEquals(ConnectionState.Running, vm.state.value.status?.connectionState)
+    }
+
+    @Test
+    fun startErrorIsShownAndRetryStartsBridge() = runTest(mainRule.bodyDispatcher) {
         val fixture = Fixture(mainRule.scheduler)
         fixture.repository.statusHandler = {
             Result.failure(CoreFailure(CoreErrorKind.Unavailable, "tailnet core is not running"))
         }
+        fixture.bridgeFactory.bridge.startError = IllegalStateException("socket denied")
         val vm = createViewModel(fixture)
         mainRule.runCurrent()
-        assertEquals("Tailnet core is not running.", vm.state.value.coreError)
+        assertTrue(vm.state.value.loading)
+        assertNull(vm.state.value.coreError)
+
+        vm.retryCore()
+        mainRule.runCurrent()
+        assertEquals("socket denied", vm.state.value.coreError)
         assertFalse(vm.state.value.loading)
         assertNull(fixture.coreController.current())
 
+        fixture.bridgeFactory.bridge.startError = null
         vm.retryCore()
         mainRule.runCurrent()
         assertEquals(1, fixture.bridgeFactory.bridge.started)

@@ -15,6 +15,7 @@ import (
 	"github.com/freovensh0/taildots/internal/protocol"
 	"github.com/freovensh0/taildots/internal/store"
 	"github.com/freovensh0/taildots/internal/tailnet"
+	"tailscale.com/logpolicy"
 )
 
 type fakeSink struct {
@@ -77,6 +78,54 @@ func TestBridgeBeforeStart(t *testing.T) {
 		t.Fatal("local clipboard before start should fail")
 	}
 	b.ClearPendingClipboard()
+}
+
+func TestBridgeStartCreatesLogsDirAndSetsEnv(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	t.Setenv("TS_LOGS_DIR", "")
+	node := &tailnet.MockNode{
+		StatusVal: tailnet.Status{State: tailnet.StateRunning, DeviceID: "android-id", DeviceName: "Android Phone"},
+	}
+	b := NewBridge(filepath.Join(root, "config"), dataDir, "0.1.0-test", "Android Phone", nil)
+	b.node = node
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Stop() })
+	want := filepath.Join(dataDir, "logs")
+	if got := os.Getenv("TS_LOGS_DIR"); got != want {
+		t.Fatalf("TS_LOGS_DIR = %q, want %q", got, want)
+	}
+	if got := logpolicy.LogsDir(t.Logf); got != want {
+		t.Fatalf("logpolicy.LogsDir = %q, want %q", got, want)
+	}
+	fi, err := os.Stat(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("logs dir mode = %v, isDir=%v", fi.Mode().Perm(), fi.IsDir())
+	}
+}
+
+func TestBridgeStartFailsWhenLogsDirCannotBeCreated(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "logs"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TS_LOGS_DIR", "")
+	b := NewBridge(filepath.Join(root, "config"), dataDir, "0.1.0-test", "Android Phone", nil)
+	if err := b.Start(); err == nil || !strings.Contains(err.Error(), "create logs dir") {
+		t.Fatalf("start error = %v", err)
+	}
+	if os.Getenv("TS_LOGS_DIR") != "" {
+		t.Fatalf("TS_LOGS_DIR set on failed start: %q", os.Getenv("TS_LOGS_DIR"))
+	}
 }
 
 func newStartedBridge(t *testing.T, node *tailnet.MockNode, sink FileSink) *Bridge {

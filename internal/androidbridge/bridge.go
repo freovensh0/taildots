@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -55,6 +56,13 @@ func (b *Bridge) Start() error {
 	defer b.mu.Unlock()
 	if b.core != nil {
 		return nil
+	}
+	logsDir := filepath.Join(b.dataDir, "logs")
+	if err := os.MkdirAll(logsDir, 0o700); err != nil {
+		return fmt.Errorf("create logs dir: %w", err)
+	}
+	if err := os.Setenv("TS_LOGS_DIR", logsDir); err != nil {
+		return fmt.Errorf("set TS_LOGS_DIR: %w", err)
 	}
 	paths := config.Paths{
 		ConfigDir: b.configDir,

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.taildots.core.ConnectionState
 import app.taildots.core.CoreController
+import app.taildots.core.CoreErrorKind
 import app.taildots.core.CoreErrors
 import app.taildots.core.CoreStatus
 import app.taildots.core.Validators
@@ -393,13 +394,16 @@ class ConnectionViewModel(
         }.onFailure { error ->
             val startError = coreController.startError.value
             _state.update { current ->
-                if (current.status == null) {
-                    current.copy(
+                when {
+                    current.status != null -> current
+                    startError != null -> current.copy(loading = false, coreError = startError)
+                    coreController.current() == null &&
+                        CoreErrors.classify(error) == CoreErrorKind.Unavailable ->
+                        current.copy(loading = true, coreError = null)
+                    else -> current.copy(
                         loading = false,
-                        coreError = startError ?: CoreErrors.userMessage(error, "Tailnet core is not running."),
+                        coreError = CoreErrors.userMessage(error, "Tailnet core is not running."),
                     )
-                } else {
-                    current
                 }
             }
         }
