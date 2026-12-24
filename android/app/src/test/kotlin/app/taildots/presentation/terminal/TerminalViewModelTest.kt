@@ -233,6 +233,33 @@ class TerminalViewModelTest {
     }
 
     @Test
+    fun readFailureMarksDetachedAndReconnectReattaches() = runTest(mainRule.bodyDispatcher) {
+        val repo = FakeTailnetRepository()
+        repo.devicesFlow.value = listOf(shellDevice())
+        repo.readShellFrameHandler = { _, _ ->
+            Result.failure(CoreFailure(CoreErrorKind.DeviceOffline, "shell connection closed"))
+        }
+        val vm = createViewModel(repo)
+        mainRule.runCurrent()
+        vm.openDevice("peer-1", cols = 90, rows = 30)
+        mainRule.runCurrent()
+        mainRule.runCurrent()
+        assertEquals("detached", vm.state.value.connection)
+        assertEquals("Connection lost. Reconnect to continue.", vm.state.value.message)
+
+        repo.attachShellExistingHandler = { target, sessionId, cols, rows ->
+            Result.success(
+                ShellClientSession("local-2", "approval-2", "approved", target, "laptop", "session", sessionId, "", 0L),
+            )
+        }
+        repo.readShellFrameHandler = { _, _ -> Result.success(ShellFrame(0, ByteArray(0))) }
+        vm.reconnect(cols = 100, rows = 30)
+        mainRule.runCurrent()
+        assertEquals("attached", vm.state.value.connection)
+        assertTrue(repo.shellOpened.any { it.size == 4 && it[0] == "peer-1" && it[1] == "session-1" })
+    }
+
+    @Test
     fun parserErrorFrameShowsError() = runTest(mainRule.bodyDispatcher) {
         val repo = FakeTailnetRepository()
         repo.devicesFlow.value = listOf(shellDevice())

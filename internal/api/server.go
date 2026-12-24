@@ -420,6 +420,7 @@ func (s *Server) attachShellWebSocket(w http.ResponseWriter, r *http.Request, de
 		stream.Detach()
 		return
 	}
+	conn.SetReadLimit(1 << 20)
 	defer conn.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()

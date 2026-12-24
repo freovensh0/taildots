@@ -259,7 +259,20 @@ class TerminalViewModel(
             while (isActive) {
                 val result = repository.readShellFrame(localId, 150)
                 val frame = result.getOrNull()
-                if (frame == null || frame.isTimeout) {
+                if (frame == null) {
+                    if (result.exceptionOrNull() != null) {
+                        _state.update {
+                            it.copy(
+                                connection = "detached",
+                                message = "Connection lost. Reconnect to continue.",
+                            )
+                        }
+                        return@launch
+                    }
+                    delay(20)
+                    continue
+                }
+                if (frame.isTimeout) {
                     delay(20)
                     continue
                 }

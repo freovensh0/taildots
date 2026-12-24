@@ -205,6 +205,95 @@ func TestClientApprovalAttachIOAndDetach(t *testing.T) {
 	}
 }
 
+func TestClientReadTimeoutKeepsAttachAlive(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "taildots.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_ = st.UpsertDevice(protocol.Device{NodeID: "peer-1", Name: "phone"})
+	_ = st.SetDevicePaired("peer-1", "phone", protocol.Grants{Send: true, Shell: true}, protocol.HashToken("peer-token"), "peer-token")
+	ps, mgr := startPeerServer(t, st)
+	hub := NewClientHub(st, directDialer{addr: ps.ln.Addr().String()})
+	t.Cleanup(hub.CloseAll)
+	dev, _ := st.GetDevice("peer-1")
+
+	sess, err := hub.OpenApproval(context.Background(), dev, protocol.ShellRequestPayload{Kind: protocol.ShellKindSession, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Approve(sess.ApprovalID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.WaitApproval(context.Background(), sess.LocalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Attach(context.Background(), sess.LocalID, ""); err != nil {
+		t.Fatal(err)
+	}
+	client, err := hub.Session(sess.LocalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		_, _, timedOut, err := client.ReadFrame(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("read timeout %d error = %v", i, err)
+		}
+		if !timedOut {
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	if info, err := hub.Status(sess.LocalID); err != nil || info.Status != "attached" {
+		t.Fatalf("status after read timeouts = %+v err=%v", info, err)
+	}
+	if err := hub.Write(sess.LocalID, protocol.ShellFrameStdin, []byte("printf 'still-%s\n' alive\n")); err != nil {
+		t.Fatalf("write after read timeouts: %v", err)
+	}
+	if out := readUntil(t, hub, sess.LocalID, "still-alive"); !strings.Contains(out, "still-alive") {
+		t.Fatalf("output after read timeouts = %q", out)
+	}
+	_ = hub.Cancel(sess.LocalID)
+}
+
+func TestClientReceivesLargePTYChunk(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "taildots.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_ = st.UpsertDevice(protocol.Device{NodeID: "peer-1", Name: "phone"})
+	_ = st.SetDevicePaired("peer-1", "phone", protocol.Grants{Send: true, Shell: true}, protocol.HashToken("peer-token"), "peer-token")
+	ps, mgr := startPeerServer(t, st)
+	hub := NewClientHub(st, directDialer{addr: ps.ln.Addr().String()})
+	t.Cleanup(hub.CloseAll)
+	dev, _ := st.GetDevice("peer-1")
+
+	sess, err := hub.OpenApproval(context.Background(), dev, protocol.ShellRequestPayload{Kind: protocol.ShellKindSession, Cols: 200, Rows: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Approve(sess.ApprovalID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.WaitApproval(context.Background(), sess.LocalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Attach(context.Background(), sess.LocalID, ""); err != nil {
+		t.Fatal(err)
+	}
+	cmd := "stty -echo; head -c 40000 /dev/zero | tr '\\0' x; printf '\\nbig-done\\n'\n"
+	if err := hub.Write(sess.LocalID, protocol.ShellFrameStdin, []byte(cmd)); err != nil {
+		t.Fatal(err)
+	}
+	if out := readUntil(t, hub, sess.LocalID, "big-done"); !strings.Contains(out, "big-done") {
+		t.Fatalf("large output marker missing, got %d bytes", len(out))
+	}
+	_ = hub.Cancel(sess.LocalID)
+}
+
 func readUntil(t *testing.T, hub *ClientHub, localID, want string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -48,9 +48,94 @@ type ClientSession struct {
 	closeCh      chan struct{}
 }
 
+type wsFrame struct {
+	kind byte
+	data []byte
+}
+
+var errLocalDetach = errors.New("local detach")
+
 type wsStream struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
+	conn      *websocket.Conn
+	mu        sync.Mutex
+	frames    chan wsFrame
+	done      chan struct{}
+	closeOnce sync.Once
+	errMu     sync.Mutex
+	err       error
+	local     bool
+}
+
+func newWSStream(conn *websocket.Conn) *wsStream {
+	conn.SetReadLimit(1 << 20)
+	w := &wsStream{
+		conn:   conn,
+		frames: make(chan wsFrame, 256),
+		done:   make(chan struct{}),
+	}
+	go w.readLoop()
+	return w
+}
+
+func (w *wsStream) readLoop() {
+	for {
+		typ, data, err := w.conn.Read(context.Background())
+		if err != nil {
+			w.finish(err)
+			return
+		}
+		if typ != websocket.MessageBinary || len(data) == 0 {
+			continue
+		}
+		frame := wsFrame{kind: data[0], data: append([]byte(nil), data[1:]...)}
+		select {
+		case w.frames <- frame:
+		case <-w.done:
+			return
+		}
+	}
+}
+
+func (w *wsStream) finish(err error) {
+	w.closeOnce.Do(func() {
+		w.errMu.Lock()
+		if w.local {
+			w.err = errLocalDetach
+		} else {
+			w.err = err
+		}
+		w.errMu.Unlock()
+		_ = w.conn.CloseNow()
+		close(w.done)
+	})
+}
+
+func (w *wsStream) close() {
+	w.errMu.Lock()
+	w.local = true
+	w.errMu.Unlock()
+	w.finish(errLocalDetach)
+}
+
+func (w *wsStream) closedErr() error {
+	w.errMu.Lock()
+	defer w.errMu.Unlock()
+	if w.local || w.err == nil {
+		return errLocalDetach
+	}
+	return w.err
+}
+
+func (w *wsStream) open() bool {
+	if w == nil || w.conn == nil {
+		return false
+	}
+	select {
+	case <-w.done:
+		return false
+	default:
+		return true
+	}
 }
 
 func NewClientHub(st *store.Store, node protocol.Dialer) *ClientHub {
@@ -259,10 +344,6 @@ func (s *ClientSession) clientInfo() protocol.ShellClientSession {
 	return info
 }
 
-func (w *wsStream) open() bool {
-	return w != nil && w.conn != nil
-}
-
 func (h *ClientHub) Cancel(localID string) error {
 	h.mu.Lock()
 	s := h.sessions[localID]
@@ -299,8 +380,8 @@ func (s *ClientSession) shutdown() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	if s.stream != nil && s.stream.conn != nil {
-		_ = s.stream.conn.CloseNow()
+	if s.stream != nil {
+		s.stream.close()
 	}
 	s.stream = nil
 	s.mu.Unlock()
@@ -324,6 +405,13 @@ func (h *ClientHub) attachLocal(ctx context.Context, localID string) error {
 	if s.SessionID == "" || s.Token == "" {
 		return &protocol.APIError{Code: protocol.CodeConflict, Message: "session is not approved yet", Status: http.StatusConflict}
 	}
+	s.mu.Lock()
+	if s.stream != nil && s.stream.open() {
+		s.attachedOnce = true
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
 	conn, err := dialSession(ctx, h.peerClient(s.PeerID), outgoingToken(h, s.PeerID), s.SessionID, s.Token)
 	if err != nil {
 		if code := protocol.ErrorCode(err); code == protocol.CodeUnauthorized || code == protocol.CodeNotFound || code == protocol.CodeForbidden {
@@ -335,12 +423,16 @@ func (h *ClientHub) attachLocal(ctx context.Context, localID string) error {
 		}
 		return err
 	}
-	stream := &wsStream{conn: conn}
+	stream := newWSStream(conn)
 	s.mu.Lock()
+	old := s.stream
 	s.stream = stream
 	s.attachedOnce = true
 	cols, rows := s.cols, s.rows
 	s.mu.Unlock()
+	if old != nil && old != stream {
+		old.close()
+	}
 	if cols > 0 && rows > 0 {
 		payload, _ := jsonMarshal(protocol.ShellResizeFrame{Cols: cols, Rows: rows})
 		_ = stream.writeFrame(protocol.ShellFrameResize, payload)
@@ -392,7 +484,7 @@ func dialSession(ctx context.Context, client *http.Client, peerToken, sessionID,
 func (w *wsStream) writeFrame(kind byte, payload []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.conn == nil {
+	if w.conn == nil || !w.open() {
 		return errors.New("stream closed")
 	}
 	frame := make([]byte, 1+len(payload))
@@ -410,22 +502,29 @@ func (s *ClientSession) ReadFrame(ctx context.Context) (byte, []byte, bool, erro
 	if stream == nil {
 		return 0, nil, false, &protocol.APIError{Code: protocol.CodeConflict, Message: "session is detached", Status: http.StatusConflict}
 	}
-	typ, data, err := stream.conn.Read(ctx)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	for {
+		select {
+		case frame := <-stream.frames:
+			return frame.kind, frame.data, false, nil
+		case <-ctx.Done():
 			return 0, nil, true, nil
+		case <-stream.done:
+			select {
+			case frame := <-stream.frames:
+				return frame.kind, frame.data, false, nil
+			default:
+			}
+			if errors.Is(stream.closedErr(), errLocalDetach) {
+				return 0, nil, true, nil
+			}
+			s.mu.Lock()
+			if s.stream == stream {
+				s.stream = nil
+			}
+			s.mu.Unlock()
+			return 0, nil, false, &protocol.APIError{Code: protocol.CodeConflict, Message: "shell connection closed", Status: http.StatusServiceUnavailable}
 		}
-		s.mu.Lock()
-		if s.stream == stream {
-			s.stream = nil
-		}
-		s.mu.Unlock()
-		return 0, nil, false, nil
 	}
-	if typ != websocket.MessageBinary || len(data) == 0 {
-		return s.ReadFrame(ctx)
-	}
-	return data[0], data[1:], false, nil
 }
 
 func (h *ClientHub) Write(localID string, kind byte, data []byte) error {
@@ -474,8 +573,8 @@ func (h *ClientHub) Detach(localID string) error {
 	stream := s.stream
 	s.stream = nil
 	s.mu.Unlock()
-	if stream != nil && stream.conn != nil {
-		_ = stream.conn.Close(websocket.StatusNormalClosure, "detached")
+	if stream != nil {
+		stream.close()
 	}
 	return nil
 }
