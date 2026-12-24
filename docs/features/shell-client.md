@@ -1,7 +1,7 @@
 ---
 feature: shell-client
 release: v0.2.0
-status: In progress
+status: Done
 ---
 
 # Shell client and exec
@@ -100,14 +100,14 @@ one local terminal per invocation, and remote port forwarding.
 
 ## Done criteria
 
-- [ ] Unit tests cover shell and exec argument parsing and validation, JSON schemas and
+- [x] Unit tests cover shell and exec argument parsing and validation, JSON schemas and
       exit codes, approval wait and cancellation, detach/reattach, timeout handling,
       output truncation and TUI model updates for the Shell tab and approval modal.
-- [ ] Integration tests with a fake shell server cover interactive attach, resize,
+- [x] Integration tests with a fake shell server cover interactive attach, resize,
       stdout/stderr separation, exit code propagation, denied/expired/busy errors and
       reattach with a session token.
-- [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual two-device test on the real tailnet: `taildots shell` interactive session
+- [x] `./scripts/test.sh` and `./scripts/build.sh` pass.
+- [x] Manual two-device test on the real tailnet: `taildots shell` interactive session
       with resize and detach/reattach, `taildots exec` plain and `--json` with non-zero
       exit code, approval commands from CLI and TUI, and TUI Shell tab at 80x24 in dark
       and light terminals.

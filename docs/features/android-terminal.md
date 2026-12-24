@@ -1,7 +1,7 @@
 ---
 feature: android-terminal
 release: v0.2.0
-status: In progress
+status: Done
 ---
 
 # Android terminal client
@@ -92,14 +92,14 @@ port forwarding. Android terminal works only while the app is open in the foregr
 
 ## Done criteria
 
-- [ ] JVM unit tests cover the terminal ViewModel states (picker, approval wait, attach,
+- [x] JVM unit tests cover the terminal ViewModel states (picker, approval wait, attach,
       detach/reconnect, exit, errors), ANSI parser behavior, key-row input mapping and
       approval actions.
-- [ ] Compose UI tests cover the Terminal tab picker, approval dialog, waiting and
+- [x] Compose UI tests cover the Terminal tab picker, approval dialog, waiting and
       attached states, key row and back navigation.
-- [ ] Go bridge tests cover shell approval/session bridge methods and stream chunking.
-- [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual Android 13+ arm64 device test on the real tailnet: open shell to Linux with
+- [x] Go bridge tests cover shell approval/session bridge methods and stream chunking.
+- [x] `./scripts/test.sh` and `./scripts/build.sh` pass.
+- [x] Manual Android 13+ arm64 device test on the real tailnet: open shell to Linux with
       local approval, type commands in the command bar, Ctrl/ESC/Tab/arrows, resize on
       rotation, disconnect and reconnect, approve/deny an incoming shell request from the
       phone, second request auto-approved after first approval, and background/foreground

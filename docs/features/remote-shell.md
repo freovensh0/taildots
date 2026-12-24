@@ -1,7 +1,7 @@
 ---
 feature: remote-shell
 release: v0.2.0
-status: In progress
+status: Done
 ---
 
 # Remote shell server
@@ -117,15 +117,15 @@ support, and Android acting as a shell server (Android is a client only in v0.2.
 
 ## Done criteria
 
-- [ ] Unit tests cover approval lifecycle (persistent trust, deny, expiry, cancel),
+- [x] Unit tests cover approval lifecycle (persistent trust, deny, expiry, cancel),
       trust cleared on revoke/unpair, grant and unpaired enforcement, session limit and
       pending limit, cwd validation, session token hashing and reattach rules.
-- [ ] Integration tests with a mock tailnet node cover request, approval, WebSocket
+- [x] Integration tests with a mock tailnet node cover request, approval, WebSocket
       attach, stdin/stdout/resize/exit frames, exec stdout/stderr separation and exit
       codes, timeout/cancel, reattach and cleanup on daemon stop.
-- [ ] Tests confirm logs and notifications never include command text, output or tokens.
-- [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual two-device test on the real tailnet: shell approval remembered across
+- [x] Tests confirm logs and notifications never include command text, output or tokens.
+- [x] `./scripts/test.sh` and `./scripts/build.sh` pass.
+- [x] Manual two-device test on the real tailnet: shell approval remembered across
       requests, deny and expiry, interactive PTY session with resize and reattach, exec
       with separate streams and exit codes, grant revocation mid-session and daemon
       restart.
