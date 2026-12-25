@@ -13,7 +13,8 @@ android/build/
 android/app/build/
 android/local.properties
 android/.kotlin/
-android/app/libs/
+android/app/libs/*
+!android/app/libs/libbox.aar.sha256
 
 # Local env and secrets
 .env

@@ -13,6 +13,10 @@ if [ ! -f android/app/libs/taildots-core.aar ] ||
   ./scripts/build-android-aar.sh
 fi
 
+if [ ! -f android/app/libs/libbox.aar ]; then
+  ./scripts/build-libbox.sh
+fi
+
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
   if [ -x /home/deploy/opt/jdk21/bin/java ]; then
     JAVA_HOME=/home/deploy/opt/jdk21

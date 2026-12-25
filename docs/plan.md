@@ -33,7 +33,7 @@ developed as a public GPL-3.0 repository.
 | --- | --- | --- | --- |
 | v0.1.0 | Tailnet link | Tailnet core; Send to device; Optional clipboard auto-sync; Linux CLI and TUI; Android app foundation | In progress |
 | v0.2.0 | Remote shell | Built-in remote shell server and access approvals; `taildots shell` TUI client; `taildots exec` for agents; Android terminal client | Done |
-| v0.3.0 | Android VPN base | Unbraid-derived VPN slot engine; Tailscale/Headscale and exit nodes; own WireGuard/OpenVPN/Shadowsocks configs and SOCKS5 proxy; per-app routing | Planned |
+| v0.3.0 | Android VPN base | Unbraid-derived VPN slot engine; Tailscale/Headscale and exit nodes; own WireGuard/OpenVPN/Shadowsocks configs and SOCKS5 proxy; per-app routing | In progress |
 | v0.4.0 | Android parity | VPN provider sign-ins; per-website routes, blocking, DNS filters, local names, chains/Via; profiles, backup/restore, widgets/tiles, stats and speed tests | Planned |
 | v0.5.0 | Windows | Windows daemon, CLI/TUI, clipboard and send/receive integration | Planned |
 | v0.6.0 | macOS (optional) | macOS daemon and CLI/TUI support | Planned |
@@ -53,6 +53,13 @@ developed as a public GPL-3.0 repository.
 - [remote-shell](features/remote-shell.md)
 - [shell-client](features/shell-client.md)
 - [android-terminal](features/android-terminal.md)
+
+#### v0.3.0 — Android VPN base
+
+- [vpn-slot-engine](features/vpn-slot-engine.md) (Done)
+- [tailscale-routes](features/tailscale-routes.md)
+- [own-vpn-proxies](features/own-vpn-proxies.md)
+- [per-app-routing](features/per-app-routing.md)
 
 Feature docs for later releases are written when each release's plan is opened.
 

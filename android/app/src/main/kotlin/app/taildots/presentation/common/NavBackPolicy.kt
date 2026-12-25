@@ -12,12 +12,14 @@ object NavRoutes {
     const val INBOX = "inbox"
     const val SETTINGS = "settings"
     const val TERMINAL = "terminal"
+    const val VPN = "vpn"
     const val DEVICE_DETAIL_PATTERN = "device/{nodeId}"
     const val DEVICE_DETAIL_PREFIX = "device/"
 
     fun deviceDetail(nodeId: String): String = "$DEVICE_DETAIL_PREFIX$nodeId"
 
-    fun isDetailRoute(route: String?): Boolean = route?.startsWith(DEVICE_DETAIL_PREFIX) == true
+    fun isDetailRoute(route: String?): Boolean =
+        route == VPN || route?.startsWith(DEVICE_DETAIL_PREFIX) == true
 
     fun rootTabFor(tab: String?): String = when (tab) {
         DEVICES, SEND, INBOX, SETTINGS, TERMINAL -> tab

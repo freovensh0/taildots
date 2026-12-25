@@ -40,6 +40,22 @@ import app.taildots.presentation.onboarding.ConnectionViewModel
 import app.taildots.presentation.send.SendViewModel
 import app.taildots.presentation.settings.SettingsViewModel
 import app.taildots.presentation.terminal.TerminalViewModel
+import app.taildots.presentation.vpn.VpnViewModel
+import app.taildots.vpn.AlarmVpnResumeScheduler
+import app.taildots.vpn.AndroidKeystoreVpnKeyProvider
+import app.taildots.vpn.AndroidVpnClock
+import app.taildots.vpn.AndroidVpnConsentGateway
+import app.taildots.vpn.AndroidVpnServiceLauncher
+import app.taildots.vpn.Compiler
+import app.taildots.vpn.SharedPrefsVpnPauseMarkers
+import app.taildots.vpn.VpnConsentGateway
+import app.taildots.vpn.VpnClock
+import app.taildots.vpn.VpnController
+import app.taildots.vpn.VpnPauseMarkers
+import app.taildots.vpn.VpnResumeScheduler
+import app.taildots.vpn.VpnServiceLauncher
+import app.taildots.vpn.VpnStateStore
+import app.taildots.vpn.VpnStore
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -88,10 +104,36 @@ val appModule: Module = module {
     single { ClipboardForegroundController(androidContext(), get()) }
     single { TaildotsNotifier(androidContext()) }
 
+    single { Compiler() }
+    single { VpnStateStore() }
+    single<VpnClock> { AndroidVpnClock(androidContext()) }
+    single {
+        VpnStore(
+            dir = File(androidContext().filesDir, "vpn"),
+            keyProvider = AndroidKeystoreVpnKeyProvider(),
+        )
+    }
+    single<VpnPauseMarkers> { SharedPrefsVpnPauseMarkers(androidContext(), get()) }
+    single<VpnResumeScheduler> { AlarmVpnResumeScheduler(androidContext()) }
+    single<VpnConsentGateway> { AndroidVpnConsentGateway(androidContext()) }
+    single<VpnServiceLauncher> { AndroidVpnServiceLauncher(androidContext()) }
+    single {
+        VpnController(
+            store = get(),
+            consent = get(),
+            launcher = get(),
+            stateStore = get(),
+            markers = get(),
+            scheduler = get(),
+            ioDispatcher = get(),
+        )
+    }
+
     viewModel { ConnectionViewModel(get(), get(), get(), get()) }
     viewModel { DevicesViewModel(get()) }
     viewModel { SendViewModel(get(), get(), get(), get()) }
     viewModel { InboxViewModel(get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get()) }
+    viewModel { VpnViewModel(controller = get(), store = get(), stateStore = get()) }
 }

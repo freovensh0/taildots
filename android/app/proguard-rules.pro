@@ -2,3 +2,6 @@
 -dontwarn kotlinx.serialization.**
 -keep class app.taildots.bridge.** { *; }
 -keep class go.** { *; }
+-keep class lb.** { *; }
+-keep class io.nekohasekai.libbox.** { *; }
+-keepclassmembers class app.taildots.** implements io.nekohasekai.libbox.** { *; }

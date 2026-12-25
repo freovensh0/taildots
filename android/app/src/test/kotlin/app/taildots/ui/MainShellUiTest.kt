@@ -41,6 +41,20 @@ import app.taildots.testing.FakeSettingsRepository
 import app.taildots.testing.FakeTailnetRepository
 import app.taildots.testing.device
 import app.taildots.testing.status
+import app.taildots.presentation.vpn.VpnViewModel
+import app.taildots.vpn.FakeVpnClock
+import app.taildots.vpn.FakeVpnConsentGateway
+import app.taildots.vpn.FakeVpnMarkers
+import app.taildots.vpn.FakeVpnScheduler
+import app.taildots.vpn.FakeVpnServiceLauncher
+import app.taildots.vpn.InMemoryVpnKeyProvider
+import app.taildots.vpn.VpnConsentGateway
+import app.taildots.vpn.VpnController
+import app.taildots.vpn.VpnPauseMarkers
+import app.taildots.vpn.VpnResumeScheduler
+import app.taildots.vpn.VpnServiceLauncher
+import app.taildots.vpn.VpnStateStore
+import app.taildots.vpn.VpnStore
 import app.taildots.ui.theme.LocalTaildotsColors
 import app.taildots.ui.theme.TaildotsTheme
 import java.io.File
@@ -81,6 +95,15 @@ class MainShellUiTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val vpnStore = VpnStore(
+            dir = File(context.filesDir, "test-vpn-${System.nanoTime()}"),
+            keyProvider = InMemoryVpnKeyProvider(),
+        ).also { it.load() }
+        val vpnStateStore = VpnStateStore()
+        val vpnMarkers = FakeVpnMarkers()
+        val vpnScheduler = FakeVpnScheduler()
+        val vpnConsentGateway = FakeVpnConsentGateway()
+        val vpnLauncher = FakeVpnServiceLauncher()
         koinModule = module {
             single<kotlinx.coroutines.CoroutineDispatcher> { Dispatchers.Unconfined }
             single<CoreBridgeFactory> { FakeCoreBridgeFactory() }
@@ -103,6 +126,24 @@ class MainShellUiTest {
             single<ItemLauncher> { itemLauncher }
             single { SharePayloadStore() }
             single { DeepLinkBus().also { deepLinkBus = it } }
+            single { vpnStateStore }
+            single { vpnStore }
+            single { FakeVpnClock() }
+            single<VpnConsentGateway> { vpnConsentGateway }
+            single<VpnServiceLauncher> { vpnLauncher }
+            single<VpnPauseMarkers> { vpnMarkers }
+            single<VpnResumeScheduler> { vpnScheduler }
+            single {
+                VpnController(
+                    store = vpnStore,
+                    consent = get(),
+                    launcher = get(),
+                    stateStore = vpnStateStore,
+                    markers = get(),
+                    scheduler = get(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            }
 
             viewModel {
                 ConnectionViewModel(
@@ -152,6 +193,14 @@ class MainShellUiTest {
                     appInfo = get(),
                     pollIntervalMs = 1_000_000L,
                     loginTimeoutMs = 1_000_000L,
+                )
+            }
+            viewModel {
+                VpnViewModel(
+                    controller = get(),
+                    store = vpnStore,
+                    stateStore = vpnStateStore,
+                    tickIntervalMs = 1_000_000L,
                 )
             }
         }
@@ -266,6 +315,35 @@ class MainShellUiTest {
         compose.waitForIdle()
         compose.onNodeWithTag("devices_screen").assertExists()
         compose.onNodeWithTag("tab_devices").assertIsSelected()
+    }
+
+    @Test
+    fun shellOpensVpnFromDevicesHidesBottomNavigationAndBackReturns() {
+        setShell()
+        compose.waitForIdle()
+        compose.onNodeWithTag("devices_vpn").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("vpn_screen").assertExists()
+        compose.onNodeWithTag("tab_devices").assertDoesNotExist()
+        compose.onNodeWithTag("tab_settings").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("devices_screen").assertExists()
+        compose.onNodeWithTag("tab_devices").assertIsSelected()
+    }
+
+    @Test
+    fun shellDeepLinkOpensVpnPageForNotificationTap() {
+        setShell()
+        compose.waitForIdle()
+        compose.runOnUiThread { deepLinkBus.openTab(NavRoutes.VPN) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("vpn_screen").assertExists()
+        compose.onNodeWithTag("tab_devices").assertDoesNotExist()
+        assertNull(deepLinkBus.pendingTab.value)
+        compose.onNodeWithTag("vpn_back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("devices_screen").assertExists()
     }
 
     @Test

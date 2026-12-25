@@ -15,6 +15,12 @@ import app.taildots.R
 import app.taildots.core.InboxItem
 import app.taildots.core.IncomingPairRequest
 import app.taildots.core.IncomingShellApproval
+import app.taildots.presentation.common.NavRoutes
+import app.taildots.vpn.TaildotsVpnService
+import app.taildots.vpn.VpnPhase
+import app.taildots.vpn.VpnState
+import java.text.DateFormat
+import java.util.Date
 
 object NotificationChannels {
     const val SERVICE = "taildots_service"
@@ -22,9 +28,12 @@ object NotificationChannels {
     const val PAIRING = "taildots_pairing"
     const val CLIPBOARD = "taildots_clipboard"
     const val SHELL = "taildots_shell"
+    const val VPN = "taildots_vpn"
 
     const val SERVICE_NOTIFICATION_ID = 1001
     const val CLIPBOARD_NOTIFICATION_ID = 1002
+    const val VPN_NOTIFICATION_ID = 1101
+    const val VPN_ERROR_NOTIFICATION_ID = 1102
     const val INBOX_NOTIFICATION_BASE = 3000
     const val PAIRING_NOTIFICATION_BASE = 2000
     const val SHELL_NOTIFICATION_BASE = 4000
@@ -52,7 +61,12 @@ object NotificationChannels {
             description = "Alerts when a paired device requests remote shell access"
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
-        manager.createNotificationChannels(listOf(service, inbox, pairing, clipboard, shell))
+        val vpn = NotificationChannel(VPN, "VPN", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Ongoing VPN connection status"
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+        manager.createNotificationChannels(listOf(service, inbox, pairing, clipboard, shell, vpn))
     }
 }
 
@@ -195,6 +209,101 @@ class TaildotsNotifier(context: Context) {
 
     fun cancelClipboard() {
         runCatching { manager?.cancel(NotificationChannels.CLIPBOARD_NOTIFICATION_ID) }
+    }
+
+    fun vpnNotification(state: VpnState, nowMs: Long): Notification {
+        val builder = NotificationCompat.Builder(appContext, NotificationChannels.VPN)
+            .setSmallIcon(R.drawable.ic_taildots_notification)
+            .setContentTitle("VPN")
+            .setContentText(vpnText(state, nowMs))
+            .setContentIntent(openTabIntent(NavRoutes.VPN, requestCode = 70))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        if (state.phase == VpnPhase.Paused) {
+            builder.addAction(
+                R.drawable.ic_taildots_notification,
+                "Resume",
+                vpnActionPendingIntent(TaildotsVpnService.ACTION_RESUME, 61),
+            )
+        }
+        if (state.phase != VpnPhase.Off) {
+            builder.addAction(
+                R.drawable.ic_taildots_notification,
+                "Disconnect",
+                vpnActionPendingIntent(TaildotsVpnService.ACTION_DISCONNECT, 62),
+            )
+        }
+        return builder.build()
+    }
+
+    fun notifyVpn(state: VpnState, nowMs: Long) {
+        val notification = vpnNotification(state, nowMs)
+        runCatching { manager?.notify(NotificationChannels.VPN_NOTIFICATION_ID, notification) }
+    }
+
+    fun cancelVpn() {
+        runCatching { manager?.cancel(NotificationChannels.VPN_NOTIFICATION_ID) }
+    }
+
+    fun notifyVpnError(message: String) {
+        val notification = NotificationCompat.Builder(appContext, NotificationChannels.VPN)
+            .setSmallIcon(R.drawable.ic_taildots_notification)
+            .setContentTitle("VPN")
+            .setContentText(vpnSummary(message))
+            .setContentIntent(openTabIntent(NavRoutes.VPN, requestCode = 70))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
+        runCatching { manager?.notify(NotificationChannels.VPN_ERROR_NOTIFICATION_ID, notification) }
+    }
+
+    private fun vpnText(state: VpnState, nowMs: Long): String = when (state.phase) {
+        VpnPhase.Connecting -> "Connecting…"
+        VpnPhase.On -> "On"
+        VpnPhase.Off -> "Off"
+        VpnPhase.Blocked -> "Blocked: ${vpnSummary(state.error ?: "apps are offline")}"
+        VpnPhase.Error -> "Error: ${vpnSummary(state.error ?: "VPN failed")}"
+        VpnPhase.Paused -> vpnPausedText(state, nowMs)
+    }
+
+    private fun vpnPausedText(state: VpnState, nowMs: Long): String {
+        val deadline = state.pauseUntil
+        if (deadline == null) return "Paused"
+        val at = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(deadline))
+        val remaining = pauseRemainingText(deadline, nowMs)
+        val about = if (state.pauseApprox) "about " else ""
+        val base = "Paused until $about$at ($remaining left)"
+        return if (state.lockdown) {
+            "$base. Block connections without VPN is on; apps may stay offline."
+        } else {
+            base
+        }
+    }
+
+    fun pauseRemainingText(deadlineMs: Long, nowMs: Long): String {
+        val seconds = ((deadlineMs - nowMs).coerceAtLeast(0L)) / 1000L
+        val minutes = seconds / 60L
+        val rest = seconds % 60L
+        return if (minutes > 0) "${minutes}m ${rest}s" else "${rest}s"
+    }
+
+    private fun vpnSummary(text: String): String =
+        text.replace('\n', ' ').trim().take(120).ifEmpty { "VPN error" }
+
+    private fun vpnActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(appContext, TaildotsVpnService::class.java).setAction(action)
+        return PendingIntent.getService(
+            appContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     fun canPost(): Boolean {

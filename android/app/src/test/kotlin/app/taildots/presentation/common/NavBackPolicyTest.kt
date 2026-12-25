@@ -13,6 +13,7 @@ class NavBackPolicyTest {
         assertTrue(NavRoutes.isDetailRoute("device/peer-1"))
         assertFalse(NavRoutes.isDetailRoute("devices"))
         assertFalse(NavRoutes.isDetailRoute(null))
+        assertTrue(NavRoutes.isDetailRoute(NavRoutes.VPN))
     }
 
     @Test
@@ -22,11 +23,13 @@ class NavBackPolicyTest {
         assertEquals(NavRoutes.SEND, NavRoutes.rootTabFor(NavRoutes.SEND))
         assertEquals(NavRoutes.INBOX, NavRoutes.rootTabFor(NavRoutes.INBOX))
         assertEquals(NavRoutes.SETTINGS, NavRoutes.rootTabFor(NavRoutes.SETTINGS))
+        assertEquals(NavRoutes.DEVICES, NavRoutes.rootTabFor(NavRoutes.VPN))
     }
 
     @Test
     fun backPopsDetailGoesToDevicesFromTabsAndExitsAtRoot() {
         assertEquals(BackAction.PopDetail, NavBackPolicy.decide("device/peer-1"))
+        assertEquals(BackAction.PopDetail, NavBackPolicy.decide(NavRoutes.VPN))
         assertEquals(BackAction.ExitApp, NavBackPolicy.decide(NavRoutes.DEVICES))
         assertEquals(BackAction.GoToDevices, NavBackPolicy.decide(NavRoutes.SEND))
         assertEquals(BackAction.GoToDevices, NavBackPolicy.decide(NavRoutes.INBOX))

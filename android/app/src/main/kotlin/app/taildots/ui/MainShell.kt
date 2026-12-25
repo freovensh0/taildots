@@ -1,6 +1,7 @@
 package app.taildots.ui
 
 import android.Manifest
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,6 +64,7 @@ import app.taildots.presentation.send.SendViewModel
 import app.taildots.presentation.settings.SettingsViewModel
 import app.taildots.presentation.terminal.TerminalKey
 import app.taildots.presentation.terminal.TerminalViewModel
+import app.taildots.presentation.vpn.VpnViewModel
 import app.taildots.ui.components.Hairline
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.rememberNotificationPermissionState
@@ -73,6 +75,7 @@ import app.taildots.ui.onboarding.OnboardingScreen
 import app.taildots.ui.send.SendScreen
 import app.taildots.ui.settings.SettingsScreen
 import app.taildots.ui.terminal.TerminalScreen
+import app.taildots.ui.vpn.VpnScreen
 import app.taildots.ui.theme.LocalAnimationsEnabled
 import app.taildots.ui.theme.LocalTaildotsColors
 import app.taildots.ui.theme.TaildotsStyles
@@ -105,6 +108,7 @@ fun MainShell() {
     val inboxVm: InboxViewModel = koinViewModel()
     val settingsVm: SettingsViewModel = koinViewModel()
     val terminalVm: TerminalViewModel = koinViewModel()
+    val vpnVm: VpnViewModel = koinViewModel()
     val deepLinkBus: DeepLinkBus = koinInject()
 
     val devicesState by devicesVm.state.collectAsStateWithLifecycle()
@@ -112,6 +116,7 @@ fun MainShell() {
     val inboxState by inboxVm.state.collectAsStateWithLifecycle()
     val settingsState by settingsVm.state.collectAsStateWithLifecycle()
     val terminalState by terminalVm.state.collectAsStateWithLifecycle()
+    val vpnState by vpnVm.state.collectAsStateWithLifecycle()
 
     val permission = rememberNotificationPermissionState()
     val pickupImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -119,6 +124,9 @@ fun MainShell() {
     }
     val pickupFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) sendVm.importFile(uri)
+    }
+    val vpnConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        vpnVm.onConsentResult(result.resultCode == Activity.RESULT_OK)
     }
 
     fun navigateTab(tab: String) {
@@ -151,15 +159,28 @@ fun MainShell() {
     val pendingTab by deepLinkBus.pendingTab.collectAsStateWithLifecycle()
     LaunchedEffect(pendingTab) {
         val tab = pendingTab ?: return@LaunchedEffect
-        navigateTab(tab)
+        if (tab == NavRoutes.VPN) {
+            navController.navigate(NavRoutes.VPN) {
+                popUpTo(NavRoutes.DEVICES) { inclusive = false }
+                launchSingleTop = true
+            }
+        } else {
+            navigateTab(tab)
+        }
         deepLinkBus.consume(tab)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE && terminalVm.state.value.connection == "attached") {
-                terminalVm.disconnect()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> vpnVm.refreshFlags()
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (terminalVm.state.value.connection == "attached") {
+                        terminalVm.disconnect()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -217,6 +238,11 @@ fun MainShell() {
                         onReviewIncoming = devicesVm::reviewIncoming,
                         onDismissMessage = devicesVm::dismissMessage,
                         onClearError = devicesVm::clearError,
+                        onOpenVpn = {
+                            navController.navigate(NavRoutes.VPN) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
             }
@@ -291,6 +317,39 @@ fun MainShell() {
                         onOpenDevice = { nodeId -> navController.navigate(NavRoutes.deviceDetail(nodeId)) },
                         onDismissMessage = settingsVm::dismissMessage,
                         onClearError = settingsVm::clearError,
+                    )
+                }
+            }
+            composable(NavRoutes.VPN) {
+                ScreenScroll {
+                    VpnScreen(
+                        state = vpnState,
+                        onBack = { navController.popBackStack() },
+                        onConnect = {
+                            vpnVm.requestConnect { intent -> vpnConsentLauncher.launch(intent) }
+                        },
+                        onDisconnect = vpnVm::disconnect,
+                        onOpenPausePicker = vpnVm::openPausePicker,
+                        onDismissPausePicker = vpnVm::dismissPausePicker,
+                        onPause = vpnVm::pause,
+                        onResume = {
+                            vpnVm.requestResume { intent -> vpnConsentLauncher.launch(intent) }
+                        },
+                        onTryAgain = vpnVm::tryAgain,
+                        onRetrySave = vpnVm::retrySave,
+                        onOpenReset = vpnVm::openResetConfirm,
+                        onDismissReset = vpnVm::dismissResetConfirm,
+                        onConfirmReset = vpnVm::confirmReset,
+                        onOpenSaveProfile = vpnVm::openSaveProfile,
+                        onDismissSaveProfile = vpnVm::dismissSaveProfile,
+                        onCreateNameChange = vpnVm::onCreateNameChange,
+                        onConfirmSaveProfile = vpnVm::confirmSaveProfile,
+                        onOpenRename = vpnVm::openRename,
+                        onDismissRename = vpnVm::dismissRename,
+                        onRenameNameChange = vpnVm::onRenameNameChange,
+                        onConfirmRename = vpnVm::confirmRename,
+                        onSelectProfile = vpnVm::selectProfile,
+                        onDeleteProfile = vpnVm::deleteProfile,
                     )
                 }
             }

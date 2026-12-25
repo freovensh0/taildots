@@ -70,6 +70,7 @@ fun DevicesScreen(
     onReviewIncoming: (String) -> Unit,
     onDismissMessage: () -> Unit,
     onClearError: () -> Unit,
+    onOpenVpn: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTaildotsColors.current
@@ -120,6 +121,17 @@ fun DevicesScreen(
                 lines = statusLines,
                 contentDescription = "Tailnet status $stateLabel, $pairedCount paired, $onlineCount online",
                 modifier = Modifier.testTag("devices_dot_matrix"),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            PillButton(
+                text = "VPN",
+                onClick = onOpenVpn,
+                testTag = "devices_vpn",
             )
         }
         Spacer(Modifier.height(16.dp))

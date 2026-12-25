@@ -24,6 +24,7 @@ class CoreController(
         ServiceKeepAlive,
         App,
         Login,
+        Vpn,
     }
 
     private val mutex = Mutex()

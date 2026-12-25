@@ -24,6 +24,10 @@ if [ ! -f android/app/libs/taildots-core.aar ] ||
   ./scripts/build-android-aar.sh
 fi
 
+if [ ! -f android/app/libs/libbox.aar ]; then
+  ./scripts/build-libbox.sh
+fi
+
 go test -count=1 ./...
 
 cd android

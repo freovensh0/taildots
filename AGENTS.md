@@ -11,6 +11,8 @@ language they use.
 
 - Test: `./scripts/test.sh`
 - Build: `./scripts/build.sh`
+- libbox AAR: `./scripts/build-libbox.sh` (pinned sing-box v1.14.7 arm64; writes checksum and
+  `assets/notices.txt`); CI builds it before tests and APK assembly.
 - Gate check: `python3 scripts/check_plan.py`
 - Android debug APK: GitHub Actions `Android debug build` workflow; pushes to `master`,
   pull requests and manual dispatches run tests and build the debug APK. Non-pull-request
@@ -20,6 +22,11 @@ language they use.
 
 - `cmd/taildots/` — Linux CLI and TUI binary entry point.
 - `internal/` — Go core packages (`tailnet`, `pair`, `api`, `daemon`, `store`, `protocol`, `config`, `send`, `clipboard`, `shell`, `shellclient`, `cli`, `tui`, `androidbridge`, `notify`).
+- `android/app/src/main/kotlin/app/taildots/vpn/` — Keystore-sealed `VpnStore`, compiler, libbox
+  adapter, `VpnRuntime`, `VpnController` and `TaildotsVpnService`; `presentation/vpn/` and
+  `ui/vpn/` hold the VPN page state and UI.
+- `android/app/libs/libbox.aar.sha256` — committed SHA-256 of the pinned libbox AAR built by
+  `scripts/build-libbox.sh`; Gradle verifies it and `assets/notices.txt` before assembly.
 - `bridge/` — gomobile-bindable facade that exposes the Go core to the Android AAR.
 - `android/` — Kotlin and Jetpack Compose app (`app.taildots`) and its Gradle project.
 - `scripts/` — plan gate and test/build/AAR tooling.

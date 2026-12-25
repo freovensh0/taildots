@@ -11,9 +11,12 @@ run together in Android's single VPN slot.
 v0.1.0 implementation is in place and verified on a phone and Linux host; its features
 stay In progress until the remaining manual checks are ticked. v0.2.0 (remote shell,
 `taildots shell`/`taildots exec` and the Android Terminal tab) is implemented and verified
-on a phone and Linux host. Go and Android automated tests pass through
-`./scripts/test.sh`, and `./scripts/build.sh` produces the Linux binary and Android debug
-APK.
+on a phone and Linux host. v0.3.0 is in progress: the `vpn-slot-engine` foundation
+(Keystore-sealed VPN profiles, libbox/sing-box engine, fail-closed block-all, timed
+pause/resume, notifications and the VPN page) is implemented and covered by automated
+tests; its manual device verification is pending, and the later v0.3.0 route features are
+still to come. Go and Android automated tests pass through `./scripts/test.sh`, and
+`./scripts/build.sh` produces the Linux binary and Android debug APK.
 
 ## Usage
 
@@ -40,6 +43,7 @@ then send from the Send tab or the Android share sheet. The Terminal tab opens a
 a paired shell-granted Linux device and lists incoming shell approvals; approving a paired
 device remembers it until its shell access is revoked.
 
+The VPN page opens from the centered **VPN** button on the Devices screen once signed in.
 Each `debug-latest` release also includes a `.sha256` checksum file. The APK is signed
 with a stable debug key so later debug builds install over earlier ones. The prerelease
 is a test build from the latest master commit and is not a versioned v0.1.0 release.

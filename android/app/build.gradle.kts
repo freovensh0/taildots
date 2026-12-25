@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 
 plugins {
@@ -83,6 +84,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -111,8 +115,29 @@ tasks.withType<KotlinCompilationTask<*>>().configureEach {
     }
 }
 
+val verifyLibbox by tasks.registering {
+    val aar = layout.projectDirectory.file("libs/libbox.aar").asFile
+    val sum = layout.projectDirectory.file("libs/libbox.aar.sha256").asFile
+    val notices = layout.projectDirectory.file("src/main/assets/notices.txt").asFile
+    inputs.files(aar, sum, notices)
+    doLast {
+        check(aar.isFile) { "app/libs/libbox.aar is missing; run scripts/build-libbox.sh" }
+        check(sum.isFile) { "app/libs/libbox.aar.sha256 is missing" }
+        val want = sum.readText().trim().substringBefore(' ')
+        val got = MessageDigest.getInstance("SHA-256").digest(aar.readBytes()).joinToString("") { "%02x".format(it) }
+        check(got == want) {
+            "app/libs/libbox.aar doesn't match libbox.aar.sha256; rebuild it with scripts/build-libbox.sh"
+        }
+        check(notices.isFile && notices.length() > 0L) {
+            "src/main/assets/notices.txt is missing; run scripts/libbox-notices.sh"
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyLibbox) }
+
 dependencies {
     implementation(files("libs/taildots-core.aar"))
+    implementation(files("libs/libbox.aar"))
 
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)

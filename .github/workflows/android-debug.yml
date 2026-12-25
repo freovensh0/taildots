@@ -51,6 +51,15 @@ jobs:
           go install "golang.org/x/mobile/cmd/gobind@${mobile_version}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
+      - name: Cache libbox source
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/taildots-libbox/sing-box
+          key: libbox-36c518d82febfc36a2ce65ab5557ab14948e9afa
+
+      - name: Build libbox AAR
+        run: ./scripts/build-libbox.sh
+
       - name: Configure stable debug signing
         if: github.event_name != 'pull_request'
         env:

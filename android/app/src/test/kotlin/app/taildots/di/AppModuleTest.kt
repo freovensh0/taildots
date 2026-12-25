@@ -15,6 +15,14 @@ import app.taildots.platform.FileImporter
 import app.taildots.platform.ItemLauncher
 import app.taildots.platform.NotificationPermissionChecker
 import app.taildots.platform.SharePayloadStore
+import app.taildots.vpn.Compiler
+import app.taildots.vpn.VpnConsentGateway
+import app.taildots.vpn.VpnController
+import app.taildots.vpn.VpnPauseMarkers
+import app.taildots.vpn.VpnResumeScheduler
+import app.taildots.vpn.VpnServiceLauncher
+import app.taildots.vpn.VpnStateStore
+import app.taildots.vpn.VpnStore
 import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -57,5 +65,13 @@ class AppModuleTest {
         assertNotNull(koin.get<DeepLinkBus>())
         assertNotNull(koin.get<ClipboardForegroundController>())
         assertNotNull(koin.get<TaildotsNotifier>())
+        assertNotNull(koin.get<Compiler>())
+        assertNotNull(koin.get<VpnStateStore>())
+        assertNotNull(koin.get<VpnStore>())
+        assertNotNull(koin.get<VpnPauseMarkers>())
+        assertNotNull(koin.get<VpnResumeScheduler>())
+        assertNotNull(koin.get<VpnConsentGateway>())
+        assertNotNull(koin.get<VpnServiceLauncher>())
+        assertNotNull(koin.get<VpnController>())
     }
 }
