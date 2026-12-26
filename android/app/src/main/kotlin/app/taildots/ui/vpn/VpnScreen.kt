@@ -1,5 +1,6 @@
 package app.taildots.ui.vpn
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,7 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.taildots.R
+import app.taildots.presentation.vpn.VpnExitNodeRow
 import app.taildots.presentation.vpn.VpnProfileRow
+import app.taildots.presentation.vpn.VpnRouteRow
 import app.taildots.presentation.vpn.VpnUiState
 import app.taildots.ui.components.DotMatrixDisplay
 import app.taildots.ui.components.EmptyState
@@ -37,6 +41,7 @@ import app.taildots.ui.theme.TaildotsStyles
 import app.taildots.vpn.PAUSE_MINUTES_15
 import app.taildots.vpn.PAUSE_MINUTES_5
 import app.taildots.vpn.PAUSE_MINUTES_60
+import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.VpnPhase
 import java.text.DateFormat
 import java.util.Date
@@ -67,9 +72,28 @@ fun VpnScreen(
     onConfirmRename: () -> Unit,
     onSelectProfile: (String) -> Unit,
     onDeleteProfile: (String) -> Unit,
+    onOpenAddRoute: () -> Unit,
+    onDismissRouteChooser: () -> Unit,
+    onChooseTailnet: () -> Unit,
+    onChooseExit: () -> Unit,
+    onDismissTailnet: () -> Unit,
+    onTailnetNameChange: (String) -> Unit,
+    onConfirmTailnet: () -> Unit,
+    onDismissExitPicker: () -> Unit,
+    onRefreshExitNodes: () -> Unit,
+    onSelectExitNode: (String) -> Unit,
+    onDismissExitRoute: () -> Unit,
+    onExitRouteNameChange: (String) -> Unit,
+    onConfirmExitRoute: () -> Unit,
+    onDismissRouteDialogs: () -> Unit,
+    onUseAsDefault: (String) -> Unit,
+    onRemoveRoute: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTaildotsColors.current
+    BackHandler(enabled = state.routeDialogVisible) {
+        onDismissRouteDialogs()
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -202,7 +226,12 @@ fun VpnScreen(
         Hairline()
         Spacer(Modifier.height(20.dp))
 
-        RoutesSection(state)
+        RoutesSection(
+            state = state,
+            onOpenAddRoute = onOpenAddRoute,
+            onUseAsDefault = onUseAsDefault,
+            onRemoveRoute = onRemoveRoute,
+        )
     }
 
     if (state.pausePickerVisible) {
@@ -307,6 +336,44 @@ fun VpnScreen(
                 color = LocalTaildotsColors.current.muted,
             )
         }
+    }
+
+    if (state.routeChooserVisible) {
+        RouteChooserDialog(
+            signedIn = state.tailscaleSignedIn,
+            statusUnavailable = state.tailscaleError != null,
+            onDismiss = onDismissRouteChooser,
+            onChooseTailnet = onChooseTailnet,
+            onChooseExit = onChooseExit,
+        )
+    }
+
+    if (state.tailnetDialogVisible) {
+        TailnetDialog(
+            name = state.tailnetName,
+            error = state.tailnetError,
+            onNameChange = onTailnetNameChange,
+            onDismiss = onDismissTailnet,
+            onConfirm = onConfirmTailnet,
+        )
+    }
+
+    if (state.exitPickerVisible) {
+        ExitPickerDialog(
+            state = state,
+            onDismiss = onDismissExitPicker,
+            onRefresh = onRefreshExitNodes,
+            onSelectNode = onSelectExitNode,
+        )
+    }
+
+    if (state.exitRouteDialogVisible) {
+        ExitRouteDialog(
+            state = state,
+            onNameChange = onExitRouteNameChange,
+            onDismiss = onDismissExitRoute,
+            onConfirm = onConfirmExitRoute,
+        )
     }
 }
 
@@ -506,7 +573,12 @@ private fun ProfileRow(
 }
 
 @Composable
-private fun RoutesSection(state: VpnUiState) {
+private fun RoutesSection(
+    state: VpnUiState,
+    onOpenAddRoute: () -> Unit,
+    onUseAsDefault: (String) -> Unit,
+    onRemoveRoute: (String) -> Unit,
+) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Routes")
     Spacer(Modifier.height(8.dp))
@@ -514,12 +586,44 @@ private fun RoutesSection(state: VpnUiState) {
         KeyValueRow(label = "Default route", value = state.defaultRouteLabel)
     }
     Spacer(Modifier.height(4.dp))
-    Text(
-        text = "Configured routes: ${state.routeCount}",
-        style = TaildotsStyles.bodySmall,
-        color = colors.muted,
-        modifier = Modifier.testTag("vpn_routes_summary"),
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Configured routes: ${state.routeCount}",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("vpn_routes_summary"),
+        )
+        PillButton(
+            text = "Add route",
+            onClick = onOpenAddRoute,
+            testTag = "vpn_add_route",
+        )
+    }
+    if (!state.tailscaleSignedIn) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (state.tailscaleError != null) {
+                "Tailscale status is unavailable. Try again."
+            } else {
+                "Tailscale is signed out. Sign in from Settings to add Tailscale routes."
+            },
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.testTag("vpn_tailscale_signed_out"),
+        )
+    }
+    if (state.routeNotice != null) {
+        Spacer(Modifier.height(8.dp))
+        ErrorBanner(
+            message = state.routeNotice,
+            testTag = "vpn_route_notice",
+        )
+    }
     Spacer(Modifier.height(8.dp))
     if (state.routes.isEmpty()) {
         EmptyState(
@@ -529,24 +633,379 @@ private fun RoutesSection(state: VpnUiState) {
         )
     } else {
         state.routes.forEach { route ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = route.name,
-                    style = TaildotsStyles.body,
-                    color = colors.text,
-                    modifier = Modifier.weight(1f),
-                )
-                if (route.kind.isNotBlank()) {
-                    Text(text = route.kind.uppercase(Locale.US), style = TaildotsStyles.label, color = colors.muted)
-                }
-            }
+            RouteRow(
+                route = route,
+                onUseAsDefault = { onUseAsDefault(route.id) },
+                onRemove = { onRemoveRoute(route.id) },
+            )
             Hairline()
         }
+    }
+}
+
+@Composable
+private fun RouteRow(
+    route: VpnRouteRow,
+    onUseAsDefault: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_route_${route.id}")
+            .padding(vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .border(1.dp, colors.line, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("vpn_route_badge_${route.id}"),
+            ) {
+                Text(text = route.badge, style = TaildotsStyles.label, color = colors.text)
+            }
+            Spacer(Modifier.size(8.dp))
+            Text(
+                text = route.name,
+                style = TaildotsStyles.body,
+                color = colors.text,
+                modifier = Modifier.weight(1f),
+            )
+            if (route.isDefault) {
+                Text(
+                    text = "DEFAULT",
+                    style = TaildotsStyles.label,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_route_is_default_${route.id}"),
+                )
+            }
+        }
+        if (route.kind == ROUTE_KIND_TAILSCALE_EXIT) {
+            val detail = listOfNotNull(
+                route.exitNodeName?.takeIf { it.isNotBlank() },
+                route.exitNodeAddress?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (detail.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = detail,
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_route_detail_${route.id}"),
+                )
+            }
+        }
+        if (route.unavailableReason != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = route.unavailableReason,
+                style = TaildotsStyles.bodySmall,
+                color = colors.signal,
+                modifier = Modifier.testTag("vpn_route_unavailable_${route.id}"),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PillButton(
+                text = "Use as default",
+                onClick = onUseAsDefault,
+                enabled = !route.isDefault,
+                testTag = "vpn_route_use_default_${route.id}",
+            )
+            PillButton(
+                text = "Remove",
+                onClick = onRemove,
+                style = PillStyle.Signal,
+                testTag = "vpn_route_remove_${route.id}",
+            )
+        }
+    }
+}
+
+@Composable
+private fun RouteChooserDialog(
+    signedIn: Boolean,
+    statusUnavailable: Boolean,
+    onDismiss: () -> Unit,
+    onChooseTailnet: () -> Unit,
+    onChooseExit: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_route_chooser"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_route_chooser_cancel",
+            )
+        },
+    ) {
+        if (!signedIn) {
+            Text(
+                text = if (statusUnavailable) {
+                    "Tailscale status is unavailable. Try again from Settings or the VPN page."
+                } else {
+                    "Tailscale is signed out. Sign in from Settings to add Tailscale routes."
+                },
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_route_chooser_guidance"),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        PillButton(
+            text = "Tailnet",
+            onClick = onChooseTailnet,
+            enabled = signedIn,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "vpn_route_type_tailnet",
+        )
+        Spacer(Modifier.height(8.dp))
+        PillButton(
+            text = "Tailscale exit node",
+            onClick = onChooseExit,
+            enabled = signedIn,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "vpn_route_type_exit",
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Tailnet reaches tailnet peers, MagicDNS names and advertised subnets. An exit node sends all traffic through one node.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+    }
+}
+
+@Composable
+private fun TailnetDialog(
+    name: String,
+    error: String?,
+    onNameChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add Tailnet route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_tailnet_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_tailnet_cancel",
+            )
+            PillButton(
+                text = "Save",
+                onClick = onConfirm,
+                style = PillStyle.Active,
+                testTag = "vpn_tailnet_save",
+            )
+        },
+    ) {
+        QuietTextField(
+            value = name,
+            onValueChange = onNameChange,
+            placeholder = "Route name",
+            error = error,
+            testTag = "vpn_tailnet_name_field",
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "1-24 characters. Route names are unique. No endpoint or secret is needed.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+    }
+}
+
+@Composable
+private fun ExitPickerDialog(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelectNode: (String) -> Unit,
+) {
+    QuietDialog(
+        title = "Choose exit node",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_exit_picker"),
+        actions = {
+            PillButton(
+                text = "Refresh",
+                onClick = onRefresh,
+                enabled = !state.exitPickerLoading,
+                testTag = "vpn_exit_picker_refresh",
+            )
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_exit_picker_cancel",
+            )
+        },
+    ) {
+        if (state.exitPickerLoading) {
+            LoadingState(
+                label = "Loading exit nodes",
+                testTag = "vpn_exit_picker_loading",
+            )
+        } else {
+            if (state.exitPickerError != null) {
+                ErrorBanner(
+                    message = state.exitPickerError,
+                    testTag = "vpn_exit_picker_error",
+                )
+                Spacer(Modifier.height(8.dp))
+                PillButton(
+                    text = "Try again",
+                    onClick = onRefresh,
+                    testTag = "vpn_exit_picker_retry",
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.exitPickerLockedNodeId != null) {
+                InfoBanner(
+                    message = "Only one Tailscale exit node can be configured. Choose the same node to add another route, or remove its existing routes first.",
+                    testTag = "vpn_exit_picker_locked_note",
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.exitPickerError == null && state.exitPickerNodes.isEmpty()) {
+                EmptyState(
+                    title = "No exit nodes online",
+                    body = "Bring an exit-capable device online, then refresh.",
+                    testTag = "vpn_exit_picker_empty",
+                )
+            } else {
+                state.exitPickerNodes.forEach { node ->
+                    ExitNodeRow(
+                        node = node,
+                        locked = state.exitPickerLockedNodeId,
+                        onSelect = { onSelectNode(node.nodeId) },
+                    )
+                    Hairline()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExitNodeRow(
+    node: VpnExitNodeRow,
+    locked: String?,
+    onSelect: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val enabled = locked == null || locked == node.nodeId
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_exit_node_${node.nodeId}")
+            .padding(vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = node.name,
+                style = TaildotsStyles.body,
+                color = colors.text,
+                modifier = Modifier.weight(1f),
+            )
+            if (node.currentExit) {
+                Text(
+                    text = "CURRENT EXIT",
+                    style = TaildotsStyles.label,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_exit_node_current_${node.nodeId}"),
+                )
+            }
+            if (node.selected) {
+                Text(
+                    text = "SELECTED",
+                    style = TaildotsStyles.label,
+                    color = colors.muted,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .testTag("vpn_exit_node_selected_${node.nodeId}"),
+                )
+            }
+        }
+        if (node.address.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = node.address,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_exit_node_address_${node.nodeId}"),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        PillButton(
+            text = if (node.selected) "Add another route" else "Select",
+            onClick = onSelect,
+            enabled = enabled,
+            testTag = "vpn_exit_node_select_${node.nodeId}",
+        )
+    }
+}
+
+@Composable
+private fun ExitRouteDialog(
+    state: VpnUiState,
+    onNameChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add exit node route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_exit_route_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_exit_route_cancel",
+            )
+            PillButton(
+                text = "Save",
+                onClick = onConfirm,
+                style = PillStyle.Active,
+                testTag = "vpn_exit_route_save",
+            )
+        },
+    ) {
+        val detail = listOfNotNull(
+            state.exitRouteNodeName,
+            state.exitRouteNodeAddress,
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+        if (detail.isNotBlank()) {
+            Text(
+                text = detail,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_exit_route_node"),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        QuietTextField(
+            value = state.exitRouteName,
+            onValueChange = onNameChange,
+            placeholder = "Route name",
+            error = state.exitRouteNameError,
+            testTag = "vpn_exit_route_name_field",
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "1-24 characters. Route names are unique.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
     }
 }
 

@@ -41,6 +41,35 @@ data class CoreStatus(
         get() = connectionState == ConnectionState.OfflineError || connectionState == ConnectionState.Connecting
 }
 
+data class TailnetPeer(
+    val nodeId: String,
+    val name: String,
+    val ips: List<String> = emptyList(),
+    val online: Boolean = false,
+    val exitNodeOption: Boolean = false,
+    val exitNode: Boolean = false,
+)
+
+data class TailnetStatus(
+    val state: String = "unknown",
+    val signedIn: Boolean = false,
+    val magicDnsSuffix: String = "",
+    val ranges: List<String> = emptyList(),
+    val peers: List<TailnetPeer> = emptyList(),
+    val currentExitNodeId: String? = null,
+    val error: String? = null,
+) {
+    val isRunning: Boolean get() = signedIn && state == "running"
+}
+
+data class TailscaleLoopback(
+    val address: String,
+    val username: String,
+    val password: String,
+) {
+    override fun toString(): String = "TailscaleLoopback(address=$address, username=$username)"
+}
+
 data class Grants(
     val send: Boolean = false,
     val clipboard: Boolean = false,
@@ -221,6 +250,34 @@ internal data class StatusDto(
 )
 
 @Serializable
+internal data class TailnetPeerDto(
+    @SerialName("node_id") val nodeId: String = "",
+    val name: String = "",
+    val ips: List<String> = emptyList(),
+    val online: Boolean = false,
+    @SerialName("exit_node_option") val exitNodeOption: Boolean = false,
+    @SerialName("exit_node") val exitNode: Boolean = false,
+)
+
+@Serializable
+internal data class TailnetStatusDto(
+    val state: String = "unknown",
+    @SerialName("signed_in") val signedIn: Boolean = false,
+    @SerialName("magic_dns_suffix") val magicDnsSuffix: String = "",
+    val ranges: List<String> = emptyList(),
+    val peers: List<TailnetPeerDto> = emptyList(),
+    @SerialName("current_exit_node_id") val currentExitNodeId: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+internal data class TailscaleLoopbackDto(
+    val address: String = "",
+    val username: String = "",
+    val password: String = "",
+)
+
+@Serializable
 internal data class DeviceDto(
     @SerialName("node_id") val nodeId: String = "",
     val name: String = "",
@@ -386,6 +443,37 @@ object CoreJson {
             pairedCount = dto.pairedCount,
             onlineCount = dto.onlineCount,
             error = dto.error?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    fun parseTailnetStatus(raw: String): TailnetStatus {
+        val dto = json.decodeFromString(TailnetStatusDto.serializer(), raw)
+        return TailnetStatus(
+            state = dto.state,
+            signedIn = dto.signedIn,
+            magicDnsSuffix = dto.magicDnsSuffix.trim().trim('.').trim(),
+            ranges = dto.ranges,
+            peers = dto.peers.map { peer ->
+                TailnetPeer(
+                    nodeId = peer.nodeId,
+                    name = peer.name,
+                    ips = peer.ips,
+                    online = peer.online,
+                    exitNodeOption = peer.exitNodeOption,
+                    exitNode = peer.exitNode,
+                )
+            },
+            currentExitNodeId = dto.currentExitNodeId?.takeIf { it.isNotBlank() },
+            error = dto.error?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    fun parseTailscaleLoopback(raw: String): TailscaleLoopback {
+        val dto = json.decodeFromString(TailscaleLoopbackDto.serializer(), raw)
+        return TailscaleLoopback(
+            address = dto.address.trim(),
+            username = dto.username.trim(),
+            password = dto.password,
         )
     }
 

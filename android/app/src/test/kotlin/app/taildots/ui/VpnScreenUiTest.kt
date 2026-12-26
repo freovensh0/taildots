@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import app.taildots.presentation.devices.DevicesUiState
+import app.taildots.presentation.vpn.VpnExitNodeRow
 import app.taildots.presentation.vpn.VpnProfileRow
 import app.taildots.presentation.vpn.VpnRouteRow
 import app.taildots.presentation.vpn.VpnUiState
@@ -34,6 +38,7 @@ import app.taildots.vpn.PAUSE_MINUTES_60
 import app.taildots.vpn.VpnPhase
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,8 +51,12 @@ class VpnScreenUiTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private var backDispatcher: OnBackPressedDispatcher? = null
+
     private fun setScreen(content: @Composable () -> Unit) {
         compose.setContent {
+            val owner = LocalOnBackPressedDispatcherOwner.current
+            SideEffect { backDispatcher = owner?.onBackPressedDispatcher }
             TaildotsTheme(darkTheme = true) {
                 Column(
                     modifier = Modifier
@@ -97,6 +106,22 @@ class VpnScreenUiTest {
         onConfirmRename: () -> Unit = {},
         onSelectProfile: (String) -> Unit = {},
         onDeleteProfile: (String) -> Unit = {},
+        onOpenAddRoute: () -> Unit = {},
+        onDismissRouteChooser: () -> Unit = {},
+        onChooseTailnet: () -> Unit = {},
+        onChooseExit: () -> Unit = {},
+        onDismissTailnet: () -> Unit = {},
+        onTailnetNameChange: (String) -> Unit = {},
+        onConfirmTailnet: () -> Unit = {},
+        onDismissExitPicker: () -> Unit = {},
+        onRefreshExitNodes: () -> Unit = {},
+        onSelectExitNode: (String) -> Unit = {},
+        onDismissExitRoute: () -> Unit = {},
+        onExitRouteNameChange: (String) -> Unit = {},
+        onConfirmExitRoute: () -> Unit = {},
+        onDismissRouteDialogs: () -> Unit = {},
+        onUseAsDefault: (String) -> Unit = {},
+        onRemoveRoute: (String) -> Unit = {},
     ) {
         setScreen {
             VpnScreen(
@@ -123,6 +148,22 @@ class VpnScreenUiTest {
                 onConfirmRename = onConfirmRename,
                 onSelectProfile = onSelectProfile,
                 onDeleteProfile = onDeleteProfile,
+                onOpenAddRoute = onOpenAddRoute,
+                onDismissRouteChooser = onDismissRouteChooser,
+                onChooseTailnet = onChooseTailnet,
+                onChooseExit = onChooseExit,
+                onDismissTailnet = onDismissTailnet,
+                onTailnetNameChange = onTailnetNameChange,
+                onConfirmTailnet = onConfirmTailnet,
+                onDismissExitPicker = onDismissExitPicker,
+                onRefreshExitNodes = onRefreshExitNodes,
+                onSelectExitNode = onSelectExitNode,
+                onDismissExitRoute = onDismissExitRoute,
+                onExitRouteNameChange = onExitRouteNameChange,
+                onConfirmExitRoute = onConfirmExitRoute,
+                onDismissRouteDialogs = onDismissRouteDialogs,
+                onUseAsDefault = onUseAsDefault,
+                onRemoveRoute = onRemoveRoute,
             )
         }
     }
@@ -444,5 +485,237 @@ class VpnScreenUiTest {
         compose.onNodeWithText("Couldn't save VPN settings. Try again.").assertExists()
         compose.onNodeWithText("Try again").performClick()
         assertEquals(1, retried)
+    }
+
+    @Test
+    fun routeRowsShowTailscaleBadgeExitDetailsDefaultMarkerAndActions() {
+        var defaulted = ""
+        var removed = ""
+        setVpn(
+            baseState().copy(
+                tailscaleSignedIn = true,
+                routes = listOf(
+                    VpnRouteRow("r-tailnet", "Tailnet", "tailnet", isDefault = true),
+                    VpnRouteRow(
+                        id = "r-exit",
+                        name = "Office exit",
+                        kind = "tailscale_exit",
+                        exitNodeId = "node-exit-1",
+                        exitNodeName = "exit-one",
+                        exitNodeAddress = "100.64.0.9",
+                        unavailableReason = "Exit node is offline.",
+                    ),
+                ),
+                routeCount = 2,
+                defaultRouteLabel = "Tailnet",
+            ),
+            onUseAsDefault = { defaulted = it },
+            onRemoveRoute = { removed = it },
+        )
+        compose.onNodeWithTag("vpn_route_badge_r-tailnet").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("vpn_route_badge_r-exit").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("vpn_route_is_default_r-tailnet").assertExists()
+        compose.onNodeWithTag("vpn_route_detail_r-exit").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("exit-one · 100.64.0.9").assertExists()
+        compose.onNodeWithTag("vpn_route_unavailable_r-exit").assertExists()
+        compose.onNodeWithText("Exit node is offline.").assertExists()
+        compose.onNodeWithTag("vpn_route_use_default_r-tailnet").assertIsNotEnabled()
+        compose.onNodeWithTag("vpn_route_use_default_r-exit").performScrollTo().performClick()
+        compose.onNodeWithTag("vpn_route_remove_r-exit").performScrollTo().performClick()
+        assertEquals("r-exit", defaulted)
+        assertEquals("r-exit", removed)
+    }
+
+    @Test
+    fun routesSectionShowsSignedOutGuidanceAndRouteNotice() {
+        setVpn(
+            baseState().copy(
+                tailscaleSignedIn = false,
+                routeNotice = "This route is still used by Work (default). Change those profiles first.",
+            ),
+        )
+        compose.onNodeWithTag("vpn_tailscale_signed_out").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Tailscale is signed out. Sign in from Settings to add Tailscale routes.").assertExists()
+        compose.onNodeWithTag("vpn_route_notice").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("This route is still used by Work (default). Change those profiles first.").assertExists()
+    }
+
+    @Test
+    fun addRouteChooserShowsGuidanceWhenSignedOutAndDisablesTailscaleTypes() {
+        var dismissed = 0
+        setVpn(
+            baseState().copy(routeChooserVisible = true, tailscaleSignedIn = false),
+            onDismissRouteChooser = { dismissed++ },
+        )
+        compose.onNodeWithTag("vpn_route_chooser").assertExists()
+        compose.onNodeWithTag("vpn_route_chooser_guidance").assertExists()
+        compose.onNodeWithTag("vpn_route_type_tailnet").assertIsNotEnabled()
+        compose.onNodeWithTag("vpn_route_type_exit").assertIsNotEnabled()
+        compose.onNodeWithTag("vpn_route_chooser_cancel").performClick()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun addRouteChooserSelectsTailnetAndExitWhenSignedIn() {
+        var tailnet = 0
+        var exit = 0
+        setVpn(
+            baseState().copy(routeChooserVisible = true, tailscaleSignedIn = true),
+            onChooseTailnet = { tailnet++ },
+            onChooseExit = { exit++ },
+        )
+        compose.onNodeWithTag("vpn_route_type_tailnet").assertIsEnabled().performClick()
+        compose.onNodeWithTag("vpn_route_type_exit").assertIsEnabled().performClick()
+        assertEquals(1, tailnet)
+        assertEquals(1, exit)
+    }
+
+    @Test
+    fun tailnetDialogPrefillsNameShowsInlineErrorAndDispatches() {
+        val changed = mutableListOf<String>()
+        var saved = 0
+        var dismissed = 0
+        setVpn(
+            baseState().copy(
+                tailnetDialogVisible = true,
+                tailnetName = "Tailnet",
+                tailnetError = "A route with this name already exists.",
+            ),
+            onTailnetNameChange = { changed += it },
+            onConfirmTailnet = { saved++ },
+            onDismissTailnet = { dismissed++ },
+        )
+        compose.onNodeWithTag("vpn_tailnet_dialog").assertExists()
+        compose.onNodeWithText("Tailnet").assertExists()
+        compose.onNodeWithText("A route with this name already exists.").assertExists()
+        compose.onNodeWithTag("vpn_tailnet_name_field").performTextReplacement("Home tailnet")
+        compose.onNodeWithTag("vpn_tailnet_save").performClick()
+        compose.onNodeWithTag("vpn_tailnet_cancel").performClick()
+        assertEquals(listOf("Home tailnet"), changed)
+        assertEquals(1, saved)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun exitPickerShowsLoadingState() {
+        setVpn(
+            baseState().copy(
+                exitPickerVisible = true,
+                exitPickerLoading = true,
+                exitPickerLockedNodeId = "node-exit-1",
+                exitPickerNodes = listOf(VpnExitNodeRow("node-exit-1", "exit-one", "100.64.0.9")),
+            ),
+        )
+        compose.onNodeWithTag("vpn_exit_picker").assertExists()
+        compose.onNodeWithTag("vpn_exit_picker_loading").assertExists()
+        compose.onNodeWithTag("vpn_exit_node_node-exit-1").assertDoesNotExist()
+    }
+
+    @Test
+    fun exitPickerShowsEmptyAndRetryStates() {
+        var refreshed = 0
+        var dismissed = 0
+        setVpn(
+            baseState().copy(
+                exitPickerVisible = true,
+                exitPickerLoading = false,
+                exitPickerNodes = emptyList(),
+            ),
+            onRefreshExitNodes = { refreshed++ },
+            onDismissExitPicker = { dismissed++ },
+        )
+        compose.onNodeWithTag("vpn_exit_picker_empty").assertExists()
+        compose.onNodeWithText("No exit nodes online").assertExists()
+        compose.onNodeWithTag("vpn_exit_picker_refresh").performClick()
+        compose.onNodeWithTag("vpn_exit_picker_cancel").performClick()
+        assertEquals(1, refreshed)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun exitPickerShowsErrorAndRetry() {
+        var refreshed = 0
+        setVpn(
+            baseState().copy(
+                exitPickerVisible = true,
+                exitPickerLoading = false,
+                exitPickerError = "Couldn't load exit nodes. Try again.",
+            ),
+            onRefreshExitNodes = { refreshed++ },
+        )
+        compose.onNodeWithTag("vpn_exit_picker_error").assertExists()
+        compose.onNodeWithTag("vpn_exit_picker_retry").performClick()
+        assertEquals(1, refreshed)
+    }
+
+    @Test
+    fun exitPickerShowsOnlineNodesCurrentSelectedMarkersAndDisablesSecondNode() {
+        val selected = mutableListOf<String>()
+        setVpn(
+            baseState().copy(
+                exitPickerVisible = true,
+                exitPickerLoading = false,
+                exitPickerLockedNodeId = "node-exit-1",
+                exitPickerNodes = listOf(
+                    VpnExitNodeRow("node-exit-1", "exit-one", "100.64.0.9", currentExit = true, selected = true),
+                    VpnExitNodeRow("node-exit-2", "exit-two", "100.64.0.10"),
+                ),
+            ),
+            onSelectExitNode = { selected += it },
+        )
+        compose.onNodeWithTag("vpn_exit_picker_locked_note").assertExists()
+        compose.onNodeWithTag("vpn_exit_node_current_node-exit-1").assertExists()
+        compose.onNodeWithTag("vpn_exit_node_selected_node-exit-1").assertExists()
+        compose.onNodeWithText("exit-one").assertExists()
+        compose.onNodeWithText("100.64.0.9").assertExists()
+        compose.onNodeWithTag("vpn_exit_node_select_node-exit-1").assertIsEnabled().performClick()
+        compose.onNodeWithTag("vpn_exit_node_select_node-exit-2").assertIsNotEnabled()
+        assertEquals(listOf("node-exit-1"), selected)
+    }
+
+    @Test
+    fun exitRouteDialogShowsNodeAndInlineNameErrorAndDispatches() {
+        val changed = mutableListOf<String>()
+        var saved = 0
+        var dismissed = 0
+        setVpn(
+            baseState().copy(
+                exitRouteDialogVisible = true,
+                exitRouteName = "exit-one",
+                exitRouteNameError = "Route names can't contain control characters.",
+                exitRouteNodeName = "exit-one",
+                exitRouteNodeAddress = "100.64.0.9",
+            ),
+            onExitRouteNameChange = { changed += it },
+            onConfirmExitRoute = { saved++ },
+            onDismissExitRoute = { dismissed++ },
+        )
+        compose.onNodeWithTag("vpn_exit_route_dialog").assertExists()
+        compose.onNodeWithTag("vpn_exit_route_node").assertExists()
+        compose.onNodeWithText("exit-one · 100.64.0.9").assertExists()
+        compose.onNodeWithText("Route names can't contain control characters.").assertExists()
+        compose.onNodeWithTag("vpn_exit_route_name_field").performTextReplacement("Office")
+        compose.onNodeWithTag("vpn_exit_route_save").performClick()
+        compose.onNodeWithTag("vpn_exit_route_cancel").performClick()
+        assertEquals(listOf("Office"), changed)
+        assertEquals(1, saved)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun backDismissesOpenRouteDialogBeforeLeavingVpn() {
+        var dismissed = 0
+        var backed = 0
+        setVpn(
+            baseState().copy(routeChooserVisible = true),
+            onDismissRouteDialogs = { dismissed++ },
+            onBack = { backed++ },
+        )
+        compose.onNodeWithTag("vpn_route_chooser").assertExists()
+        compose.waitForIdle()
+        compose.runOnUiThread { backDispatcher?.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(1, dismissed)
+        assertEquals(0, backed)
     }
 }

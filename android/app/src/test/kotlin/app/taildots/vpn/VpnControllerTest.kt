@@ -1,6 +1,8 @@
 package app.taildots.vpn
 
 import android.content.Intent
+import app.taildots.core.TailnetPeer
+import app.taildots.core.TailnetStatus
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,7 @@ class VpnControllerTest {
         initialSetup: VpnSetup? = null,
         writer: ((File, ByteArray) -> Unit)? = null,
         storeSetup: ((VpnStore) -> Unit)? = null,
+        tailscale: FakeTailscaleRouteGateway? = null,
     ): Harness {
         val dir = tempDir()
         val keys = InMemoryVpnKeyProvider()
@@ -96,6 +99,7 @@ class VpnControllerTest {
             flags = flags,
             selfPackage = "app.taildots",
             cacheFile = "",
+            tailscale = tailscale,
         )
         val runtimeHarness = RuntimeHarness(
             store = store,
@@ -109,6 +113,7 @@ class VpnControllerTest {
             clock = clock,
             consent = consent,
             flags = flags,
+            tailscale = tailscale,
         )
         val consentGateway = FakeVpnConsentGateway()
         val launcher = FakeVpnServiceLauncher().also { it.wire(runtime) }
@@ -401,5 +406,133 @@ class VpnControllerTest {
         assertTrue(reopened is VpnStoreState.Ready)
         assertEquals("Default", (reopened as VpnStoreState.Ready).setup.activeProfile?.name)
         assertEquals(1, keys.deleteCalls)
+    }
+
+    private fun tailscaleStatus(exitOnline: Boolean = true, signedIn: Boolean = true): TailnetStatus = TailnetStatus(
+        state = if (signedIn) "running" else "needs_login",
+        signedIn = signedIn,
+        magicDnsSuffix = "example.ts.net",
+        ranges = listOf("100.64.0.0/10"),
+        peers = listOf(
+            TailnetPeer("exit-1", "exit-one", listOf("100.64.0.9"), online = exitOnline, exitNodeOption = true),
+            TailnetPeer("exit-2", "exit-two", listOf("100.64.0.10"), online = true, exitNodeOption = true),
+        ),
+    )
+
+    @Test
+    fun routeCatalogAddValidateDefaultRemoveAndReferentialRefusal() = runBlocking {
+        val h = harness(routeSetup())
+        assertTrue(h.controller.addTailnetRoute("  ") is VpnRouteResult.Invalid)
+        assertEquals(VpnRouteResult.Success, h.controller.addTailnetRoute("  Tailnet  "))
+        var setup = h.store.readySetup()!!
+        val tailnet = setup.routes.first { it.name == "Tailnet" }
+        assertEquals(ROUTE_KIND_TAILNET, tailnet.kind)
+        assertNull(tailnet.exitNodeId)
+        assertTrue(h.controller.addTailnetRoute("tailnet") is VpnRouteResult.Invalid)
+
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute(tailnet.id))
+        setup = h.store.readySetup()!!
+        assertEquals(tailnet.id, setup.activeProfile?.defaultRouteId)
+        val refused = h.controller.removeRoute(tailnet.id)
+        assertTrue(refused is VpnRouteResult.Invalid)
+        val message = (refused as VpnRouteResult.Invalid).message
+        assertTrue(message.contains("Default"))
+        assertTrue(message.contains("Change those profiles first"))
+        assertNotNull(h.store.readySetup()!!.route(tailnet.id))
+
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute("a"))
+        assertEquals(VpnRouteResult.Success, h.controller.removeRoute(tailnet.id))
+        assertNull(h.store.readySetup()!!.route(tailnet.id))
+    }
+
+    @Test
+    fun exitRoutesShareSameNodeRejectDistinctAndAllowNewNodeAfterRemoval() = runBlocking {
+        val h = harness(routeSetup())
+        assertEquals(VpnRouteResult.Success, h.controller.addExitRoute("Office", "exit-1", "exit-one"))
+        assertEquals(VpnRouteResult.Success, h.controller.addExitRoute("Office 2", "exit-1", "exit-one"))
+        var setup = h.store.readySetup()!!
+        val exits = setup.routes.filter { it.kind == ROUTE_KIND_TAILSCALE_EXIT }
+        assertEquals(2, exits.size)
+        assertTrue(exits.all { it.exitNodeId == "exit-1" && it.exitNodeName == "exit-one" })
+        val distinct = h.controller.addExitRoute("Other", "exit-2", "exit-two")
+        assertTrue(distinct is VpnRouteResult.Invalid)
+        assertTrue((distinct as VpnRouteResult.Invalid).message.contains("Only one Tailscale exit node"))
+
+        assertEquals(VpnRouteResult.Success, h.controller.removeRoute(exits[0].id))
+        assertEquals(VpnRouteResult.Success, h.controller.removeRoute(exits[1].id))
+        assertEquals(VpnRouteResult.Success, h.controller.addExitRoute("Other", "exit-2", "exit-two"))
+        setup = h.store.readySetup()!!
+        assertEquals("exit-2", setup.routes.first { it.kind == ROUTE_KIND_TAILSCALE_EXIT }.exitNodeId)
+        assertTrue(h.controller.addExitRoute("Bad", " ", "exit-two") is VpnRouteResult.Invalid)
+    }
+
+    @Test
+    fun connectedRouteChangesReloadLiveAndRollbackExitPreference() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(routeSetup(), tailscale = gateway)
+        assertNull(h.controller.requestConnect())
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+
+        assertEquals(VpnRouteResult.Success, h.controller.addExitRoute("Office", "exit-1", "exit-one"))
+        val exit = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_TAILSCALE_EXIT }
+        val commandsBefore = h.launcher.commands.size
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute(exit.id))
+        assertTrue(h.launcher.commands.size > commandsBefore)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertEquals(listOf("exit-1"), gateway.setExitCalls)
+        val startedWithExit = h.engine.started.last()
+        assertTrue(startedWithExit.contains("\"tag\":\"$TS_TAG\""))
+
+        gateway.setExitHandler = { IllegalStateException("pref failed") }
+        gateway.clearExitHandler = { IllegalStateException("restore failed") }
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute("a"))
+        assertEquals(VpnPhase.Blocked, h.stateStore.state.value.phase)
+        assertTrue(h.stateStore.state.value.error.orEmpty().contains("couldn't be restored"))
+        assertTrue(h.engine.started.last().contains("\"no_drop\":true"))
+    }
+
+    @Test
+    fun connectedRouteAddRemoveAndDefaultReloadLive() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(routeSetup(), tailscale = gateway)
+        assertNull(h.controller.requestConnect())
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+
+        assertEquals(VpnRouteResult.Success, h.controller.addTailnetRoute("Tailnet"))
+        val tailnet = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_TAILNET }
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute(tailnet.id))
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertTrue(h.engine.started.last().contains("\"tag\":\"$TS_TAG\""))
+        assertTrue(gateway.clearExitCalls.isNotEmpty())
+
+        val refused = h.controller.removeRoute(tailnet.id)
+        assertTrue(refused is VpnRouteResult.Invalid)
+        assertTrue((refused as VpnRouteResult.Invalid).message.contains("Default"))
+
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute("a"))
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertTrue(h.engine.started.last().contains("r-a"))
+        assertFalse(h.engine.started.last().contains("\"tag\":\"$TS_TAG\""))
+        assertEquals(VpnRouteResult.Success, h.controller.removeRoute(tailnet.id))
+        assertNull(h.store.readySetup()!!.route(tailnet.id))
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+    }
+
+    @Test
+    fun signedOutConnectFailsClosedWithoutSecondNodeOrLoginFlow() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus(signedIn = false))
+        val tailnetSetup = VpnSetup(
+            routes = listOf(VpnRoute("r-tailnet", "Tailnet", ROUTE_KIND_TAILNET)),
+            profiles = listOf(VpnProfile(INITIAL_PROFILE_ID, "Default", defaultRouteId = "r-tailnet")),
+        )
+        val h = harness(tailnetSetup, tailscale = gateway)
+        assertNull(h.controller.requestConnect())
+        assertEquals(VpnPhase.Blocked, h.stateStore.state.value.phase)
+        assertTrue(h.stateStore.state.value.error.orEmpty().contains("signed out"))
+        assertTrue(gateway.loopbackCalls.isEmpty())
+        assertTrue(gateway.setExitCalls.isEmpty())
+        assertTrue(h.engine.started.single().contains("\"no_drop\":true"))
+        assertEquals(1, gateway.statusCalls.size)
+        assertTrue(h.launcher.commands.all { it.action == VpnAction.Connect })
     }
 }

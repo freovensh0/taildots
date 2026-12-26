@@ -272,6 +272,40 @@ class VpnStoreTest {
         assertEquals(DEFAULT_PROFILE_NAME, reopened.setup.activeProfile?.name)
     }
 
+    @Test
+    fun tailscaleRoutesRoundTripSealedWithoutProxySecretsOrAuthKeys() {
+        val dir = tempDir()
+        val keys = InMemoryVpnKeyProvider()
+        val store = newStore(dir, keys)
+        store.load()
+        val added = store.update { setup ->
+            val withTailnet = VpnRoutes.addTailnet(setup, "Tailnet", "r-tailnet")
+            VpnRoutes.addExit(withTailnet, "Office", "r-exit", "exit-node-1", "exit-one")
+        }
+        assertTrue(added is VpnStoreResult.Success)
+        val reopened = newStore(dir, keys).load() as VpnStoreState.Ready
+        val tailnet = reopened.setup.routes.first { it.id == "r-tailnet" }
+        assertEquals(ROUTE_KIND_TAILNET, tailnet.kind)
+        assertNull(tailnet.exitNodeId)
+        assertNull(tailnet.exitNodeName)
+        val exit = reopened.setup.routes.first { it.id == "r-exit" }
+        assertEquals(ROUTE_KIND_TAILSCALE_EXIT, exit.kind)
+        assertEquals("exit-node-1", exit.exitNodeId)
+        assertEquals("exit-one", exit.exitNodeName)
+
+        val plain = Json.encodeToString(VpnSetup.serializer(), reopened.setup)
+        assertTrue(plain.contains("tailscale_exit"))
+        for (forbidden in listOf("password", "tsnet", "127.0.0.1", "tskey-auth", "ephemeral-proxy-secret", "magic_dns_suffix")) {
+            assertFalse("saved setup leaked $forbidden", plain.contains(forbidden))
+        }
+        val bytes = File(dir, "setup.bin").readBytes()
+        val sealedText = bytes.decodeToString()
+        for (forbidden in listOf("ephemeral-proxy-secret", "tskey-auth", "127.0.0.1", "tsnet", "Tailnet", "Office", "exit-node-1", "exit-one")) {
+            assertFalse("sealed file leaked $forbidden", sealedText.contains(forbidden))
+        }
+        assertTrue(bytes.isNotEmpty())
+    }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 

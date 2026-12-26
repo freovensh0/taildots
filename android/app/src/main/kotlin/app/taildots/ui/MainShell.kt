@@ -174,7 +174,10 @@ fun MainShell() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> vpnVm.refreshFlags()
+                Lifecycle.Event.ON_RESUME -> {
+                    vpnVm.refreshFlags()
+                    vpnVm.refreshTailscale()
+                }
                 Lifecycle.Event.ON_PAUSE -> {
                     if (terminalVm.state.value.connection == "attached") {
                         terminalVm.disconnect()
@@ -321,6 +324,9 @@ fun MainShell() {
                 }
             }
             composable(NavRoutes.VPN) {
+                LaunchedEffect(Unit) {
+                    vpnVm.refreshTailscale()
+                }
                 ScreenScroll {
                     VpnScreen(
                         state = vpnState,
@@ -350,6 +356,22 @@ fun MainShell() {
                         onConfirmRename = vpnVm::confirmRename,
                         onSelectProfile = vpnVm::selectProfile,
                         onDeleteProfile = vpnVm::deleteProfile,
+                        onOpenAddRoute = vpnVm::openAddRoute,
+                        onDismissRouteChooser = vpnVm::dismissRouteChooser,
+                        onChooseTailnet = vpnVm::chooseTailnetRoute,
+                        onChooseExit = vpnVm::chooseExitRoute,
+                        onDismissTailnet = vpnVm::dismissTailnetDialog,
+                        onTailnetNameChange = vpnVm::onTailnetNameChange,
+                        onConfirmTailnet = vpnVm::confirmTailnetRoute,
+                        onDismissExitPicker = vpnVm::dismissExitPicker,
+                        onRefreshExitNodes = vpnVm::refreshExitNodes,
+                        onSelectExitNode = vpnVm::selectExitNode,
+                        onDismissExitRoute = vpnVm::dismissExitRouteDialog,
+                        onExitRouteNameChange = vpnVm::onExitRouteNameChange,
+                        onConfirmExitRoute = vpnVm::confirmExitRoute,
+                        onDismissRouteDialogs = vpnVm::dismissRouteDialogs,
+                        onUseAsDefault = vpnVm::useAsDefault,
+                        onRemoveRoute = vpnVm::removeRoute,
                     )
                 }
             }

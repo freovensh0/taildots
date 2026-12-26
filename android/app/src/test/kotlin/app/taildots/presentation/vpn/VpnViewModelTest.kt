@@ -1,6 +1,8 @@
 package app.taildots.presentation.vpn
 
 import android.content.Intent
+import app.taildots.core.CoreBridgeProvider
+import app.taildots.testing.FakeCoreBridge
 import app.taildots.testing.MainDispatcherRule
 import app.taildots.vpn.Compiler
 import app.taildots.vpn.FakeRouteCompiler
@@ -19,6 +21,8 @@ import app.taildots.vpn.PAUSE_MINUTES_5
 import app.taildots.vpn.VpnController
 import app.taildots.vpn.VpnEngineFactory
 import app.taildots.vpn.VpnPhase
+import app.taildots.vpn.ROUTE_KIND_TAILNET
+import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.VpnProfile
 import app.taildots.vpn.VpnRoute
 import app.taildots.vpn.VpnRuntime
@@ -81,6 +85,7 @@ class VpnViewModelTest {
         writer: ((File, ByteArray) -> Unit)? = null,
         corrupt: Boolean = false,
         gatewayIntent: Intent? = null,
+        coreBridge: FakeCoreBridge? = null,
     ): Harness {
         val dir = tempDir()
         val keys = InMemoryVpnKeyProvider()
@@ -130,12 +135,19 @@ class VpnViewModelTest {
             ioDispatcher = Dispatchers.Unconfined,
             idGenerator = { "p-${++counter}" },
         )
+        val coreProvider = coreBridge?.let { bridge ->
+            object : CoreBridgeProvider {
+                override fun current() = bridge
+            }
+        }
         val vm = VpnViewModel(
             controller = controller,
             store = store,
             stateStore = stateStore,
             now = { clock.now },
             tickIntervalMs = 1_000_000L,
+            coreProvider = coreProvider,
+            ioDispatcher = Dispatchers.Unconfined,
         )
         mainRule.runCurrent()
         return Harness(store, controller, consentGateway, stateStore, vm, notifier)
@@ -315,5 +327,224 @@ class VpnViewModelTest {
         assertTrue(h.vm.state.value.profiles.any { it.name == "Work" })
         assertEquals("Work", h.vm.state.value.activeProfileName)
         assertEquals(VpnPhase.On, h.vm.state.value.phase)
+    }
+
+    private val runningTailnetJson = """
+        {
+          "state": "running",
+          "signed_in": true,
+          "magic_dns_suffix": "example.ts.net",
+          "ranges": ["100.64.0.0/10", "192.168.1.0/24"],
+          "peers": [
+            {
+              "node_id": "exit-1",
+              "name": "Exit One",
+              "ips": ["100.64.0.9"],
+              "online": true,
+              "exit_node_option": true,
+              "exit_node": true
+            },
+            {
+              "node_id": "exit-2",
+              "name": "A very long exit node display name",
+              "ips": ["100.64.0.10"],
+              "online": true,
+              "exit_node_option": true
+            },
+            {
+              "node_id": "exit-offline",
+              "name": "Offline exit",
+              "ips": ["100.64.0.11"],
+              "online": false,
+              "exit_node_option": true
+            },
+            {
+              "node_id": "plain",
+              "name": "Plain device",
+              "ips": ["100.64.0.12"],
+              "online": true,
+              "exit_node_option": false
+            }
+          ],
+          "current_exit_node_id": "exit-1"
+        }
+    """.trimIndent()
+
+    private fun tailscaleRouteSetup(): VpnSetup = VpnSetup(
+        routes = listOf(
+            VpnRoute("r-tailnet", "Tailnet", ROUTE_KIND_TAILNET),
+            VpnRoute("r-exit", "Office", ROUTE_KIND_TAILSCALE_EXIT, "exit-1", "exit-one"),
+            VpnRoute("r-missing", "Missing", ROUTE_KIND_TAILSCALE_EXIT, "exit-gone", "gone"),
+            VpnRoute("r-offline", "Offline", ROUTE_KIND_TAILSCALE_EXIT, "exit-offline", "offline"),
+        ),
+        profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "r-tailnet")),
+        activeProfileId = "default",
+    )
+
+    @Test
+    fun tailscaleRoutesShowAvailabilityUnavailableAndSignedOutStates() {
+        val bridge = FakeCoreBridge().apply { tailscaleStatusJson = runningTailnetJson }
+        val h = harness(tailscaleRouteSetup(), coreBridge = bridge)
+        val running = h.vm.state.value
+        assertTrue(running.tailscaleSignedIn)
+        assertNull(running.tailscaleError)
+        assertEquals(4, running.routes.size)
+        val tailnet = running.routes.first { it.id == "r-tailnet" }
+        assertEquals("TS", tailnet.badge)
+        assertTrue(tailnet.isDefault)
+        assertNull(tailnet.unavailableReason)
+        val exit = running.routes.first { it.id == "r-exit" }
+        assertEquals("TS", exit.badge)
+        assertFalse(exit.isDefault)
+        assertNull(exit.unavailableReason)
+        assertEquals("exit-one", exit.exitNodeName)
+        assertEquals("100.64.0.9", exit.exitNodeAddress)
+        assertTrue(running.routes.first { it.id == "r-missing" }.unavailableReason.orEmpty().contains("no longer available"))
+        assertTrue(running.routes.first { it.id == "r-offline" }.unavailableReason.orEmpty().contains("offline"))
+
+        bridge.tailscaleStatusJson =
+            """{"state":"needs_login","signed_in":false,"magic_dns_suffix":"","ranges":["100.64.0.0/10"],"peers":[]}"""
+        h.vm.refreshTailscale()
+        mainRule.runCurrent()
+        val signedOut = h.vm.state.value
+        assertFalse(signedOut.tailscaleSignedIn)
+        assertNull(signedOut.tailscaleError)
+        assertTrue(signedOut.routes.all { it.unavailableReason.orEmpty().contains("signed out") })
+
+        h.vm.openAddRoute()
+        h.vm.chooseTailnetRoute()
+        val notice = h.vm.state.value.routeNotice.orEmpty()
+        assertTrue(notice.contains("signed out"))
+        assertTrue(notice.contains("Settings"))
+        assertFalse(h.vm.state.value.routeChooserVisible)
+        h.vm.openAddRoute()
+        h.vm.chooseExitRoute()
+        assertTrue(h.vm.state.value.routeNotice.orEmpty().contains("signed out"))
+        assertFalse(h.vm.state.value.exitPickerVisible)
+
+        bridge.tailscaleStatusError = IllegalStateException("status failed with ephemeral-test-proxy")
+        h.vm.refreshTailscale()
+        mainRule.runCurrent()
+        val unavailable = h.vm.state.value
+        assertFalse(unavailable.tailscaleSignedIn)
+        assertEquals("Tailscale status is unavailable.", unavailable.tailscaleError)
+        assertTrue(unavailable.routes.all { it.unavailableReason.orEmpty().contains("unavailable") })
+        assertFalse(unavailable.tailscaleError.orEmpty().contains("ephemeral-test-proxy"))
+    }
+
+    @Test
+    fun addTailnetAndExitRoutesThroughPickerDialogs() {
+        val bridge = FakeCoreBridge().apply { tailscaleStatusJson = runningTailnetJson }
+        val h = harness(routeSetup(), coreBridge = bridge)
+        h.vm.openAddRoute()
+        assertTrue(h.vm.state.value.routeChooserVisible)
+        h.vm.chooseTailnetRoute()
+        assertTrue(h.vm.state.value.tailnetDialogVisible)
+        assertEquals("Tailnet", h.vm.state.value.tailnetName)
+        h.vm.onTailnetNameChange("   ")
+        h.vm.confirmTailnetRoute()
+        mainRule.runCurrent()
+        assertEquals("Enter a route name.", h.vm.state.value.tailnetError)
+        assertTrue(h.vm.state.value.tailnetDialogVisible)
+        h.vm.onTailnetNameChange("Tailnet")
+        h.vm.confirmTailnetRoute()
+        mainRule.runCurrent()
+        assertFalse(h.vm.state.value.tailnetDialogVisible)
+        val tailnet = h.vm.state.value.routes.single { it.kind == ROUTE_KIND_TAILNET }
+        assertEquals("Tailnet", tailnet.name)
+        assertEquals("TS", tailnet.badge)
+
+        h.vm.openAddRoute()
+        h.vm.chooseExitRoute()
+        mainRule.runCurrent()
+        val picker = h.vm.state.value
+        assertTrue(picker.exitPickerVisible)
+        assertFalse(picker.exitPickerLoading)
+        assertNull(picker.exitPickerError)
+        assertNull(picker.exitPickerLockedNodeId)
+        assertEquals(listOf("exit-2", "exit-1"), picker.exitPickerNodes.map { it.nodeId })
+        assertTrue(picker.exitPickerNodes.none { it.selected })
+
+        h.vm.selectExitNode("exit-1")
+        val dialog = h.vm.state.value
+        assertFalse(dialog.exitPickerVisible)
+        assertTrue(dialog.exitRouteDialogVisible)
+        assertEquals("exit-1", dialog.exitRouteNodeId)
+        assertEquals("Exit One", dialog.exitRouteName)
+        h.vm.onExitRouteNameChange("Office")
+        h.vm.confirmExitRoute()
+        mainRule.runCurrent()
+        val exitRoute = h.vm.state.value.routes.single { it.kind == ROUTE_KIND_TAILSCALE_EXIT }
+        assertEquals("Office", exitRoute.name)
+        assertEquals("exit-1", exitRoute.exitNodeId)
+        assertEquals("Exit One", exitRoute.exitNodeName)
+        assertEquals("100.64.0.9", exitRoute.exitNodeAddress)
+        assertNull(exitRoute.unavailableReason)
+
+        h.vm.openAddRoute()
+        h.vm.chooseExitRoute()
+        mainRule.runCurrent()
+        val locked = h.vm.state.value
+        assertEquals("exit-1", locked.exitPickerLockedNodeId)
+        assertTrue(locked.exitPickerNodes.first { it.nodeId == "exit-1" }.selected)
+        h.vm.selectExitNode("exit-2")
+        assertTrue(h.vm.state.value.routeNotice.orEmpty().contains("Only one Tailscale exit node"))
+        assertTrue(h.vm.state.value.exitPickerVisible)
+        h.vm.selectExitNode("exit-1")
+        assertTrue(h.vm.state.value.exitRouteDialogVisible)
+        assertEquals("Exit One", h.vm.state.value.exitRouteName)
+        h.vm.onExitRouteNameChange("Office 2")
+        h.vm.confirmExitRoute()
+        mainRule.runCurrent()
+        val exits = h.vm.state.value.routes.filter { it.kind == ROUTE_KIND_TAILSCALE_EXIT }
+        assertEquals(2, exits.size)
+        assertTrue(exits.all { it.exitNodeId == "exit-1" })
+    }
+
+    @Test
+    fun exitPickerEmptyErrorUnavailableAndReferentialRemoveRefusal() {
+        val emptyBridge = FakeCoreBridge().apply {
+            tailscaleStatusJson =
+                """{"state":"running","signed_in":true,"magic_dns_suffix":"example.ts.net","ranges":["100.64.0.0/10"],"peers":[]}"""
+        }
+        val empty = harness(routeSetup(), coreBridge = emptyBridge)
+        empty.vm.openAddRoute()
+        empty.vm.chooseExitRoute()
+        mainRule.runCurrent()
+        val emptyState = empty.vm.state.value
+        assertFalse(emptyState.exitPickerLoading)
+        assertNull(emptyState.exitPickerError)
+        assertTrue(emptyState.exitPickerNodes.isEmpty())
+        emptyBridge.tailscaleStatusError = IllegalStateException("list failed with ephemeral-test-proxy")
+        empty.vm.refreshExitNodes()
+        mainRule.runCurrent()
+        val errored = empty.vm.state.value
+        assertFalse(errored.exitPickerLoading)
+        assertEquals("Couldn't load exit nodes. Try again.", errored.exitPickerError)
+        assertTrue(errored.exitPickerNodes.isEmpty())
+        assertFalse(errored.tailscaleError.orEmpty().contains("ephemeral-test-proxy"))
+
+        val bridge = FakeCoreBridge().apply { tailscaleStatusJson = runningTailnetJson }
+        val h = harness(routeSetup(), coreBridge = bridge)
+        h.vm.openAddRoute()
+        h.vm.chooseTailnetRoute()
+        h.vm.confirmTailnetRoute()
+        mainRule.runCurrent()
+        val tailnet = h.vm.state.value.routes.single { it.kind == ROUTE_KIND_TAILNET }
+        h.vm.useAsDefault(tailnet.id)
+        mainRule.runCurrent()
+        assertEquals("Tailnet", h.vm.state.value.defaultRouteLabel)
+        assertTrue(h.vm.state.value.routes.first { it.id == tailnet.id }.isDefault)
+        h.vm.removeRoute(tailnet.id)
+        mainRule.runCurrent()
+        val refusal = h.vm.state.value.routeNotice.orEmpty()
+        assertTrue(refusal.contains("Default (default)"))
+        assertTrue(refusal.contains("Change those profiles first"))
+        assertTrue(h.vm.state.value.routes.any { it.id == tailnet.id })
+        h.vm.useAsDefault("a")
+        mainRule.runCurrent()
+        h.vm.removeRoute(tailnet.id)
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.routes.none { it.id == tailnet.id })
     }
 }

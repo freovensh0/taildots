@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -476,5 +477,86 @@ func TestBridgeShellMethods(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not_found") {
 			t.Fatalf("%s missing err = %v", name, err)
 		}
+	}
+}
+
+func TestBridgeTailscaleRouteMethodsAndSecretRedaction(t *testing.T) {
+	node := &tailnet.MockNode{
+		StatusVal: tailnet.Status{State: tailnet.StateRunning, DeviceID: "android-id", DeviceName: "Android Phone"},
+		TailnetStatusVal: tailnet.TailnetStatus{
+			State:             tailnet.StateRunning,
+			SignedIn:          true,
+			DeviceName:        "Android Phone",
+			MagicDNSSuffix:    "example.ts.net",
+			Ranges:            []string{"100.64.0.0/10", "192.168.1.0/24"},
+			CurrentExitNodeID: "exit-1",
+			Peers: []tailnet.Peer{{
+				NodeID:         "exit-1",
+				Name:           "Exit One",
+				IPs:            []netip.Addr{netip.MustParseAddr("100.64.0.9")},
+				Online:         true,
+				ExitNodeOption: true,
+				ExitNode:       true,
+			}},
+		},
+		LoopbackVal: tailnet.LoopbackEndpoint{
+			Address:  "127.0.0.1:41000",
+			Username: "tsnet",
+			Password: "ephemeral-proxy-secret",
+		},
+	}
+	b := newStartedBridge(t, node, nil)
+
+	rawStatus, err := b.TailscaleStatusJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rawStatus, `"magic_dns_suffix":"example.ts.net"`) ||
+		!strings.Contains(rawStatus, `"node_id":"exit-1"`) ||
+		!strings.Contains(rawStatus, `"exit_node_option":true`) ||
+		!strings.Contains(rawStatus, `"current_exit_node_id":"exit-1"`) {
+		t.Fatalf("tailscale status json = %s", rawStatus)
+	}
+	if strings.Contains(rawStatus, "ephemeral-proxy-secret") ||
+		strings.Contains(rawStatus, "password") ||
+		strings.Contains(rawStatus, "tskey-auth") {
+		t.Fatalf("tailscale status json leaked persistent secret: %s", rawStatus)
+	}
+
+	rawLoopback, err := b.TailscaleLoopbackJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var endpoint tailnet.LoopbackEndpoint
+	if err := json.Unmarshal([]byte(rawLoopback), &endpoint); err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Address != "127.0.0.1:41000" || endpoint.Username != "tsnet" || endpoint.Password != "ephemeral-proxy-secret" {
+		t.Fatalf("loopback json = %+v", endpoint)
+	}
+	if strings.Contains(rawLoopback, "tskey-auth") {
+		t.Fatalf("loopback json leaked auth key: %s", rawLoopback)
+	}
+	if node.LoopbackCalls != 1 {
+		t.Fatalf("loopback calls = %d", node.LoopbackCalls)
+	}
+
+	if err := b.SetTailscaleExitNode("exit-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ClearTailscaleExitNode(); err != nil {
+		t.Fatal(err)
+	}
+	if len(node.SetExitCalls) != 1 || node.SetExitCalls[0] != "exit-1" || node.ClearExitCalls != 1 {
+		t.Fatalf("exit calls = %v clear=%d", node.SetExitCalls, node.ClearExitCalls)
+	}
+
+	node.TailnetStatusVal.SignedIn = false
+	node.TailnetStatusVal.State = tailnet.StateNeedsLogin
+	if _, err := b.TailscaleLoopbackJSON(); err == nil || strings.Contains(err.Error(), "ephemeral-proxy-secret") {
+		t.Fatalf("signed-out loopback error = %v", err)
+	}
+	if node.LoopbackCalls != 1 {
+		t.Fatalf("signed-out loopback still called node: %d", node.LoopbackCalls)
 	}
 }

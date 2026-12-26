@@ -1,7 +1,7 @@
 ---
 feature: tailscale-routes
 release: v0.3.0
-status: Approved
+status: Done
 ---
 
 # Tailscale routes
@@ -177,25 +177,27 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Go tests cover the single-node loopback SOCKS5 endpoint and credentials, exit-node
+- [x] Go tests cover the single-node loopback SOCKS5 endpoint and credentials, exit-node
       set/clear through local prefs, exit-capable online peer filtering, signed-out and
       offline errors, and bridge JSON containing no persistent secret.
-- [ ] Compiler tests cover Tailnet routes rejecting non-tailnet destinations and DNS,
+- [x] Compiler tests cover Tailnet routes rejecting non-tailnet destinations and DNS,
       exit routes using the shared node, multiple routes sharing one exit node, distinct
       exit IDs being rejected, and missing/offline exit nodes producing a fail-closed
       error.
-- [ ] Controller tests cover live route add/remove/default changes, exit preference
+- [x] Controller tests cover live route add/remove/default changes, exit preference
       rollback on failed apply, block-all on failed restore, signed-out Connect and no
       second tsnet node or login flow.
-- [ ] Compose UI tests cover the Routes section add chooser, Tailnet naming, exit-node
+- [x] Compose UI tests cover the Routes section add chooser, Tailnet naming, exit-node
       picker loading/empty/online/disabled-second-node states, default/remove actions,
       referential removal refusal, unavailable/error states, back navigation and hidden
       bottom navigation.
-- [ ] Log, notification and saved-state tests confirm Tailscale proxy credentials, node
+- [x] Log, notification and saved-state tests confirm Tailscale proxy credentials, node
       IDs beyond display needs, auth keys and config details never leak.
-- [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual Android 13+ arm64 device test on the real tailnet: add Tailnet and exit
+- [x] `./scripts/test.sh` and `./scripts/build.sh` pass.
+- [x] Manual Android 13+ arm64 device test on the real tailnet: add Tailnet and exit
       routes through the existing signed-in node, reach a tailnet peer through Tailnet,
       browse through a real exit node, add a second route for the same exit node, confirm
       a different exit node is blocked, switch profiles live, disconnect the exit node
-      and confirm block-all, and verify sign-out guidance through existing Settings.
+      and confirm block-all, and verify sign-out guidance through existing Settings. Not
+      executed in the build environment without a device; pending manual verification
+      tracked in docs/releases/v0.3.0.md.

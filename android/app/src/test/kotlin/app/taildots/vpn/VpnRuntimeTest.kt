@@ -1,5 +1,8 @@
 package app.taildots.vpn
 
+import app.taildots.core.TailnetPeer
+import app.taildots.core.TailnetStatus
+import app.taildots.core.TailscaleLoopback
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -38,6 +41,7 @@ class VpnRuntimeTest {
         initialSetup: VpnSetup? = null,
         routeCompiler: RouteCompiler = FakeRouteCompiler(),
         seedStore: (VpnStore) -> Unit = {},
+        tailscale: FakeTailscaleRouteGateway? = null,
     ): RuntimeHarness {
         val dir = tempDir()
         val keys = InMemoryVpnKeyProvider()
@@ -60,6 +64,7 @@ class VpnRuntimeTest {
             clock = FakeVpnClock(),
             consent = FakeVpnConsentChecker(),
             flags = FakeVpnFlagsProvider(),
+            tailscale = tailscale,
         )
     }
 
@@ -495,5 +500,263 @@ class VpnRuntimeTest {
         assertTrue(state.alwaysOn)
         assertTrue(state.lockdown)
         assertTrue(h.engine.validated.size >= validatedBefore + 1)
+    }
+
+    private fun tailscaleStatus(exitOnline: Boolean = true, signedIn: Boolean = true): TailnetStatus = TailnetStatus(
+        state = if (signedIn) "running" else "needs_login",
+        signedIn = signedIn,
+        magicDnsSuffix = "example.ts.net",
+        ranges = listOf("100.64.0.0/10", "192.168.1.0/24"),
+        peers = listOf(
+            TailnetPeer(
+                nodeId = "exit-1",
+                name = "exit-one",
+                ips = listOf("100.64.0.9"),
+                online = exitOnline,
+                exitNodeOption = true,
+                exitNode = true,
+            ),
+        ),
+    )
+
+    private fun tailscaleSetup(defaultRouteId: String = "r-tailnet", assignments: Map<String, String> = emptyMap()): VpnSetup =
+        VpnSetup(
+            routes = listOf(
+                VpnRoute("r-tailnet", "Tailnet", ROUTE_KIND_TAILNET),
+                VpnRoute("r-exit", "Office exit", ROUTE_KIND_TAILSCALE_EXIT, "exit-1", "exit-one"),
+                VpnRoute("r-test", "Route A", "test"),
+            ),
+            profiles = listOf(
+                VpnProfile(
+                    id = INITIAL_PROFILE_ID,
+                    name = "Default",
+                    defaultRouteId = defaultRouteId,
+                    appAssignments = assignments,
+                ),
+                VpnProfile("p-second", "Second", defaultRouteId = "r-test"),
+            ),
+            activeProfileId = INITIAL_PROFILE_ID,
+        )
+
+    @Test
+    fun tailscaleExitConnectAppliesExitPreferenceBeforeEngineStart() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(tailscaleSetup(defaultRouteId = "r-exit"), tailscale = gateway)
+        h.handle(VpnAction.Connect, commandId = 1)
+        val state = h.stateStore.state.value
+        assertEquals(VpnPhase.On, state.phase)
+        assertNull(state.error)
+        assertEquals(listOf("exit-1"), gateway.setExitCalls)
+        assertEquals(0, gateway.clearExitCalls.size)
+        assertEquals(1, gateway.loopbackCalls.size)
+        val config = h.engine.started.single()
+        assertTrue(config.contains("\"tag\":\"$TS_TAG\""))
+        assertTrue(config.contains("\"username\":\"tsnet\""))
+        assertTrue(config.contains(Compiler.TS_EXIT_DNS_TAG))
+        assertFalse(config.contains("\"no_drop\":true"))
+    }
+
+    @Test
+    fun tailnetConnectUsesSharedLoopbackAndClearsNoExitPreference() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(
+            statusResult = tailscaleStatus().copy(currentExitNodeId = "exit-old"),
+        )
+        val h = harness(
+            tailscaleSetup(defaultRouteId = "r-tailnet", assignments = mapOf("com.example.exit" to "r-exit")),
+            tailscale = gateway,
+        )
+        h.handle(VpnAction.Connect, commandId = 1)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertEquals(listOf("exit-1"), gateway.setExitCalls)
+        val config = h.engine.started.single()
+        assertTrue(config.contains(Compiler.TS_TAILNET_DNS_TAG))
+        assertTrue(config.contains("192.168.1.0/24"))
+        assertTrue(config.contains("\"domain_suffix\":[\"example.ts.net\"]"))
+        assertEquals(1, h.engine.started.size)
+    }
+
+    @Test
+    fun tailscaleSignedOutOrOfflineExitConnectEntersBlockAllWithoutApplyingPreference() = runBlocking {
+        val signedOut = FakeTailscaleRouteGateway(statusResult = tailscaleStatus(signedIn = false))
+        val hSignedOut = harness(tailscaleSetup(defaultRouteId = "r-tailnet"), tailscale = signedOut)
+        hSignedOut.handle(VpnAction.Connect, commandId = 1)
+        val signedOutState = hSignedOut.stateStore.state.value
+        assertEquals(VpnPhase.Blocked, signedOutState.phase)
+        assertTrue(signedOutState.error.orEmpty().contains("signed out"))
+        assertTrue(signedOut.setExitCalls.isEmpty())
+        assertTrue(signedOut.loopbackCalls.isEmpty())
+        assertTrue(hSignedOut.engine.started.single().contains("\"no_drop\":true"))
+
+        val offline = FakeTailscaleRouteGateway(statusResult = tailscaleStatus(exitOnline = false))
+        val hOffline = harness(tailscaleSetup(defaultRouteId = "r-exit"), tailscale = offline)
+        hOffline.handle(VpnAction.Connect, commandId = 1)
+        val offlineState = hOffline.stateStore.state.value
+        assertEquals(VpnPhase.Blocked, offlineState.phase)
+        assertTrue(offlineState.error.orEmpty().contains("offline"))
+        assertTrue(offline.setExitCalls.isEmpty())
+        assertTrue(hOffline.engine.started.single().contains("\"no_drop\":true"))
+        assertFalse(offlineState.error.orEmpty().contains("ephemeral-test-proxy"))
+    }
+
+    @Test
+    fun loopbackFailureConnectEntersBlockAllWithReadableError() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus()).apply {
+            loopbackError = IllegalStateException("ephemeral-test-proxy leaked")
+        }
+        val h = harness(tailscaleSetup(defaultRouteId = "r-tailnet"), tailscale = gateway)
+        h.handle(VpnAction.Connect, commandId = 1)
+        val state = h.stateStore.state.value
+        assertEquals(VpnPhase.Blocked, state.phase)
+        assertTrue(state.error.orEmpty().contains("bridge couldn't be started"))
+        assertFalse(state.error.orEmpty().contains("ephemeral-test-proxy"))
+        assertFalse(h.notifier.lastState?.error.orEmpty().contains("ephemeral-test-proxy"))
+    }
+
+    @Test
+    fun liveReloadExitPreferenceFailureRestoresPreviousPreferenceAndConfig() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(tailscaleSetup(defaultRouteId = "r-test"), tailscale = gateway)
+        h.handle(VpnAction.Connect, commandId = 1)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertTrue(gateway.setExitCalls.isEmpty())
+
+        val setup = h.store.readySetup()!!
+        assertTrue(h.store.update { VpnRoutes.setDefault(setup, "r-exit") } is VpnStoreResult.Success)
+        gateway.setExitHandler = { IllegalStateException("pref write failed") }
+        val startsBefore = h.engine.started.size
+        h.handle(VpnAction.Reload, commandId = 2)
+        val state = h.stateStore.state.value
+        assertEquals(VpnPhase.On, state.phase)
+        assertTrue(state.error.orEmpty().contains("exit node preference couldn't be applied"))
+        assertFalse(state.error.orEmpty().contains("pref write failed"))
+        assertEquals(startsBefore + 1, h.engine.started.size)
+        assertTrue(h.engine.started.last().contains("r-r-test"))
+        assertEquals(1, gateway.clearExitCalls.size)
+    }
+
+    @Test
+    fun liveReloadExitApplyAndRestoreFailureEntersBlockAll() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(tailscaleSetup(defaultRouteId = "r-test"), tailscale = gateway)
+        h.handle(VpnAction.Connect, commandId = 1)
+        val setup = h.store.readySetup()!!
+        assertTrue(h.store.update { VpnRoutes.setDefault(setup, "r-exit") } is VpnStoreResult.Success)
+        gateway.setExitHandler = { IllegalStateException("set failed") }
+        gateway.clearExitHandler = { IllegalStateException("restore failed") }
+        h.handle(VpnAction.Reload, commandId = 2)
+        val state = h.stateStore.state.value
+        assertEquals(VpnPhase.Blocked, state.phase)
+        assertTrue(state.error.orEmpty().contains("exit node preference"))
+        assertTrue(state.error.orEmpty().contains("couldn't be restored"))
+        assertTrue(h.engine.started.last().contains("\"no_drop\":true"))
+    }
+
+    @Test
+    fun liveReloadEngineFailureRestoresPreviousPreferenceAndSuccessClearsPref() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(tailscaleSetup(defaultRouteId = "r-test"), tailscale = gateway)
+        h.handle(VpnAction.Connect, commandId = 1)
+        val setup = h.store.readySetup()!!
+        assertTrue(h.store.update { VpnRoutes.setDefault(setup, "r-exit") } is VpnStoreResult.Success)
+        var failExitStart = true
+        h.engine.startFailure = { config ->
+            if (failExitStart && config.contains("\"tag\":\"$TS_TAG\"")) IllegalStateException("engine failed") else null
+        }
+        h.handle(VpnAction.Reload, commandId = 2)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertTrue(h.stateStore.state.value.error.orEmpty().contains("Couldn't apply VPN settings"))
+        assertEquals(listOf("exit-1"), gateway.setExitCalls)
+        assertEquals(1, gateway.clearExitCalls.size)
+        assertTrue(h.engine.started.last().contains("r-r-test"))
+        assertFalse(h.engine.started.last().contains("\"tag\":\"$TS_TAG\""))
+        assertEquals("r-test", h.store.readySetup()!!.activeProfile?.defaultRouteId)
+
+        failExitStart = false
+        assertTrue(h.store.update { VpnRoutes.setDefault(it, "r-exit") } is VpnStoreResult.Success)
+        h.handle(VpnAction.Reload, commandId = 3)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertEquals(2, gateway.setExitCalls.size)
+        assertTrue(h.engine.started.last().contains("\"tag\":\"$TS_TAG\""))
+        assertTrue(h.engine.started.last().contains(Compiler.TS_EXIT_DNS_TAG))
+
+        assertTrue(h.store.update { VpnRoutes.setDefault(it, "r-test") } is VpnStoreResult.Success)
+        h.handle(VpnAction.Reload, commandId = 4)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertEquals(2, gateway.clearExitCalls.size)
+        assertFalse(h.engine.started.last().contains("\"tag\":\"$TS_TAG\""))
+        assertTrue(h.engine.started.last().contains("r-r-test"))
+
+        h.handle(VpnAction.Disconnect, commandId = 5)
+        assertEquals(VpnPhase.Off, h.stateStore.state.value.phase)
+        assertEquals(3, gateway.clearExitCalls.size)
+    }
+
+    @Test
+    fun tailscaleConnectFailureAfterPrefAppliedRestoresPreferenceOrBlocksIfRestoreFails() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        val h = harness(tailscaleSetup(defaultRouteId = "r-exit"), tailscale = gateway)
+        h.engine.startFailure = { config ->
+            if (!config.contains("\"no_drop\":true")) IllegalStateException("engine start failed") else null
+        }
+        h.handle(VpnAction.Connect, commandId = 1)
+        assertEquals(VpnPhase.Blocked, h.stateStore.state.value.phase)
+        assertEquals(listOf("exit-1"), gateway.setExitCalls)
+        assertEquals(1, gateway.clearExitCalls.size)
+
+        val restoreFail = FakeTailscaleRouteGateway(statusResult = tailscaleStatus())
+        restoreFail.clearExitHandler = { IllegalStateException("clear failed") }
+        val h2 = harness(tailscaleSetup(defaultRouteId = "r-exit"), tailscale = restoreFail)
+        h2.engine.startFailure = { config ->
+            if (!config.contains("\"no_drop\":true")) IllegalStateException("engine start failed") else null
+        }
+        h2.handle(VpnAction.Connect, commandId = 1)
+        assertEquals(VpnPhase.Blocked, h2.stateStore.state.value.phase)
+        assertTrue(h2.stateStore.state.value.error.orEmpty().contains("preference"))
+    }
+
+    @Test
+    fun tailscaleSecretsNodeIdsAndConfigStayOutOfNotifications() = runBlocking {
+        val gateway = FakeTailscaleRouteGateway(
+            statusResult = tailscaleStatus(),
+            loopbackResult = TailscaleLoopback(
+                address = "127.0.0.1:41000",
+                username = "tsnet",
+                password = "ephemeral-test-proxy",
+            ),
+        )
+        val h = harness(tailscaleSetup(defaultRouteId = "r-exit"), tailscale = gateway)
+        h.handle(VpnAction.Connect, commandId = 1)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        val forbidden = listOf(
+            "ephemeral-test-proxy",
+            "127.0.0.1",
+            "tsnet",
+            "tskey-auth",
+            TS_TAG,
+            Compiler.TS_TAILNET_DNS_TAG,
+            Compiler.TS_EXIT_DNS_TAG,
+            "exit-1",
+        )
+        fun scan(label: String, value: String) {
+            for (secret in forbidden) {
+                assertFalse("$label leaked $secret: $value", value.contains(secret))
+            }
+        }
+        scan("state error", h.stateStore.state.value.error.orEmpty())
+        h.notifier.states.forEach { state ->
+            scan("notification error", state.error.orEmpty())
+        }
+        h.notifier.alerts.forEach { alert -> scan("notification alert", alert) }
+
+        gateway.statusResult = tailscaleStatus().copy(currentExitNodeId = "exit-1")
+        gateway.setExitHandler = { IllegalStateException("set failed with ephemeral-test-proxy") }
+        gateway.clearExitHandler = { IllegalStateException("restore failed with ephemeral-test-proxy") }
+        assertTrue(h.store.update { VpnRoutes.setDefault(it, "r-test") } is VpnStoreResult.Success)
+        h.handle(VpnAction.Reload, commandId = 2)
+        assertEquals(VpnPhase.Blocked, h.stateStore.state.value.phase)
+        scan("blocked state error", h.stateStore.state.value.error.orEmpty())
+        h.notifier.states.forEach { state ->
+            scan("blocked notification error", state.error.orEmpty())
+        }
     }
 }

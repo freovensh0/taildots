@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
 
 const val DIRECT = "direct"
 const val TS_TAG = "home-ts"
+const val ROUTE_KIND_TAILNET = "tailnet"
+const val ROUTE_KIND_TAILSCALE_EXIT = "tailscale_exit"
 const val MAX_PROFILES = 20
 const val PROFILE_NAME_MAX = 24
 const val INITIAL_PROFILE_ID = "default"
@@ -20,7 +22,12 @@ data class VpnRoute(
     val id: String,
     val name: String,
     val kind: String = "",
+    val exitNodeId: String? = null,
+    val exitNodeName: String? = null,
 )
+
+val VpnRoute.isTailscale: Boolean
+    get() = kind == ROUTE_KIND_TAILNET || kind == ROUTE_KIND_TAILSCALE_EXIT
 
 @Serializable
 data class VpnProfile(
@@ -41,6 +48,15 @@ data class VpnSetup(
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 
     fun route(id: String?): VpnRoute? = id?.let { target -> routes.firstOrNull { it.id == target } }
+
+    fun activeRouteIds(profile: VpnProfile): List<String> {
+        val ids = linkedSetOf<String>()
+        profile.defaultRouteId?.takeIf { it.isNotBlank() && it != DIRECT }?.let { ids += it }
+        profile.appAssignments.values.forEach { id ->
+            if (id != DIRECT) ids += id
+        }
+        return ids.toList()
+    }
 
     companion object {
         const val FORMAT_VERSION = 1
@@ -115,4 +131,86 @@ object VpnProfiles {
 
     fun revertActiveProfile(setup: VpnSetup, profileId: String): VpnSetup =
         if (setup.profiles.any { it.id == profileId }) setup.copy(activeProfileId = profileId) else setup
+}
+
+object VpnRoutes {
+    fun graphemeCount(value: String): Int = VpnProfiles.graphemeCount(value)
+
+    fun truncateName(value: String, max: Int = PROFILE_NAME_MAX): String {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return ""
+        if (graphemeCount(trimmed) <= max) return trimmed
+        val iterator = BreakIterator.getCharacterInstance()
+        iterator.setText(trimmed)
+        var count = 0
+        var end = 0
+        while (count < max) {
+            val next = iterator.next()
+            if (next == BreakIterator.DONE) break
+            end = next
+            count++
+        }
+        return trimmed.substring(0, end).trimEnd()
+    }
+
+    fun defaultExitName(nodeName: String): String =
+        truncateName(nodeName).ifEmpty { "Exit node" }
+
+    fun validateName(raw: String, setup: VpnSetup, exceptRouteId: String? = null): VpnNameResult {
+        val name = raw.trim()
+        if (name.isEmpty()) return VpnNameResult.Invalid("Enter a route name.")
+        if (graphemeCount(name) > PROFILE_NAME_MAX) {
+            return VpnNameResult.Invalid("Use $PROFILE_NAME_MAX characters or fewer.")
+        }
+        if (name.any { it.isISOControl() || it in BIDI_CONTROLS }) {
+            return VpnNameResult.Invalid("Route names can't contain control characters.")
+        }
+        val duplicate = setup.routes.any { route ->
+            route.id != exceptRouteId && route.name.equals(name, ignoreCase = true)
+        }
+        if (duplicate) return VpnNameResult.Invalid("A route with this name already exists.")
+        return VpnNameResult.Valid(name)
+    }
+
+    fun newRouteId(): String = "route-${UUID.randomUUID()}"
+
+    fun addTailnet(setup: VpnSetup, name: String, id: String): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_TAILNET,
+            ),
+        )
+
+    fun addExit(setup: VpnSetup, name: String, id: String, nodeId: String, nodeName: String): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_TAILSCALE_EXIT,
+                exitNodeId = nodeId,
+                exitNodeName = nodeName,
+            ),
+        )
+
+    fun setDefault(setup: VpnSetup, routeId: String): VpnSetup {
+        val active = setup.activeProfile ?: return setup
+        return setup.copy(
+            profiles = setup.profiles.map { profile ->
+                if (profile.id == active.id) profile.copy(defaultRouteId = routeId) else profile
+            },
+        )
+    }
+
+    fun remove(setup: VpnSetup, routeId: String): VpnSetup =
+        setup.copy(routes = setup.routes.filterNot { it.id == routeId })
+
+    fun referencingProfiles(setup: VpnSetup, routeId: String): List<String> =
+        setup.profiles.mapNotNull { profile ->
+            val uses = mutableListOf<String>()
+            if (profile.defaultRouteId == routeId) uses += "default"
+            if (profile.appAssignments.values.any { it == routeId }) uses += "apps"
+            if (uses.isEmpty()) null else "${profile.name} (${uses.joinToString(" and ")})"
+        }
 }

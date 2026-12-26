@@ -7,6 +7,7 @@ import java.io.File
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -397,6 +398,58 @@ class CoreJsonTest {
         assertEquals("clip", pending.text)
         assertEquals("laptop", pending.sender)
         assertTrue(CoreJson.parsePendingClipboard("{}").isEmpty)
+    }
+
+    @Test
+    fun parsesTailnetStatusPeersAndRedactsLoopbackSecrets() {
+        val status = CoreJson.parseTailnetStatus(
+            """
+            {
+              "state": "running",
+              "signed_in": true,
+              "device_name": "phone",
+              "magic_dns_suffix": " example.ts.net. ",
+              "ranges": ["100.64.0.0/10", "192.168.1.0/24"],
+              "peers": [
+                {
+                  "node_id": "exit-1",
+                  "name": "exit-one",
+                  "ips": ["100.64.0.9"],
+                  "online": true,
+                  "exit_node_option": true,
+                  "exit_node": true
+                }
+              ],
+              "current_exit_node_id": "exit-1",
+              "error": " "
+            }
+            """.trimIndent(),
+        )
+        assertTrue(status.isRunning)
+        assertEquals("example.ts.net", status.magicDnsSuffix)
+        assertEquals(listOf("100.64.0.0/10", "192.168.1.0/24"), status.ranges)
+        val peer = status.peers.single()
+        assertEquals("exit-1", peer.nodeId)
+        assertEquals("exit-one", peer.name)
+        assertEquals(listOf("100.64.0.9"), peer.ips)
+        assertTrue(peer.online)
+        assertTrue(peer.exitNodeOption)
+        assertTrue(peer.exitNode)
+        assertEquals("exit-1", status.currentExitNodeId)
+        assertNull(status.error)
+
+        val empty = CoreJson.parseTailnetStatus("{}")
+        assertFalse(empty.isRunning)
+        assertTrue(empty.peers.isEmpty())
+        assertNull(empty.currentExitNodeId)
+
+        val loopback = CoreJson.parseTailscaleLoopback(
+            """{"address":" 127.0.0.1:41000 ","username":" tsnet ","password":"ephemeral-proxy-secret"}""",
+        )
+        assertEquals("127.0.0.1:41000", loopback.address)
+        assertEquals("tsnet", loopback.username)
+        assertEquals("ephemeral-proxy-secret", loopback.password)
+        assertFalse(loopback.toString().contains("ephemeral-proxy-secret"))
     }
 
     @Test

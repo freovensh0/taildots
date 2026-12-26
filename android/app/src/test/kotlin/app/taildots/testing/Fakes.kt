@@ -405,6 +405,8 @@ class FakeTailnetRepository : TailnetRepository {
     val shellCancelled = mutableListOf<String>()
     var clearedPending = 0
     val foregroundCalls = mutableListOf<Boolean>()
+    val exitNodeSets = mutableListOf<String>()
+    var exitNodeClears = 0
 
     override suspend fun status(): Result<CoreStatus> {
         calls += "status"
@@ -696,6 +698,12 @@ class FakeCoreBridge : CoreBridge {
     var setClipboardDeviceJson = """{"status":{"master_enabled":true},"devices":[]}"""
     var pendingClipboardJson = """{"text":"","sender":""}"""
     var clipboardWrite = ""
+    var tailscaleStatusJson = """{"state":"needs_login","signed_in":false,"magic_dns_suffix":"","ranges":["100.64.0.0/10"],"peers":[]}"""
+    var tailscaleLoopbackJson = """{"address":"127.0.0.1:41000","username":"tsnet","password":"ephemeral-test-proxy"}"""
+    var tailscaleStatusError: Throwable? = null
+    var tailscaleLoopbackError: Throwable? = null
+    var setExitNodeError: Throwable? = null
+    var clearExitNodeError: Throwable? = null
 
     val calls = mutableListOf<String>()
     val unpaired = mutableListOf<String>()
@@ -711,6 +719,8 @@ class FakeCoreBridge : CoreBridge {
     val localClipboards = mutableListOf<String>()
     var clearedPending = 0
     val foregroundCalls = mutableListOf<Boolean>()
+    val exitNodeSets = mutableListOf<String>()
+    var exitNodeClears = 0
 
     override fun start() {
         calls += "start"
@@ -724,6 +734,30 @@ class FakeCoreBridge : CoreBridge {
     }
 
     override fun statusJSON(): String = statusJson
+    override fun tailscaleStatusJSON(): String {
+        calls += "tailscaleStatus"
+        tailscaleStatusError?.let { throw it }
+        return tailscaleStatusJson
+    }
+
+    override fun tailscaleLoopbackJSON(): String {
+        calls += "tailscaleLoopback"
+        tailscaleLoopbackError?.let { throw it }
+        return tailscaleLoopbackJson
+    }
+
+    override fun setTailscaleExitNode(nodeId: String) {
+        calls += "setTailscaleExitNode:$nodeId"
+        exitNodeSets += nodeId
+        setExitNodeError?.let { throw it }
+    }
+
+    override fun clearTailscaleExitNode() {
+        calls += "clearTailscaleExitNode"
+        exitNodeClears += 1
+        clearExitNodeError?.let { throw it }
+    }
+
     override fun loginJSON(authKey: String): String {
         calls += "login:$authKey"
         return loginJson

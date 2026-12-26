@@ -24,6 +24,13 @@ sealed interface VpnProfileResult {
     data class Unreadable(val message: String) : VpnProfileResult
 }
 
+sealed interface VpnRouteResult {
+    data object Success : VpnRouteResult
+    data class Invalid(val message: String) : VpnRouteResult
+    data class SaveFailed(val message: String) : VpnRouteResult
+    data class Unreadable(val message: String) : VpnRouteResult
+}
+
 class VpnController(
     private val store: VpnStore,
     private val consent: VpnConsentGateway,
@@ -207,6 +214,57 @@ class VpnController(
         writeProfileChange(next, reload = true)
     }
 
+    suspend fun addTailnetRoute(rawName: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val next = VpnRoutes.addTailnet(setup, name, idGenerator())
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun addExitRoute(rawName: String, nodeId: String, nodeName: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val id = nodeId.trim()
+        if (id.isEmpty()) return@withLock VpnRouteResult.Invalid("Choose an exit node.")
+        val other = setup.routes.firstOrNull {
+            it.kind == ROUTE_KIND_TAILSCALE_EXIT && it.exitNodeId != id
+        }
+        if (other != null) {
+            return@withLock VpnRouteResult.Invalid(
+                "Only one Tailscale exit node can be configured. Remove routes for the other exit node first.",
+            )
+        }
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val displayName = nodeName.trim().ifEmpty { "Exit node" }
+        val next = VpnRoutes.addExit(setup, name, idGenerator(), id, displayName)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun setDefaultRoute(routeId: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        if (active.defaultRouteId == route.id) return@withLock VpnRouteResult.Success
+        val next = VpnRoutes.setDefault(setup, route.id)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun removeRoute(routeId: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        val referencing = VpnRoutes.referencingProfiles(setup, route.id)
+        if (referencing.isNotEmpty()) {
+            return@withLock VpnRouteResult.Invalid(
+                "This route is still used by ${referencing.joinToString(", ")}. Change those profiles first.",
+            )
+        }
+        val next = VpnRoutes.remove(setup, route.id)
+        writeRouteChange(next, reload = true)
+    }
+
     private suspend fun requestResumeLocked(): Intent? {
         if (stateStore.state.value.phase != VpnPhase.Paused) return null
         val intent = consent.prepareIntent()
@@ -216,6 +274,23 @@ class VpnController(
         }
         dispatchLocked(VpnAction.Resume)
         return null
+    }
+
+    private fun writeRouteChange(next: VpnSetup, reload: Boolean): VpnRouteResult {
+        val result = store.update { next }
+        return when (result) {
+            is VpnStoreResult.Success -> {
+                if (reload) dispatchReloadLocked()
+                VpnRouteResult.Success
+            }
+            is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
+        }
+    }
+
+    private fun unreadableRouteResult(): VpnRouteResult.Unreadable {
+        val state = store.state.value as? VpnStoreState.Unreadable
+        return VpnRouteResult.Unreadable(state?.message ?: VPN_UNREADABLE_MESSAGE)
     }
 
     private fun writeProfileChange(next: VpnSetup, reload: Boolean): VpnProfileResult {

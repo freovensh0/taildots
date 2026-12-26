@@ -1,6 +1,8 @@
 package app.taildots.vpn
 
 import android.content.Intent
+import app.taildots.core.TailnetStatus
+import app.taildots.core.TailscaleLoopback
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlinx.coroutines.runBlocking
@@ -219,6 +221,53 @@ class FakeRouteCompiler(
     }
 }
 
+class FakeTailscaleRouteGateway(
+    var statusResult: TailnetStatus = TailnetStatus(
+        state = "running",
+        signedIn = true,
+        magicDnsSuffix = "example.ts.net",
+        ranges = listOf("100.64.0.0/10"),
+    ),
+    var loopbackResult: TailscaleLoopback = TailscaleLoopback(
+        address = "127.0.0.1:41000",
+        username = "tsnet",
+        password = "ephemeral-test-proxy",
+    ),
+) : TailscaleRouteGateway {
+    var statusError: Throwable? = null
+    var loopbackError: Throwable? = null
+    var setExitHandler: ((String) -> Throwable?)? = null
+    var clearExitHandler: (() -> Throwable?)? = null
+    val statusCalls = mutableListOf<Long>()
+    val loopbackCalls = mutableListOf<Long>()
+    val setExitCalls = mutableListOf<String>()
+    val clearExitCalls = mutableListOf<Long>()
+
+    override suspend fun status(): TailnetStatus {
+        statusCalls += 1
+        statusError?.let { throw it }
+        return statusResult
+    }
+
+    override suspend fun loopback(): TailscaleLoopback {
+        loopbackCalls += 1
+        loopbackError?.let { throw it }
+        return loopbackResult
+    }
+
+    override suspend fun setExitNode(nodeId: String) {
+        setExitCalls += nodeId
+        setExitHandler?.invoke(nodeId)?.let { throw it }
+        statusResult = statusResult.copy(currentExitNodeId = nodeId)
+    }
+
+    override suspend fun clearExitNode() {
+        clearExitCalls += 1
+        clearExitHandler?.invoke()?.let { throw it }
+        statusResult = statusResult.copy(currentExitNodeId = null)
+    }
+}
+
 class RuntimeHarness(
     val store: VpnStore,
     val compiler: Compiler,
@@ -231,6 +280,7 @@ class RuntimeHarness(
     val clock: FakeVpnClock,
     val consent: FakeVpnConsentChecker,
     val flags: FakeVpnFlagsProvider,
+    val tailscale: FakeTailscaleRouteGateway? = null,
 ) {
     var stopRequests = 0
     val runtime = VpnRuntime(
@@ -248,6 +298,7 @@ class RuntimeHarness(
         selfPackage = "app.taildots",
         cacheFile = "",
         onStopRequested = { stopRequests++ },
+        tailscale = tailscale,
     )
 
     suspend fun handle(

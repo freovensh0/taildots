@@ -181,6 +181,54 @@ func (b *Bridge) StatusJSON() (string, error) {
 	return jsonString(st)
 }
 
+func (b *Bridge) TailscaleStatusJSON() (string, error) {
+	core, err := b.getCore()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	st, err := core.TailscaleStatus(ctx)
+	if err != nil {
+		return "", err
+	}
+	return jsonString(st)
+}
+
+func (b *Bridge) TailscaleLoopbackJSON() (string, error) {
+	core, err := b.getCore()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	endpoint, err := core.TailscaleLoopback(ctx)
+	if err != nil {
+		return "", err
+	}
+	return jsonString(endpoint)
+}
+
+func (b *Bridge) SetTailscaleExitNode(nodeID string) error {
+	core, err := b.getCore()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return core.SetTailscaleExitNode(ctx, nodeID)
+}
+
+func (b *Bridge) ClearTailscaleExitNode() error {
+	core, err := b.getCore()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return core.ClearTailscaleExitNode(ctx)
+}
+
 func (b *Bridge) LoginJSON(authKey string) (string, error) {
 	core, err := b.getCore()
 	if err != nil {

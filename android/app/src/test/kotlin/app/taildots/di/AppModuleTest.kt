@@ -15,6 +15,7 @@ import app.taildots.platform.FileImporter
 import app.taildots.platform.ItemLauncher
 import app.taildots.platform.NotificationPermissionChecker
 import app.taildots.platform.SharePayloadStore
+import app.taildots.presentation.vpn.VpnViewModel
 import app.taildots.vpn.Compiler
 import app.taildots.vpn.VpnConsentGateway
 import app.taildots.vpn.VpnController
@@ -73,5 +74,7 @@ class AppModuleTest {
         assertNotNull(koin.get<VpnConsentGateway>())
         assertNotNull(koin.get<VpnServiceLauncher>())
         assertNotNull(koin.get<VpnController>())
+        val vpnViewModel = koin.get<VpnViewModel>()
+        assertNotNull(vpnViewModel)
     }
 }

@@ -19,19 +19,56 @@ const (
 )
 
 type Status struct {
-	State      State
-	AuthURL    string
-	DeviceID   string
-	DeviceName string
-	IPs        []netip.Addr
-	Error      string
+	State          State
+	AuthURL        string
+	DeviceID       string
+	DeviceName     string
+	IPs            []netip.Addr
+	Error          string
+	MagicDNSSuffix string
+	TailnetRanges  []string
 }
 
 type Peer struct {
-	NodeID string
-	Name   string
-	IPs    []netip.Addr
-	Online bool
+	NodeID         string       `json:"node_id"`
+	Name           string       `json:"name"`
+	IPs            []netip.Addr `json:"ips"`
+	Online         bool         `json:"online"`
+	ExitNodeOption bool         `json:"exit_node_option"`
+	ExitNode       bool         `json:"exit_node"`
+}
+
+type LoopbackEndpoint struct {
+	Address  string `json:"address"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type TailnetStatus struct {
+	State             State    `json:"state"`
+	SignedIn          bool     `json:"signed_in"`
+	DeviceName        string   `json:"device_name,omitempty"`
+	MagicDNSSuffix    string   `json:"magic_dns_suffix"`
+	Ranges            []string `json:"ranges"`
+	Peers             []Peer   `json:"peers"`
+	CurrentExitNodeID string   `json:"current_exit_node_id,omitempty"`
+	Error             string   `json:"error,omitempty"`
+}
+
+var (
+	ErrOffline             = errors.New("device offline")
+	ErrSignedOut           = errors.New("Tailscale is not signed in. Sign in from Settings.")
+	ErrExitNodeOffline     = errors.New("The selected Tailscale exit node is offline.")
+	ErrExitNodeMissing     = errors.New("The selected Tailscale exit node is no longer available.")
+	ErrExitNodeNotExit     = errors.New("The selected device is no longer an exit node.")
+	ErrLoopbackUnavailable = errors.New("The Tailscale bridge couldn't be started. Try again.")
+)
+
+type RouteCapability interface {
+	Loopback(ctx context.Context) (LoopbackEndpoint, error)
+	TailnetStatus(ctx context.Context) (TailnetStatus, error)
+	SetExitNode(ctx context.Context, nodeID string) error
+	ClearExitNode(ctx context.Context) error
 }
 
 type Node interface {
@@ -44,8 +81,6 @@ type Node interface {
 	DialAddr(ctx context.Context, addr string) (net.Conn, error)
 	Close() error
 }
-
-var ErrOffline = errors.New("device offline")
 
 type Resolver struct {
 	mu    map[string]Peer

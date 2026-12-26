@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -501,5 +502,64 @@ func TestShellLocalApprovalAndExecViaLocalCalls(t *testing.T) {
 	}
 	if err := localCall(t, tc, "shell_attach", map[string]string{"local_id": "missing"}, nil); errCode(err) != protocol.CodeNotFound {
 		t.Fatalf("attach missing err = %v", err)
+	}
+}
+
+func TestCoreTailscaleRouteCapabilityUsesExistingNode(t *testing.T) {
+	tc := startCore(t, func(paths config.Paths, node *tailnet.MockNode) {
+		node.TailnetStatusVal = tailnet.TailnetStatus{
+			State:             tailnet.StateRunning,
+			SignedIn:          true,
+			DeviceName:        "laptop",
+			MagicDNSSuffix:    "example.ts.net",
+			Ranges:            []string{"100.64.0.0/10"},
+			CurrentExitNodeID: "exit-1",
+			Peers: []tailnet.Peer{{
+				NodeID:         "exit-1",
+				Name:           "exit-one",
+				IPs:            []netip.Addr{netip.MustParseAddr("100.64.0.9")},
+				Online:         true,
+				ExitNodeOption: true,
+			}},
+		}
+		node.LoopbackVal = tailnet.LoopbackEndpoint{
+			Address:  "127.0.0.1:41000",
+			Username: "tsnet",
+			Password: "ephemeral-proxy-secret",
+		}
+	})
+	ctx := context.Background()
+	status, err := tc.core.TailscaleStatus(ctx)
+	if err != nil || !status.SignedIn || status.MagicDNSSuffix != "example.ts.net" || len(status.Peers) != 1 {
+		t.Fatalf("tailscale status = %+v err=%v", status, err)
+	}
+	endpoint, err := tc.core.TailscaleLoopback(ctx)
+	if err != nil || endpoint.Address != "127.0.0.1:41000" || endpoint.Username != "tsnet" || endpoint.Password != "ephemeral-proxy-secret" {
+		t.Fatalf("tailscale loopback = %+v err=%v", endpoint, err)
+	}
+	if err := tc.core.SetTailscaleExitNode(ctx, "exit-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.core.ClearTailscaleExitNode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(tc.node.SetExitCalls) != 1 || tc.node.SetExitCalls[0] != "exit-1" || tc.node.ClearExitCalls != 1 {
+		t.Fatalf("exit calls = %v clear=%d", tc.node.SetExitCalls, tc.node.ClearExitCalls)
+	}
+	if tc.node.LoopbackCalls != 1 {
+		t.Fatalf("loopback calls = %d, want 1", tc.node.LoopbackCalls)
+	}
+
+	tc.node.TailnetStatusVal.SignedIn = false
+	tc.node.TailnetStatusVal.State = tailnet.StateNeedsLogin
+	if _, err := tc.core.TailscaleLoopback(ctx); !errors.Is(err, tailnet.ErrSignedOut) {
+		t.Fatalf("signed-out loopback error = %v", err)
+	}
+	if tc.node.LoopbackCalls != 1 {
+		t.Fatalf("signed-out loopback still called node: %d", tc.node.LoopbackCalls)
+	}
+	tc.node.TailnetStatusErr = errors.New("status failed with ephemeral-proxy-secret")
+	if _, err := tc.core.TailscaleLoopback(ctx); !errors.Is(err, tailnet.ErrLoopbackUnavailable) || strings.Contains(err.Error(), "ephemeral-proxy-secret") {
+		t.Fatalf("status failure loopback error = %v", err)
 	}
 }

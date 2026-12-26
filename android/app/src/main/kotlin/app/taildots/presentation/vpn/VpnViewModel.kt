@@ -3,15 +3,29 @@ package app.taildots.presentation.vpn
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.taildots.core.CoreBridgeProvider
+import app.taildots.core.CoreJson
+import app.taildots.core.TailnetStatus
 import app.taildots.vpn.DIRECT
+import app.taildots.vpn.ROUTE_KIND_TAILNET
+import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.VpnController
 import app.taildots.vpn.VpnPhase
+import app.taildots.vpn.VpnProfile
 import app.taildots.vpn.VpnProfileResult
+import app.taildots.vpn.VpnRoute
+import app.taildots.vpn.VpnRouteResult
+import app.taildots.vpn.VpnRoutes
+import app.taildots.vpn.VpnSetup
 import app.taildots.vpn.VpnState
 import app.taildots.vpn.VpnStateStore
 import app.taildots.vpn.VpnStore
 import app.taildots.vpn.VpnStoreResult
 import app.taildots.vpn.VpnStoreState
+import app.taildots.vpn.isTailscale
+import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class VpnProfileRow(
     val id: String,
@@ -30,6 +45,24 @@ data class VpnRouteRow(
     val id: String,
     val name: String,
     val kind: String,
+    val exitNodeId: String? = null,
+    val exitNodeName: String? = null,
+    val exitNodeAddress: String? = null,
+    val isDefault: Boolean = false,
+    val unavailableReason: String? = null,
+) {
+    val isTailscale: Boolean get() = isTailscaleRoute
+    private val isTailscaleRoute: Boolean
+        get() = kind == ROUTE_KIND_TAILNET || kind == ROUTE_KIND_TAILSCALE_EXIT
+    val badge: String get() = if (isTailscale) "TS" else kind.uppercase(Locale.US)
+}
+
+data class VpnExitNodeRow(
+    val nodeId: String,
+    val name: String,
+    val address: String,
+    val currentExit: Boolean = false,
+    val selected: Boolean = false,
 )
 
 data class VpnUiState(
@@ -59,10 +92,31 @@ data class VpnUiState(
     val resetConfirmVisible: Boolean = false,
     val pausePickerVisible: Boolean = false,
     val profileNotice: String? = null,
+    val tailscaleSignedIn: Boolean = false,
+    val tailscaleStatus: TailnetStatus? = null,
+    val tailscaleError: String? = null,
+    val routeNotice: String? = null,
+    val routeChooserVisible: Boolean = false,
+    val tailnetDialogVisible: Boolean = false,
+    val tailnetName: String = "Tailnet",
+    val tailnetError: String? = null,
+    val exitPickerVisible: Boolean = false,
+    val exitPickerLoading: Boolean = false,
+    val exitPickerError: String? = null,
+    val exitPickerNodes: List<VpnExitNodeRow> = emptyList(),
+    val exitPickerLockedNodeId: String? = null,
+    val exitRouteDialogVisible: Boolean = false,
+    val exitRouteName: String = "",
+    val exitRouteNameError: String? = null,
+    val exitRouteNodeId: String? = null,
+    val exitRouteNodeName: String? = null,
+    val exitRouteNodeAddress: String? = null,
 ) {
     val bannerError: String?
         get() = error ?: localError
     val unreadable: Boolean get() = unreadableMessage != null
+    val routeDialogVisible: Boolean
+        get() = routeChooserVisible || tailnetDialogVisible || exitPickerVisible || exitRouteDialogVisible
 }
 
 class VpnViewModel(
@@ -71,10 +125,13 @@ class VpnViewModel(
     stateStore: VpnStateStore,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val tickIntervalMs: Long = 1_000L,
+    private val coreProvider: CoreBridgeProvider? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VpnUiState())
     val state: StateFlow<VpnUiState> = _state.asStateFlow()
+    private var currentSetup: VpnSetup? = null
 
     init {
         viewModelScope.launch {
@@ -94,6 +151,7 @@ class VpnViewModel(
                 tickPause()
             }
         }
+        refreshTailscale()
     }
 
     fun requestConnect(onConsentIntent: (Intent) -> Unit) {
@@ -278,7 +336,392 @@ class VpnViewModel(
         }
     }
 
+    fun refreshTailscale() {
+        val provider = coreProvider
+        if (provider == null) {
+            updateTailscaleStatus(null, unavailable = true)
+            return
+        }
+        viewModelScope.launch {
+            val status = runCatching {
+                withContext(ioDispatcher) {
+                    val bridge = provider.current() ?: return@withContext null
+                    CoreJson.parseTailnetStatus(bridge.tailscaleStatusJSON())
+                }
+            }.getOrNull()
+            updateTailscaleStatus(status, unavailable = status == null)
+        }
+    }
+
+    fun openAddRoute() {
+        _state.update {
+            it.copy(
+                routeChooserVisible = true,
+                routeNotice = null,
+                exitPickerError = null,
+            )
+        }
+    }
+
+    fun dismissRouteChooser() {
+        _state.update { it.copy(routeChooserVisible = false) }
+    }
+
+    fun chooseTailnetRoute() {
+        if (!_state.value.tailscaleSignedIn) {
+            _state.update {
+                it.copy(
+                    routeChooserVisible = false,
+                    routeNotice = "Tailscale is signed out. Sign in from Settings to add Tailscale routes.",
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                routeChooserVisible = false,
+                tailnetDialogVisible = true,
+                tailnetName = "Tailnet",
+                tailnetError = null,
+            )
+        }
+    }
+
+    fun dismissTailnetDialog() {
+        _state.update { it.copy(tailnetDialogVisible = false, tailnetError = null) }
+    }
+
+    fun onTailnetNameChange(value: String) {
+        _state.update { it.copy(tailnetName = value, tailnetError = null) }
+    }
+
+    fun confirmTailnetRoute() {
+        val name = _state.value.tailnetName
+        viewModelScope.launch {
+            when (val result = controller.addTailnetRoute(name)) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(tailnetDialogVisible = false, tailnetName = "Tailnet", tailnetError = null, routeNotice = null)
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(tailnetError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update {
+                    it.copy(tailnetDialogVisible = false, localError = result.message)
+                }
+                is VpnRouteResult.Unreadable -> _state.update {
+                    it.copy(tailnetDialogVisible = false, localError = result.message)
+                }
+            }
+        }
+    }
+
+    fun chooseExitRoute() {
+        if (!_state.value.tailscaleSignedIn) {
+            _state.update {
+                it.copy(
+                    routeChooserVisible = false,
+                    routeNotice = "Tailscale is signed out. Sign in from Settings to add Tailscale routes.",
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                routeChooserVisible = false,
+                exitPickerVisible = true,
+                exitPickerError = null,
+                exitPickerLoading = true,
+            )
+        }
+        refreshExitNodes()
+    }
+
+    fun dismissExitPicker() {
+        _state.update { it.copy(exitPickerVisible = false, exitPickerLoading = false, exitPickerError = null) }
+    }
+
+    fun refreshExitNodes() {
+        _state.update { it.copy(exitPickerLoading = true, exitPickerError = null) }
+        val provider = coreProvider
+        if (provider == null) {
+            _state.update {
+                it.copy(
+                    exitPickerLoading = false,
+                    exitPickerNodes = emptyList(),
+                    exitPickerError = "Couldn't load exit nodes. Try again.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val status = runCatching {
+                withContext(ioDispatcher) {
+                    val bridge = provider.current() ?: return@withContext null
+                    CoreJson.parseTailnetStatus(bridge.tailscaleStatusJSON())
+                }
+            }.getOrNull()
+            if (status == null) {
+                updateTailscaleStatus(null, unavailable = true)
+                _state.update {
+                    it.copy(
+                        exitPickerLoading = false,
+                        exitPickerNodes = emptyList(),
+                        exitPickerError = "Couldn't load exit nodes. Try again.",
+                    )
+                }
+                return@launch
+            }
+            applyTailscaleToState(status, unavailable = false)
+            if (!status.isRunning) {
+                val message = if (status.signedIn) {
+                    "Tailnet status is not supported."
+                } else {
+                    "Tailscale is signed out. Sign in from Settings."
+                }
+                _state.update {
+                    it.copy(
+                        exitPickerLoading = false,
+                        exitPickerNodes = emptyList(),
+                        exitPickerError = message,
+                    )
+                }
+                return@launch
+            }
+            val locked = currentSetup?.routes
+                ?.firstOrNull { it.kind == ROUTE_KIND_TAILSCALE_EXIT && !it.exitNodeId.isNullOrBlank() }
+                ?.exitNodeId
+            val nodes = status.peers
+                .filter { it.online && it.exitNodeOption && it.nodeId.isNotBlank() }
+                .map { peer ->
+                    VpnExitNodeRow(
+                        nodeId = peer.nodeId,
+                        name = peer.name.ifBlank { "Exit node" },
+                        address = peer.ips.firstOrNull().orEmpty(),
+                        currentExit = peer.exitNode || status.currentExitNodeId == peer.nodeId,
+                        selected = locked == peer.nodeId,
+                    )
+                }
+                .sortedWith(compareBy({ it.name.lowercase(Locale.US) }, { it.nodeId }))
+            _state.update {
+                it.copy(
+                    exitPickerLoading = false,
+                    exitPickerError = null,
+                    exitPickerNodes = nodes,
+                    exitPickerLockedNodeId = locked,
+                )
+            }
+        }
+    }
+
+    fun selectExitNode(nodeId: String) {
+        val current = _state.value
+        val locked = current.exitPickerLockedNodeId
+        if (locked != null && locked != nodeId) {
+            _state.update {
+                it.copy(
+                    routeNotice = "Only one Tailscale exit node can be configured. Add another route for the existing exit node or remove its routes first.",
+                )
+            }
+            return
+        }
+        val node = current.exitPickerNodes.firstOrNull { it.nodeId == nodeId } ?: return
+        _state.update {
+            it.copy(
+                exitPickerVisible = false,
+                exitPickerLoading = false,
+                exitRouteDialogVisible = true,
+                exitRouteName = VpnRoutes.defaultExitName(node.name),
+                exitRouteNameError = null,
+                exitRouteNodeId = node.nodeId,
+                exitRouteNodeName = node.name,
+                exitRouteNodeAddress = node.address,
+            )
+        }
+    }
+
+    fun dismissExitRouteDialog() {
+        _state.update { it.copy(exitRouteDialogVisible = false, exitRouteNameError = null) }
+    }
+
+    fun onExitRouteNameChange(value: String) {
+        _state.update { it.copy(exitRouteName = value, exitRouteNameError = null) }
+    }
+
+    fun confirmExitRoute() {
+        val current = _state.value
+        val nodeId = current.exitRouteNodeId ?: return
+        val nodeName = current.exitRouteNodeName.orEmpty()
+        viewModelScope.launch {
+            when (val result = controller.addExitRoute(current.exitRouteName, nodeId, nodeName)) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(
+                        exitRouteDialogVisible = false,
+                        exitRouteName = "",
+                        exitRouteNameError = null,
+                        exitRouteNodeId = null,
+                        exitRouteNodeName = null,
+                        exitRouteNodeAddress = null,
+                        routeNotice = null,
+                    )
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(exitRouteNameError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update {
+                    it.copy(exitRouteDialogVisible = false, localError = result.message)
+                }
+                is VpnRouteResult.Unreadable -> _state.update {
+                    it.copy(exitRouteDialogVisible = false, localError = result.message)
+                }
+            }
+        }
+    }
+
+    fun dismissRouteDialogs() {
+        _state.update {
+            it.copy(
+                routeChooserVisible = false,
+                tailnetDialogVisible = false,
+                tailnetError = null,
+                exitPickerVisible = false,
+                exitPickerLoading = false,
+                exitPickerError = null,
+                exitRouteDialogVisible = false,
+                exitRouteNameError = null,
+            )
+        }
+    }
+
+    fun useAsDefault(routeId: String) {
+        _state.update { it.copy(routeNotice = null) }
+        viewModelScope.launch {
+            when (val result = controller.setDefaultRoute(routeId)) {
+                is VpnRouteResult.Success -> _state.update { it.copy(routeNotice = null) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(routeNotice = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+            }
+        }
+    }
+
+    fun removeRoute(routeId: String) {
+        _state.update { it.copy(routeNotice = null) }
+        viewModelScope.launch {
+            when (val result = controller.removeRoute(routeId)) {
+                is VpnRouteResult.Success -> _state.update { it.copy(routeNotice = null) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(routeNotice = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+            }
+        }
+    }
+
+    private fun updateTailscaleStatus(status: TailnetStatus?, unavailable: Boolean) {
+        applyTailscaleToState(status, unavailable)
+        val current = _state.value
+        if (current.exitPickerVisible && !current.exitPickerLoading) {
+            val locked = currentSetup?.routes
+                ?.firstOrNull { it.kind == ROUTE_KIND_TAILSCALE_EXIT && !it.exitNodeId.isNullOrBlank() }
+                ?.exitNodeId
+            val nodes = status?.peers.orEmpty()
+                .filter { it.online && it.exitNodeOption && it.nodeId.isNotBlank() }
+                .map { peer ->
+                    VpnExitNodeRow(
+                        nodeId = peer.nodeId,
+                        name = peer.name.ifBlank { "Exit node" },
+                        address = peer.ips.firstOrNull().orEmpty(),
+                        currentExit = peer.exitNode || status?.currentExitNodeId == peer.nodeId,
+                        selected = locked == peer.nodeId,
+                    )
+                }
+                .sortedWith(compareBy({ it.name.lowercase(Locale.US) }, { it.nodeId }))
+            _state.update {
+                it.copy(exitPickerLockedNodeId = locked, exitPickerNodes = nodes)
+            }
+        }
+    }
+
+    private fun applyTailscaleToState(status: TailnetStatus?, unavailable: Boolean) {
+        _state.update { ui ->
+            val signedIn = status?.isRunning == true
+            ui.copy(
+                tailscaleSignedIn = signedIn,
+                tailscaleStatus = status,
+                tailscaleError = if (unavailable || status?.error != null) {
+                    status?.error ?: "Tailscale status is unavailable."
+                } else {
+                    null
+                },
+            )
+        }
+        rebuildRoutes()
+    }
+
+    private fun rebuildRoutes() {
+        val setup = currentSetup
+        val ui = _state.value
+        if (setup == null) {
+            _state.update { it.copy(routes = emptyList(), routeCount = 0, defaultRouteLabel = "Not set") }
+            return
+        }
+        val active = setup.activeProfile
+        val rows = setup.routes.map { route -> buildRouteRow(route, active, ui) }
+        val defaultLabel = active?.defaultRouteId?.let { id ->
+            if (id == DIRECT) "Direct" else setup.route(id)?.name ?: "Missing route"
+        } ?: "Not set"
+        _state.update {
+            it.copy(
+                routes = rows,
+                routeCount = rows.size,
+                defaultRouteLabel = defaultLabel,
+            )
+        }
+    }
+
+    private fun buildRouteRow(
+        route: VpnRoute,
+        active: VpnProfile?,
+        ui: VpnUiState,
+    ): VpnRouteRow {
+        val status = ui.tailscaleStatus
+        val peer = route.exitNodeId?.let { id ->
+            status?.peers?.firstOrNull { it.nodeId == id }
+        }
+        var unavailable: String? = null
+        if (route.isTailscale) {
+            when {
+                status == null -> unavailable = ui.tailscaleError ?: "Tailscale status is unavailable."
+                !status.isRunning && status.signedIn -> unavailable = "Tailnet status is not supported."
+                !ui.tailscaleSignedIn -> unavailable = "Tailscale is signed out. Sign in from Settings."
+                route.kind == ROUTE_KIND_TAILNET && status.magicDnsSuffix.isBlank() ->
+                    unavailable = "MagicDNS is unavailable for this tailnet."
+                route.kind == ROUTE_KIND_TAILSCALE_EXIT -> unavailable = when {
+                    peer == null -> "Exit node is no longer available."
+                    !peer.online -> "Exit node is offline."
+                    !peer.exitNodeOption -> "Device is no longer an exit node."
+                    else -> null
+                }
+            }
+        }
+        val exitName = route.exitNodeName?.takeIf { it.isNotBlank() } ?: peer?.name ?: "Exit node"
+        return VpnRouteRow(
+            id = route.id,
+            name = route.name,
+            kind = route.kind,
+            exitNodeId = route.exitNodeId,
+            exitNodeName = exitName,
+            exitNodeAddress = if (route.kind == ROUTE_KIND_TAILSCALE_EXIT) {
+                peer?.ips?.firstOrNull()
+            } else {
+                null
+            },
+            isDefault = active?.defaultRouteId == route.id,
+            unavailableReason = unavailable,
+        )
+    }
+
     private fun applyStoreState(storeState: VpnStoreState) {
+        currentSetup = when (storeState) {
+            VpnStoreState.Loading -> null
+            is VpnStoreState.Unreadable -> null
+            is VpnStoreState.Ready -> storeState.setup
+        }
         _state.update { ui ->
             when (storeState) {
                 VpnStoreState.Loading -> ui.copy(
@@ -302,10 +745,6 @@ class VpnViewModel(
                 is VpnStoreState.Ready -> {
                     val setup = storeState.setup
                     val active = setup.activeProfile
-                    val routes = setup.routes.map { VpnRouteRow(it.id, it.name, it.kind) }
-                    val defaultLabel = active?.defaultRouteId?.let { id ->
-                        if (id == DIRECT) "Direct" else setup.route(id)?.name ?: "Missing route"
-                    } ?: "Not set"
                     ui.copy(
                         loading = false,
                         unreadableMessage = null,
@@ -317,13 +756,11 @@ class VpnViewModel(
                                 active = profile.id == setup.activeProfileId,
                             )
                         },
-                        routes = routes,
-                        routeCount = routes.size,
-                        defaultRouteLabel = defaultLabel,
                     )
                 }
             }
         }
+        if (storeState is VpnStoreState.Ready) rebuildRoutes()
     }
 
     private fun applyRuntimeState(runtime: VpnState) {

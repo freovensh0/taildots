@@ -484,6 +484,57 @@ func writeAuthKey(configDir, key string) error {
 	return os.Rename(tmp, path)
 }
 
+func (c *Core) tailscaleRoutes() (tailnet.RouteCapability, error) {
+	node, ok := c.node.(tailnet.RouteCapability)
+	if !ok || node == nil {
+		return nil, errors.New("Tailscale routes are not available.")
+	}
+	return node, nil
+}
+
+func (c *Core) TailscaleStatus(ctx context.Context) (tailnet.TailnetStatus, error) {
+	node, err := c.tailscaleRoutes()
+	if err != nil {
+		return tailnet.TailnetStatus{}, err
+	}
+	return node.TailnetStatus(ctx)
+}
+
+func (c *Core) TailscaleLoopback(ctx context.Context) (tailnet.LoopbackEndpoint, error) {
+	node, err := c.tailscaleRoutes()
+	if err != nil {
+		return tailnet.LoopbackEndpoint{}, err
+	}
+	status, err := node.TailnetStatus(ctx)
+	if err != nil {
+		return tailnet.LoopbackEndpoint{}, tailnet.ErrLoopbackUnavailable
+	}
+	if !status.SignedIn || status.State != tailnet.StateRunning {
+		return tailnet.LoopbackEndpoint{}, tailnet.ErrSignedOut
+	}
+	endpoint, err := node.Loopback(ctx)
+	if err != nil {
+		return tailnet.LoopbackEndpoint{}, tailnet.ErrLoopbackUnavailable
+	}
+	return endpoint, nil
+}
+
+func (c *Core) SetTailscaleExitNode(ctx context.Context, nodeID string) error {
+	node, err := c.tailscaleRoutes()
+	if err != nil {
+		return err
+	}
+	return node.SetExitNode(ctx, nodeID)
+}
+
+func (c *Core) ClearTailscaleExitNode(ctx context.Context) error {
+	node, err := c.tailscaleRoutes()
+	if err != nil {
+		return err
+	}
+	return node.ClearExitNode(ctx)
+}
+
 func (c *Core) Rename(ctx context.Context, name string) (protocol.StatusResponse, error) {
 	if err := config.ValidateDeviceName(name); err != nil {
 		return protocol.StatusResponse{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Status: http.StatusBadRequest}

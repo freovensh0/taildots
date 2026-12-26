@@ -91,6 +91,35 @@ class VpnNotificationTest {
     }
 
     @Test
+    fun blockedNotificationOmitsTailscaleSecretsNodeIdsAndConfigDetails() {
+        val notifier = notifier()
+        val now = 1_700_000_000_000L
+        val blocked = notifier.vpnNotification(
+            VpnState(
+                phase = VpnPhase.Blocked,
+                error = "Couldn't switch profile. The Tailscale exit node preference couldn't be applied or restored. " +
+                    "Apps stay offline because the previous Tailscale exit node preference couldn't be restored.",
+            ),
+            now,
+        )
+        val text = notificationText(blocked)
+        assertTrue(text.startsWith("Blocked: "))
+        for (forbidden in listOf(
+            "ephemeral-proxy-secret",
+            "127.0.0.1",
+            "tsnet",
+            "tskey-auth",
+            "home-ts",
+            "ts-tailnet-dns",
+            "ts-exit-dns",
+            "exit-node-1",
+        )) {
+            assertFalse("notification leaked $forbidden", text.contains(forbidden))
+        }
+        assertEquals(listOf("Disconnect"), blocked.actions.map(::actionTitle))
+    }
+
+    @Test
     fun notifyVpnAndCancelUseDedicatedVpnNotificationId() {
         val notifier = notifier()
         val manager = context.getSystemService(NotificationManager::class.java)

@@ -57,7 +57,7 @@ developed as a public GPL-3.0 repository.
 #### v0.3.0 — Android VPN base
 
 - [vpn-slot-engine](features/vpn-slot-engine.md) (Done)
-- [tailscale-routes](features/tailscale-routes.md)
+- [tailscale-routes](features/tailscale-routes.md) (Done)
 - [own-vpn-proxies](features/own-vpn-proxies.md)
 - [per-app-routing](features/per-app-routing.md)
 

@@ -64,6 +64,7 @@ class TaildotsVpnService : VpnService(), KoinComponent, VpnTunHost {
             },
             selfPackage = packageName,
             cacheFile = File(filesDir, "cache.db").path,
+            tailscale = CoreTailscaleRouteGateway(core),
             onStopRequested = {
                 mainHandler.post {
                     stopForeground(STOP_FOREGROUND_REMOVE)
