@@ -41,11 +41,28 @@ data class CompileInput(
     val cacheFile: String = "",
     val profile: VpnProfile? = null,
     val tailscale: TailscaleCompileContext? = null,
+    val socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(),
+    val socksProblems: Map<String, String> = emptyMap(),
 )
 
 class Compiler(
     private val routeCompilers: Map<String, RouteCompiler> = emptyMap(),
 ) {
+    /** Ephemeral credentials for the engine's connection to the local SOCKS5 bridge. */
+    data class SocksBridge(
+        val port: Int,
+        val username: String,
+        val password: String,
+        val allowUdp: Boolean = false,
+    ) {
+        override fun toString(): String = "SocksBridge(port=$port)"
+    }
+
+    private fun isBuiltIn(kind: String): Boolean = kind in setOf(
+        ROUTE_KIND_WIREGUARD, ROUTE_KIND_OPENVPN, ROUTE_KIND_SHADOWSOCKS, ROUTE_KIND_SOCKS5,
+    )
+
+
     fun compile(input: CompileInput): String {
         val setup = input.setup
         val profile = input.profile ?: setup.activeProfile
@@ -79,14 +96,25 @@ class Compiler(
                 compiled[id] = CompiledRoute(tag = TS_TAG)
                 continue
             }
-            val compiler = routeCompilers[route.kind]
-                ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
-            val result = try {
-                compiler.compile(route)
-            } catch (error: VpnCompileException) {
-                throw error
-            } catch (error: Exception) {
-                throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
+            val result = when {
+                isBuiltIn(route.kind) -> try {
+                    compileBuiltIn(route, id, input)
+                } catch (error: VpnCompileException) {
+                    throw error
+                } catch (error: Exception) {
+                    throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: ${safeReason(error)}")
+                }
+                else -> {
+                    val compiler = routeCompilers[route.kind]
+                        ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
+                    try {
+                        compiler.compile(route)
+                    } catch (error: VpnCompileException) {
+                        throw error
+                    } catch (error: Exception) {
+                        throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
+                    }
+                }
             }
             if (result.tag.isBlank()) {
                 throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
@@ -105,9 +133,15 @@ class Compiler(
             null
         }
 
+        val companionPackages = activeIds.mapNotNull { id ->
+            setup.route(id)?.takeIf { it.kind == ROUTE_KIND_SOCKS5 }?.socks5?.packageName
+        }.distinct().sorted()
         val routeRules = buildJsonArray {
             add(obj("inbound" to arr("tun"), "protocol" to "dns", "action" to "hijack-dns"))
             add(obj("inbound" to arr("tun"), "port" to 53, "network" to "udp", "action" to "hijack-dns"))
+            if (companionPackages.isNotEmpty()) {
+                add(obj("package_name" to strings(companionPackages), "outbound" to DIRECT))
+            }
             for ((id, packages) in assignments) {
                 val packageNames = JsonArray(packages.sorted().map(::JsonPrimitive))
                 val tsRoute = tailscaleRoutes[id]
@@ -137,8 +171,29 @@ class Compiler(
         }
 
         var dnsFinal = "local"
+        val builtInDnsIds = activeIds.filter { id -> setup.route(id)?.kind?.let(::isBuiltIn) == true }
+        val dnsTagFor = { id: String ->
+            val route = setup.route(id)
+            if (route?.kind == ROUTE_KIND_OPENVPN) "dns-ovpn-r-$id" else "dns-r-$id"
+        }
         val dnsRules = buildJsonArray {
             compiled.values.forEach { route -> route.dnsRules.forEach { add(it) } }
+            if (companionPackages.isNotEmpty()) {
+                add(obj("package_name" to strings(companionPackages), "server" to "local"))
+            }
+            for (id in builtInDnsIds) {
+                val packages = assignments[id].orEmpty().sorted()
+                if (packages.isNotEmpty()) {
+                    add(obj("package_name" to strings(packages), "server" to dnsTagFor(id)))
+                }
+                if (id == defaultId) {
+                    dnsFinal = dnsTagFor(id)
+                }
+            }
+            val directPackages = assignments[DIRECT].orEmpty().sorted()
+            if (directPackages.isNotEmpty() && defaultId != DIRECT && dnsFinal != "local") {
+                add(obj("package_name" to strings(directPackages), "server" to "local"))
+            }
             if (tailscale != null) {
                 for ((id, packages) in assignments) {
                     val route = tailscaleRoutes[id] ?: continue
@@ -186,7 +241,7 @@ class Compiler(
                 put("strategy", "ipv4_only")
             }
             putJsonArray("inbounds") {
-                add(tunInbound(input.selfPackage))
+                add(tunInbound(input.selfPackage, companionPackages))
             }
             val endpoints = compiled.values.flatMap { it.endpoints }
             if (endpoints.isNotEmpty()) {
@@ -213,6 +268,150 @@ class Compiler(
                 }
             }
         }.toString()
+    }
+
+    private fun compileBuiltIn(route: VpnRoute, id: String, input: CompileInput): CompiledRoute {
+        val tag = "r-$id"
+        return when (route.kind) {
+            ROUTE_KIND_WIREGUARD -> compileWireGuard(route, tag)
+            ROUTE_KIND_OPENVPN -> compileOpenVpn(route, tag)
+            ROUTE_KIND_SHADOWSOCKS -> compileShadowsocks(route, tag)
+            ROUTE_KIND_SOCKS5 -> compileSocks5(route, id, tag, input)
+            else -> throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
+        }
+    }
+
+    private fun compileWireGuard(route: VpnRoute, tag: String): CompiledRoute {
+        val peer = route.wg
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no WireGuard config.")
+        require(validWgKey(peer.privateKey)) { "Invalid PrivateKey in the config" }
+        require(validWgKey(peer.publicKey)) { "Invalid PublicKey in the config" }
+        require(peer.presharedKey?.let(::validWgKey) != false) { "Invalid PresharedKey in the config" }
+        val (host, portText) = WgConf.splitEndpoint(peer.endpoint)
+        val port = portText.toIntOrNull() ?: throw IllegalArgumentException("Endpoint needs host:port")
+        require(peer.address.isNotEmpty()) { "WireGuard config has no IPv4 address" }
+        require(peer.address.all { Compiler.ipv4(it) != null }) { "Invalid WireGuard address" }
+        require(peer.allowedIps.isNotEmpty()) { "WireGuard config has no IPv4 AllowedIPs" }
+        WgConf.requireFullTunnel(peer)
+        require(peer.dns.all { Compiler.ipv4(it)?.second == 32 }) { "Invalid WireGuard DNS address" }
+        val dnsTag = "dns-r-${route.id}"
+        val dnsServer = peer.dns.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: "9.9.9.9"
+        val endpoint = buildJsonObject {
+            put("type", "wireguard")
+            put("tag", tag)
+            put("mtu", peer.mtu.coerceIn(1280, 1500))
+            put("address", JsonArray(peer.address.map(::JsonPrimitive)))
+            put("private_key", peer.privateKey)
+            putJsonArray("peers") {
+                add(buildJsonObject {
+                    put("address", host)
+                    put("port", port)
+                    put("public_key", peer.publicKey)
+                    peer.presharedKey?.let { put("pre_shared_key", it) }
+                    put("allowed_ips", arr("0.0.0.0/0"))
+                    put("persistent_keepalive_interval", (peer.keepalive ?: 25).coerceIn(0, 65535))
+                })
+            }
+        }
+        return CompiledRoute(
+            tag = tag,
+            endpoints = listOf(endpoint),
+            dnsServers = listOf(
+                obj("type" to "udp", "tag" to dnsTag, "server" to dnsServer, "detour" to tag),
+            ),
+        )
+    }
+
+    private val OPENVPN_PULL_IGNORES = listOf(
+        "route ", "route-ipv6 ", "route-metric", "redirect-gateway", "redirect-private", "block-ipv6", "block-outside-dns",
+    )
+
+    private fun openVpnPullFilters(endpoint: JsonObject): JsonObject = JsonObject(
+        endpoint.filterKeys { it != "route_no_pull" } + (
+            "pull_filters" to JsonArray(
+                OPENVPN_PULL_IGNORES.map { obj("action" to "ignore", "text" to it) } +
+                    (endpoint["pull_filters"] as? JsonArray ?: JsonArray(emptyList())),
+            )
+        ),
+    )
+
+    private fun compileOpenVpn(route: VpnRoute, tag: String): CompiledRoute {
+        val profile = route.ovpn
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no OpenVPN config.")
+        val endpoint = openVpnPullFilters(Manual.ovpnEndpoint(tag, profile))
+        return CompiledRoute(
+            tag = tag,
+            endpoints = listOf(endpoint),
+            dnsServers = listOf(
+                obj(
+                    "type" to "openvpn",
+                    "tag" to "dns-ovpn-$tag",
+                    "endpoint" to tag,
+                    "accept_default_resolvers" to true,
+                    "fallback_server" to "9.9.9.9",
+                ),
+            ),
+        )
+    }
+
+    private fun compileShadowsocks(route: VpnRoute, tag: String): CompiledRoute {
+        val profile = route.ss
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no Shadowsocks config.")
+        Manual.checkedSs(profile)
+        val outbound = Manual.ssOutbound(tag, profile)
+        val tcpOnly = !profile.plugin.isNullOrBlank()
+        val dnsTag = "dns-r-${route.id}"
+        return CompiledRoute(
+            tag = tag,
+            outbounds = listOf(outbound),
+            dnsServers = listOf(
+                obj(
+                    "type" to if (tcpOnly) "tcp" else "udp",
+                    "tag" to dnsTag,
+                    "server" to "9.9.9.9",
+                    "detour" to tag,
+                ),
+            ),
+        )
+    }
+
+    private fun compileSocks5(route: VpnRoute, id: String, tag: String, input: CompileInput): CompiledRoute {
+        val profile = route.socks5
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no SOCKS5 proxy settings.")
+        if (input.lockdown) {
+            throw VpnCompileException(
+                "Route '${safeRouteName(route)}' can't be used: Block connections without VPN prevents the companion app from staying online.",
+            )
+        }
+        input.socksProblems[id]?.let { problem ->
+            throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: $problem")
+        }
+        if (profile.packageName == input.selfPackage) {
+            throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: The proxy app can't be taildots itself.")
+        }
+        profile.checked()
+        val bridge = input.socksBridges[id]
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: its SOCKS5 bridge is unavailable.")
+        require(bridge.port in 1..65535) { "SOCKS5 bridge port is invalid" }
+        require(bridge.allowUdp == profile.allowUdp) { "SOCKS5 bridge UDP setting doesn't match this route" }
+        val dnsTag = "dns-r-$id"
+        val outbound = buildJsonObject {
+            put("type", "socks")
+            put("tag", tag)
+            put("server", "127.0.0.1")
+            put("server_port", bridge.port)
+            put("version", "5")
+            put("username", bridge.username)
+            put("password", bridge.password)
+            if (bridge.allowUdp) put("udp_over_tcp", true) else put("network", "tcp")
+        }
+        return CompiledRoute(
+            tag = tag,
+            outbounds = listOf(outbound),
+            dnsServers = listOf(
+                obj("type" to "tcp", "tag" to dnsTag, "server" to "9.9.9.9", "detour" to tag),
+            ),
+        )
     }
 
     private data class CompiledTailscale(
@@ -414,7 +613,7 @@ class Compiler(
         }
     }.toString()
 
-    private fun tunInbound(selfPackage: String): JsonObject = buildJsonObject {
+    private fun tunInbound(selfPackage: String, extraExcluded: List<String> = emptyList()): JsonObject = buildJsonObject {
         put("type", "tun")
         put("tag", "tun")
         put("address", arr("$TUN_ADDR/$TUN_PREFIX"))
@@ -423,7 +622,14 @@ class Compiler(
         put("strict_route", true)
         put("stack", "gvisor")
         put("udp_timeout", "30m")
-        put("exclude_package", arr(selfPackage))
+        put("exclude_package", JsonArray((listOf(selfPackage) + extraExcluded).distinct().map(::JsonPrimitive)))
+    }
+
+    private fun safeReason(error: Exception): String {
+        val message = error.message?.trim().orEmpty()
+        if (message.isEmpty() || message.length > 240) return "Check its settings."
+        if (message.any { it == '\n' || it == '\r' || it.isISOControl() }) return "Check its settings."
+        return message
     }
 
     private fun safeRouteName(route: VpnRoute): String =
@@ -444,6 +650,29 @@ class Compiler(
     )
 
     companion object {
+        /** An IPv4 address or CIDR, no prefix means /32, or null unless strictly that and without leading zeros. */
+        fun ipv4(cidr: String): Pair<Long, Int>? {
+            val g = IPV4.matchEntire(cidr.trim())?.groupValues ?: return null
+            val o = g.subList(1, 5).map { it.toInt() }
+            val len = g[5].ifEmpty { "32" }.toInt()
+            if (o.any { it > 255 } || len > 32 || g.subList(1, 6).any { it.length > 1 && it.startsWith('0') }) return null
+            return o.fold(0L) { acc, value -> acc shl 8 or value.toLong() } to len
+        }
+
+        /** [cidr] with host bits cleared, or null if [ipv4] rejects it. */
+        fun canonical(cidr: String): String? = ipv4(cidr)?.let { (address, length) ->
+            val mask = if (length == 0) 0L else (0xFFFFFFFFL shl (32 - length)) and 0xFFFFFFFFL
+            val network = address and mask
+            listOf(
+                (network ushr 24) and 0xFF,
+                (network ushr 16) and 0xFF,
+                (network ushr 8) and 0xFF,
+                network and 0xFF,
+            ).joinToString(".") + "/$length"
+        }
+
+        private val IPV4 = Regex("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})(?:/(\\d{1,2}))?")
+
         const val TUN_ADDR = "172.19.0.1"
         const val TUN_PREFIX = 30
         const val TUN_DNS = "172.19.0.2"

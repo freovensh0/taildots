@@ -13,12 +13,14 @@ stay In progress until the remaining manual checks are ticked. v0.2.0 (remote sh
 `taildots shell`/`taildots exec` and the Android Terminal tab) is implemented and verified
 on a phone and Linux host. v0.3.0 is in progress: the `vpn-slot-engine` foundation
 (Keystore-sealed VPN profiles, libbox/sing-box engine, fail-closed block-all, timed
-pause/resume, notifications and the VPN page) and `tailscale-routes` (Tailnet and
+pause/resume, notifications and the VPN page), `tailscale-routes` (Tailnet and
 Tailscale exit node routes through the existing signed-in embedded node, live apply and
-rollback) are implemented and covered by automated tests; their manual device
-verification is pending, and the later v0.3.0 route features are still to come. Go and
-Android automated tests pass through `./scripts/test.sh`, and `./scripts/build.sh`
-produces the Linux binary and Android debug APK.
+rollback) and `own-vpn-proxies` (WireGuard, OpenVPN, Shadowsocks and phone SOCKS5 proxy
+routes on the same shared route catalog, live apply and rollback, fail-closed block-all
+and companion-app isolation) are implemented and covered by automated tests; their manual
+device verification is pending, and the later v0.3.0 per-app routing feature is still to
+come. Go and Android automated tests pass through `./scripts/test.sh`, and
+`./scripts/build.sh` produces the Linux binary and Android debug APK.
 
 ## Usage
 
@@ -47,7 +49,11 @@ device remembers it until its shell access is revoked.
 
 The VPN page opens from the centered **VPN** button on the Devices screen once signed in.
 Its Routes section adds **Tailnet** and **Tailscale exit node** routes through the existing
-signed-in embedded node without a second login.
+signed-in embedded node without a second login, plus **WireGuard** (single-peer full-tunnel
+`.conf` file or paste), **OpenVPN** (inline-certificate client `.ovpn` with login), 
+**Shadowsocks** (`ss://` link or manual server details with optional `obfs-local` or
+`v2ray-plugin`), and **Phone SOCKS5 proxy** (an installed loopback proxy app kept outside
+the VPN with a per-run authenticated local bridge).
 Each `debug-latest` release also includes a `.sha256` checksum file. The APK is signed
 with a stable debug key so later debug builds install over earlier ones. The prerelease
 is a test build from the latest master commit and is not a versioned v0.1.0 release.

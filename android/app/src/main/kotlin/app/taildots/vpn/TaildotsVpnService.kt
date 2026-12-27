@@ -60,11 +60,15 @@ class TaildotsVpnService : VpnService(), KoinComponent, VpnTunHost {
             consent = consent,
             flags = object : VpnFlagsProvider {
                 override fun alwaysOn(): Boolean = this@TaildotsVpnService.isAlwaysOn
-                override fun lockdown(): Boolean = this@TaildotsVpnService.isLockdownEnabled
+
+                override fun lockdown(): Boolean = this@TaildotsVpnService.isLockdownEnabled.also {
+                    lastKnownLockdown = it
+                }
             },
             selfPackage = packageName,
             cacheFile = File(filesDir, "cache.db").path,
             tailscale = CoreTailscaleRouteGateway(core),
+            companion = AndroidVpnCompanionGateway(applicationContext),
             onStopRequested = {
                 mainHandler.post {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -208,6 +212,9 @@ class TaildotsVpnService : VpnService(), KoinComponent, VpnTunHost {
         const val EXTRA_PAUSE_ID = "pause_id"
         const val EXTRA_WAKE_ELAPSED = "wake_elapsed"
         private const val VPN_START_FAILED_MESSAGE = "Couldn't start the VPN service. Check VPN permission and try again."
+
+        @Volatile
+        var lastKnownLockdown: Boolean = false
 
         fun resumeAlarmIntent(context: Context, pauseId: Long, wakeElapsedMs: Long): Intent =
             Intent(context, TaildotsVpnService::class.java).apply {

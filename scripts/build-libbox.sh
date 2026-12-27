@@ -6,6 +6,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$HOME/.cache/taildots-libbox}
 PIN=36c518d82febfc36a2ce65ab5557ab14948e9afa
+# Shadowsocks has no build tag in sing-box v1.14.7: include/registry.go always registers
+# protocol/shadowsocks for both inbounds and outbounds.
 TAGS=with_gvisor,with_wireguard,with_utls,with_tailscale,with_openvpn,badlinkname,tfogo_checklinkname0
 
 mkdir -p "$WORK" "$ROOT/android/app/libs"

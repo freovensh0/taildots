@@ -2,6 +2,8 @@ package app.taildots.ui
 
 import android.Manifest
 import android.app.Activity
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -127,6 +130,65 @@ fun MainShell() {
     }
     val vpnConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         vpnVm.onConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+    val context = LocalContext.current
+    fun readPickedConfig(uri: Uri, maxBytes: Int, kind: String) {
+        val resolver = context.contentResolver
+        val name = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        var tooLarge = false
+        val text = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        tooLarge = true
+                        return@use null
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray().toString(Charsets.UTF_8)
+            }
+        }.getOrNull()
+        val failure = if (tooLarge) {
+            "That file is too large to import."
+        } else {
+            "Couldn't read the selected file. Try again."
+        }
+        when (kind) {
+            "wireguard" -> if (text == null) {
+                vpnVm.onWgFileError(failure)
+            } else {
+                vpnVm.onWgFilePicked(name, text)
+            }
+            "openvpn" -> if (text == null) {
+                vpnVm.onOvpnFileError(failure)
+            } else {
+                vpnVm.onOvpnFilePicked(name, text)
+            }
+        }
+    }
+    val wgFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            vpnVm.onWgFileError("No file chosen. Try again.")
+        } else {
+            readPickedConfig(uri, 16 * 1024, "wireguard")
+        }
+    }
+    val ovpnFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            vpnVm.onOvpnFileError("No file chosen. Try again.")
+        } else {
+            readPickedConfig(uri, 256 * 1024, "openvpn")
+        }
     }
 
     fun navigateTab(tab: String) {
@@ -330,7 +392,13 @@ fun MainShell() {
                 ScreenScroll {
                     VpnScreen(
                         state = vpnState,
-                        onBack = { navController.popBackStack() },
+                        onBack = {
+                            if (vpnState.routeDialogVisible) {
+                                vpnVm.dismissRouteDialogs()
+                            } else {
+                                navController.popBackStack()
+                            }
+                        },
                         onConnect = {
                             vpnVm.requestConnect { intent -> vpnConsentLauncher.launch(intent) }
                         },
@@ -372,6 +440,52 @@ fun MainShell() {
                         onDismissRouteDialogs = vpnVm::dismissRouteDialogs,
                         onUseAsDefault = vpnVm::useAsDefault,
                         onRemoveRoute = vpnVm::removeRoute,
+                        onChooseWireGuard = vpnVm::chooseWireGuard,
+                        onChooseOpenVpn = vpnVm::chooseOpenVpn,
+                        onChooseShadowsocks = vpnVm::chooseShadowsocks,
+                        onChooseSocks5 = vpnVm::chooseSocks5,
+                        onDismissWireGuard = vpnVm::dismissWireGuard,
+                        onWgNameChange = vpnVm::onWgNameChange,
+                        onWgConfigChange = vpnVm::onWgConfigChange,
+                        onPickWgFile = {
+                            vpnVm.onFilePickStarted("wireguard")
+                            wgFilePicker.launch(arrayOf("*/*"))
+                        },
+                        onConfirmWireGuard = vpnVm::confirmWireGuard,
+                        onDismissOpenVpn = vpnVm::dismissOpenVpn,
+                        onOvpnNameChange = vpnVm::onOvpnNameChange,
+                        onOvpnConfigChange = vpnVm::onOvpnConfigChange,
+                        onOvpnUsernameChange = vpnVm::onOvpnUsernameChange,
+                        onOvpnPasswordChange = vpnVm::onOvpnPasswordChange,
+                        onPickOvpnFile = {
+                            vpnVm.onFilePickStarted("openvpn")
+                            ovpnFilePicker.launch(arrayOf("*/*"))
+                        },
+                        onConfirmOpenVpn = { vpnVm.confirmOpenVpn() },
+                        onDismissShadowsocks = vpnVm::dismissShadowsocks,
+                        onSsModeChange = vpnVm::setShadowsocksLinkMode,
+                        onSsNameChange = vpnVm::onSsNameChange,
+                        onSsLinkChange = vpnVm::onSsLinkChange,
+                        onSsServerChange = vpnVm::onSsServerChange,
+                        onSsPortChange = vpnVm::onSsPortChange,
+                        onSsMethodChange = vpnVm::onSsMethodChange,
+                        onSsPasswordChange = vpnVm::onSsPasswordChange,
+                        onSsPluginChange = vpnVm::onSsPluginChange,
+                        onSsPluginOptsChange = vpnVm::onSsPluginOptsChange,
+                        onConfirmShadowsocks = { vpnVm.confirmShadowsocks() },
+                        onDismissWeakConfirm = vpnVm::dismissWeakConfirm,
+                        onConfirmWeakImport = vpnVm::confirmWeakImport,
+                        onDismissSocks5 = vpnVm::dismissSocks5,
+                        onSocksNameChange = vpnVm::onSocksNameChange,
+                        onSocksPortChange = vpnVm::onSocksPortChange,
+                        onSocksUsernameChange = vpnVm::onSocksUsernameChange,
+                        onSocksPasswordChange = vpnVm::onSocksPasswordChange,
+                        onSocksAllowUdpChange = vpnVm::onSocksAllowUdpChange,
+                        onOpenCompanionPicker = vpnVm::openCompanionPicker,
+                        onDismissCompanionPicker = vpnVm::dismissCompanionPicker,
+                        onCompanionQueryChange = vpnVm::onCompanionQueryChange,
+                        onSelectCompanionApp = vpnVm::selectCompanionApp,
+                        onConfirmSocks5 = vpnVm::confirmSocks5,
                     )
                 }
             }

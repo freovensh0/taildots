@@ -1,0 +1,865 @@
+package app.taildots.vpn
+
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.interfaces.ECPrivateKey
+import java.security.interfaces.RSAPrivateCrtKey
+import java.security.spec.ECPoint
+import java.util.Base64
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.io.ByteArrayInputStream
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.RSAPublicKeySpec
+
+// Derived from Unbraid Manual and related models, GPL-3.0-or-later.
+
+/** An imported OpenVPN profile: the raw .ovpn plus its login. */
+@Serializable
+data class OvpnProfile(val name: String, val config: String, val username: String = "", val password: String = "") {
+    override fun toString(): String = "OvpnProfile(name=$name)"
+}
+
+/** A Shadowsocks server imported from a link or entered manually. */
+@Serializable
+data class SsProfile(
+    val name: String,
+    val server: String,
+    val port: Int,
+    val method: String,
+    val password: String,
+    val plugin: String? = null,
+    val pluginOpts: String? = null,
+) {
+    override fun toString(): String = "SsProfile(name=$name, server=$server, port=$port, method=$method)"
+}
+
+/** A TCP proxy owned by a signed Android app on this phone. Its credentials and pin stay sealed. */
+@Serializable
+data class Socks5Profile(
+    val name: String,
+    val host: String = "127.0.0.1",
+    val port: Int,
+    val packageName: String,
+    val identity: String,
+    val username: String = "",
+    val password: String = "",
+    val needsConfirmation: Boolean = false,
+    val authRequired: Boolean = username.isNotEmpty(),
+    val allowUdp: Boolean = false,
+) {
+    /** Display-only renames leave active sockets on the same verified companion. */
+    fun sameConnection(other: Socks5Profile?): Boolean =
+        other != null && (this == other || copy(name = other.name) == other)
+
+    override fun toString(): String = "Socks5Profile($host:$port, confirmation=$needsConfirmation)"
+
+    fun checked(): Socks5Profile {
+        require(name.isNotBlank() && name.length <= 256) { "Choose a short name for the proxy." }
+        require(host == "127.0.0.1") { "The proxy must listen on 127.0.0.1 on this phone." }
+        require(port in 1..65535) { "Choose a port from 1 to 65535." }
+        require(packageName.length <= 255 && PACKAGE.matches(packageName)) { "Choose the installed proxy app." }
+        require(identity.length <= 64 * 65 && identity.split(',').let { pins ->
+            pins == pins.distinct().sorted() && pins.all(CERTIFICATE::matches)
+        }) { "The proxy app has no valid signing identity." }
+        val userBytes = username.toByteArray(Charsets.UTF_8).size
+        val passBytes = password.toByteArray(Charsets.UTF_8).size
+        require((username.isEmpty() && password.isEmpty()) ||
+            (userBytes in 1..255 && passBytes in 1..255)) {
+            "Enter both a username and a password of up to 255 bytes each, or leave both empty."
+        }
+        return this
+    }
+
+    companion object {
+        private val PACKAGE = Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+""")
+        private val CERTIFICATE = Regex("[0-9a-f]{64}")
+    }
+}
+
+/** A signing-certificate identity read with GET_SIGNING_CERTIFICATES. */
+data class AppIdentity(val current: String, val ancestors: Set<String>) {
+    fun accepts(pin: String?): Boolean = !pin.isNullOrEmpty() &&
+        (pin == current || ',' !in current && ',' !in pin && pin in ancestors)
+
+    override fun toString(): String = "AppIdentity(verified=$current)"
+
+    companion object {
+        fun read(pm: android.content.pm.PackageManager, pkg: String): AppIdentity? = runCatching {
+            from(pm.getPackageInfo(pkg, android.content.pm.PackageManager.PackageInfoFlags.of(
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES.toLong(),
+            )))
+        }.getOrNull()
+
+        fun from(info: android.content.pm.PackageInfo): AppIdentity? {
+            val signing = info.signingInfo ?: return null
+            fun digest(cert: android.content.pm.Signature): String = MessageDigest.getInstance("SHA-256")
+                .digest(cert.toByteArray()).joinToString("") { "%02x".format(it) }
+            val current = signing.apkContentsSigners.orEmpty().map(::digest).distinct().sorted()
+            if (current.isEmpty()) return null
+            val history = if (current.size == 1 && !signing.hasMultipleSigners()) {
+                signing.signingCertificateHistory.orEmpty().mapTo(HashSet(), ::digest)
+            } else {
+                emptySet()
+            }
+            return AppIdentity(current.joinToString(","), history)
+        }
+    }
+}
+
+/** Manually configured servers: OpenVPN and Shadowsocks input to sing-box JSON. */
+object Manual {
+    const val MAX_OVPN = 256 * 1024
+    const val MAX_SS_LINK = 8 * 1024
+    const val MAX_SS_NAME = 128
+    private const val MAX_SS_USERINFO = 1024
+    private const val MAX_HOST = 253
+    private val DEFAULT_CIPHERS = listOf("AES-256-GCM", "AES-128-GCM", "CHACHA20-POLY1305")
+    private val CIPHERS = Regex("AES-(128|192|256)-(CBC|GCM)|CHACHA20-POLY1305|(CAMELLIA|ARIA)-(128|192|256)-CBC")
+    private val DIGESTS = setOf("SHA1", "SHA224", "SHA256", "SHA384", "SHA512")
+    private val TLS_VERSIONS = setOf("1.0", "1.1", "1.2", "1.3")
+    private val PROFILES = setOf("legacy", "preferred", "insecure", "suiteb")
+    private const val BIDI = "\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u061C\u2028\u2029"
+
+    /** [raw] without control or direction-override characters, trimmed. */
+    private fun plain(raw: String) = raw.filterNot { it.isISOControl() || it in BIDI }.trim()
+
+    /** [raw] cleaned of control/bidi characters, cut to at most [max] characters people see, never in the middle of one. */
+    fun cleanName(raw: String, max: Int): String = plain(raw).takeGraphemes(max)
+
+    /**
+     * [raw] cleaned and cut to at most [max] UTF-16 characters, the measure a saved name is held to, never in the
+     * middle of one people see.
+     */
+    private fun fitName(raw: String, max: Int): String {
+        val s = plain(raw)
+        if (s.length <= max) return s
+        val b = java.text.BreakIterator.getCharacterInstance().apply { setText(s) }
+        var end = b.first()
+        while (true) {
+            val next = b.next()
+            if (next == java.text.BreakIterator.DONE || next > max) return s.take(end)
+            end = next
+        }
+    }
+
+    private fun String.takeGraphemes(max: Int): String {
+        if (max <= 0) return ""
+        val iterator = java.text.BreakIterator.getCharacterInstance().apply { setText(this@takeGraphemes) }
+        var count = 0
+        var end = 0
+        while (count < max) {
+            val next = iterator.next()
+            if (next == java.text.BreakIterator.DONE) break
+            end = next
+            count++
+        }
+        return substring(0, end)
+    }
+
+    /** The TLS 1.2 suites sing-openvpn's `tls.cipher` accepts, by OpenSSL and by IANA name. */
+    private val TLS_CIPHERS = (
+        "RC4-SHA DES-CBC3-SHA AES128-SHA AES256-SHA AES128-SHA256 AES128-GCM-SHA256 AES256-GCM-SHA384 " +
+            "ECDHE-ECDSA-AES128-SHA ECDHE-ECDSA-AES256-SHA ECDHE-ECDSA-RC4-SHA ECDHE-RSA-RC4-SHA ECDHE-RSA-DES-CBC3-SHA " +
+            "ECDHE-RSA-AES128-SHA ECDHE-RSA-AES256-SHA ECDHE-ECDSA-AES128-SHA256 ECDHE-RSA-AES128-SHA256 " +
+            "ECDHE-ECDSA-AES128-GCM-SHA256 ECDHE-RSA-AES128-GCM-SHA256 ECDHE-ECDSA-AES256-GCM-SHA384 ECDHE-RSA-AES256-GCM-SHA384 " +
+            "ECDHE-ECDSA-CHACHA20-POLY1305 ECDHE-RSA-CHACHA20-POLY1305 " +
+            "TLS_RSA_WITH_RC4_128_SHA TLS_RSA_WITH_3DES_EDE_CBC_SHA TLS_RSA_WITH_AES_128_CBC_SHA TLS_RSA_WITH_AES_256_CBC_SHA " +
+            "TLS_RSA_WITH_AES_128_CBC_SHA256 TLS_RSA_WITH_AES_128_GCM_SHA256 TLS_RSA_WITH_AES_256_GCM_SHA384 " +
+            "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA TLS_ECDHE_ECDSA_WITH_RC4_128_SHA " +
+            "TLS_ECDHE_RSA_WITH_RC4_128_SHA TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA " +
+            "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256 " +
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 " +
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
+        ).split(' ').toSet()
+
+    private val USED = setOf(
+        "client", "tls-client", "pull", "remote", "remote-random", "port", "rport", "proto", "dev", "dev-type", "ca", "cert", "key",
+        "tls-auth", "tls-crypt", "tls-crypt-v2", "key-direction", "auth-user-pass", "auth-retry", "cipher", "data-ciphers", "ncp-ciphers",
+        "data-ciphers-fallback", "ncp-disable", "auth", "remote-cert-tls", "remote-cert-eku", "remote-cert-ku", "ns-cert-type", "x509-username-field",
+        "verify-x509-name", "tls-version-min", "tls-version-max", "tls-cert-profile", "comp-lzo", "compress", "allow-compression",
+        "mssfix", "fragment", "tun-mtu", "reneg-sec", "reneg-bytes", "reneg-pkts", "ping", "ping-restart", "keepalive", "tls-timeout",
+        "hand-window", "explicit-exit-notify", "replay-window", "peer-fingerprint", "key-method", "tls-cipher", "pull-filter", "compat-mode",
+    )
+
+    /** Directives that only affect the host OS, routing, logging or scripts, because sing-box decides routing itself and scripts never run. */
+    private val IGNORED = setOf(
+        "nobind", "persist-key", "persist-tun", "persist-local-ip", "persist-remote-ip", "resolv-retry", "verb", "mute", "mute-replay-warnings",
+        "connect-retry", "connect-retry-max", "connect-timeout", "server-poll-timeout", "auth-nocache", "fast-io", "float", "sndbuf", "rcvbuf",
+        "socket-flags", "tcp-nodelay", "tcp-queue-limit", "txqueuelen", "user", "group", "daemon", "log", "log-append", "syslog", "status",
+        "suppress-timestamps", "script-security", "up", "down", "up-restart", "down-pre", "route-up", "route-pre-down", "ipchange", "setenv",
+        "setenv-safe", "route", "route-ipv6", "route-gateway", "route-metric", "route-delay", "route-method", "route-noexec", "route-nopull",
+        "redirect-gateway", "redirect-private", "block-outside-dns", "dhcp-option", "dhcp-renew", "dhcp-release", "register-dns",
+        "ifconfig-noexec", "ifconfig-nowarn", "push-peer-info", "disable-occ", "ignore-unknown-option", "remote-random-hostname",
+        "tls-exit", "ping-exit", "ping-timer-rem", "inactive", "lport", "local", "bind", "topology",
+        "tun-ipv6", "mlock", "mtu-disc", "mtu-test", "link-mtu", "tun-mtu-extra", "dev-node", "ip-win32", "win-sys", "keysize",
+        "opt-verify", "dns", "allow-pull-fqdn", "tran-window", "auth-token", "show-ciphers",
+    )
+
+    private val REJECTED = mapOf(
+        "pkcs12" to "PKCS#12 bundles aren't supported; use a .ovpn with inline <ca>, <cert> and <key> blocks",
+        "secret" to "Static-key (secret) profiles aren't supported",
+        "mode" to "Only client profiles are supported",
+        "tls-server" to "Only client profiles are supported",
+        "server" to "Only client profiles are supported",
+        "http-proxy" to "OpenVPN over an HTTP proxy isn't supported",
+        "socks-proxy" to "OpenVPN over a SOCKS proxy isn't supported",
+        "plugin" to "OpenVPN plugins aren't supported",
+        "crl-verify" to "crl-verify isn't supported",
+        "static-challenge" to "Interactive (2FA) logins aren't supported",
+        "auth-user-pass-verify" to "auth-user-pass-verify scripts aren't supported",
+        "ifconfig" to "Static tunnel addresses aren't supported",
+        "connection" to "<connection> blocks aren't supported",
+        "askpass" to "Encrypted private keys aren't supported",
+        "capath" to "capath isn't supported; embed the CA in a <ca> block",
+        "cryptoapicert" to "Windows certificate store isn't supported",
+        "management" to "Management interface isn't supported",
+        "tls-ciphersuites" to "tls-ciphersuites (a TLS 1.3 cipher restriction) can't be enforced; remove it from the profile",
+    )
+
+    private val BLOCKS = setOf("ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "dh", "extra-certs", "auth-user-pass", "peer-fingerprint")
+
+    private val PULL_ACTIONS = setOf("accept", "ignore", "reject")
+    private val SERVER_EKU = setOf("serverauth", "tls web server authentication", "1.3.6.1.5.5.7.3.1")
+    private val CLIENT_EKU = setOf("clientauth", "tls web client authentication", "1.3.6.1.5.5.7.3.2")
+
+    private class Cfg(val d: Map<String, List<List<String>>>, val blocks: Map<String, String>, val seq: List<Pair<String, List<String>>>, val line: Map<String, Int>) {
+        fun has(k: String) = k in d
+        fun arg(k: String, i: Int = 0) = d[k]?.last()?.getOrNull(i)
+        fun last(vararg k: String) = seq.lastOrNull { it.first in k }
+    }
+
+    private fun tokens(line: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var quote: Char? = null
+        var active = false
+        var i = 0
+        while (i < line.length) {
+            val c = line[i++]
+            when {
+                quote != null -> if (c == quote) quote = null else if (c == '\\' && i < line.length) cur.append(line[i++]) else cur.append(c)
+                c == '"' || c == '\'' -> { quote = c; active = true }
+                c.isWhitespace() -> if (active) { out += cur.toString(); cur.clear(); active = false }
+                !active && (c == '#' || c == ';') -> return out
+                c == '\\' && i < line.length -> { cur.append(line[i++]); active = true }
+                else -> { cur.append(c); active = true }
+            }
+        }
+        if (active) out += cur.toString()
+        return out
+    }
+
+    private fun read(text: String): Cfg {
+        val d = LinkedHashMap<String, MutableList<List<String>>>()
+        val blocks = HashMap<String, String>()
+        val seq = mutableListOf<Pair<String, List<String>>>()
+        val at = HashMap<String, Int>()
+        var open: String? = null
+        var openedAt = 0
+        val buf = StringBuilder()
+        for ((n, raw) in text.removePrefix("\uFEFF").lineSequence().withIndex()) {
+            val line = raw.trim()
+            if (open != null) {
+                if (line == "</$open>") { blocks[open] = buf.toString(); buf.clear(); open = null }
+                else buf.append(if (open == "auth-user-pass") raw else line).append('\n')
+                continue
+            }
+            val t = tokens(line)
+            if (t.isEmpty()) continue
+            if (t.size == 1 && t[0].startsWith("<") && t[0].endsWith(">") && !t[0].startsWith("</")) {
+                open = t[0].substring(1, t[0].length - 1); openedAt = n + 1; at.putIfAbsent("<$open>", n + 1); continue
+            }
+            val name = t[0].removePrefix("--")
+            at.putIfAbsent(name, n + 1)
+            d.getOrPut(name) { mutableListOf() } += t.drop(1)
+            seq += name to t.drop(1)
+        }
+        require(open == null) { "Unterminated block at line $openedAt" }
+        return Cfg(d, blocks, seq, at)
+    }
+
+    private const val DASHES = "-----"
+    private const val BEGIN = "-----BEGIN "
+    private const val END = "-----END "
+
+    private fun label(s: String, at: Int): Pair<String, Int>? {
+        var i = at
+        while (i < s.length && (s[i] in 'A'..'Z' || s[i] in 'a'..'z' || s[i] in '0'..'9' || s[i] == ' ')) i++
+        return if (i > at && s.startsWith(DASHES, i)) s.substring(at, i) to i + DASHES.length else null
+    }
+
+    /** Every BEGIN..END pair of one label, the first END after the BEGIN, none overlapping. */
+    fun pemBlocks(block: String): List<String> {
+        val ends = HashMap<String, ArrayDeque<Int>>()
+        var i = block.indexOf(END)
+        while (i >= 0) {
+            label(block, i + END.length)?.let { (l, _) -> ends.getOrPut(l) { ArrayDeque() }.addLast(i) }
+            i = block.indexOf(END, i + 1)
+        }
+        val out = mutableListOf<String>()
+        i = block.indexOf(BEGIN)
+        while (i >= 0) {
+            val (l, bodyAt) = label(block, i + BEGIN.length) ?: (null to 0)
+            val q = l?.let { ends[it] }
+            while (q != null && q.isNotEmpty() && q.first() < bodyAt) q.removeFirst()
+            val e = q?.firstOrNull()
+            if (l != null && e != null) {
+                val stop = e + END.length + l.length + DASHES.length
+                out += block.substring(i, stop)
+                i = block.indexOf(BEGIN, stop)
+            } else i = block.indexOf(BEGIN, i + 1)
+        }
+        return out
+    }
+
+    private fun pems(name: String, block: String): String {
+        require(!Regex("ENCRYPTED|Proc-Type").containsMatchIn(block)) { "Encrypted private keys aren't supported" }
+        val found = pemBlocks(block).map { it.lines().joinToString("\n") { l -> l.trim() } }
+        require(found.isNotEmpty()) { "The <$name> block is empty or malformed" }
+        val expected = when (name) {
+            "ca", "cert", "extra-certs" -> listOf("CERTIFICATE")
+            "key" -> listOf("PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY")
+            "tls-auth", "tls-crypt", "tls-crypt-v2" -> listOf("OpenVPN Static key V1", "PRIVATE KEY")
+            else -> emptyList()
+        }
+        if (expected.isNotEmpty()) {
+            require(found.all { pem -> expected.any { label -> pem.startsWith("-----BEGIN $label-----") } }) {
+                "The <$name> block is empty or malformed"
+            }
+        }
+        return found.joinToString("\n")
+    }
+
+    private fun pemBody(block: String, label: String): ByteArray? {
+        val begin = "-----BEGIN $label-----"
+        val end = "-----END $label-----"
+        val start = block.indexOf(begin)
+        if (start < 0) return null
+        val bodyStart = start + begin.length
+        val stop = block.indexOf(end, bodyStart)
+        if (stop < 0) return null
+        return runCatching { Base64.getMimeDecoder().decode(block.substring(bodyStart, stop)) }.getOrNull()
+    }
+
+    private fun certificatePublicKey(pem: String): java.security.PublicKey? = runCatching {
+        val body = pemBody(pem, "CERTIFICATE") ?: return@runCatching null
+        val cert = CertificateFactory.getInstance("X.509")
+            .generateCertificate(ByteArrayInputStream(body)) as? java.security.cert.X509Certificate
+        cert?.publicKey
+    }.getOrNull()
+
+
+
+    private fun ecMultiply(point: ECPoint, scalar: BigInteger, curve: java.security.spec.EllipticCurve): ECPoint {
+        val field = curve.field as? java.security.spec.ECFieldFp ?: return ECPoint.POINT_INFINITY
+        val p = field.p
+        fun add(a: ECPoint, b: ECPoint): ECPoint {
+            if (a == ECPoint.POINT_INFINITY) return b
+            if (b == ECPoint.POINT_INFINITY) return a
+            if (a.affineX == b.affineX) {
+                if (a.affineY.add(b.affineY).mod(p) == BigInteger.ZERO) return ECPoint.POINT_INFINITY
+                val numerator = a.affineX.pow(2).multiply(BigInteger.valueOf(3)).add(curve.a).mod(p)
+                val denominator = a.affineY.multiply(BigInteger.valueOf(2)).mod(p)
+                val lambda = numerator.multiply(denominator.modInverse(p)).mod(p)
+                val x = lambda.pow(2).subtract(a.affineX).subtract(b.affineX).mod(p)
+                val y = lambda.multiply(a.affineX.subtract(x)).subtract(a.affineY).mod(p)
+                return ECPoint(x, y)
+            }
+            val lambda = b.affineY.subtract(a.affineY).mod(p)
+                .multiply(b.affineX.subtract(a.affineX).mod(p).modInverse(p)).mod(p)
+            val x = lambda.pow(2).subtract(a.affineX).subtract(b.affineX).mod(p)
+            val y = lambda.multiply(a.affineX.subtract(x)).subtract(a.affineY).mod(p)
+            return ECPoint(x, y)
+        }
+        var n = scalar
+        var result = ECPoint.POINT_INFINITY
+        var addend = point
+        while (n.signum() > 0) {
+            if (n.testBit(0)) result = add(result, addend)
+            addend = add(addend, addend)
+            n = n.shiftRight(1)
+        }
+        return result
+    }
+
+    private fun derivePublicKey(keyPem: String): java.security.PublicKey? {
+        val rsaPkcs1 = pemBody(keyPem, "RSA PRIVATE KEY")
+        if (rsaPkcs1 != null) {
+            runCatching {
+                val spec = PKCS1.parse(rsaPkcs1) ?: return@runCatching null
+                return@runCatching KeyFactory.getInstance("RSA").generatePublic(spec)
+            }.getOrNull()?.let { return it }
+        }
+        val pkcs8 = pemBody(keyPem, "PRIVATE KEY")
+        if (pkcs8 != null) {
+            for (algorithm in listOf("RSA", "EC", "Ed25519", "EdDSA")) {
+                val key = runCatching {
+                    KeyFactory.getInstance(algorithm).generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+                }.getOrNull() ?: continue
+                if (key is RSAPrivateCrtKey) {
+                    runCatching {
+                        KeyFactory.getInstance("RSA").generatePublic(
+                            RSAPublicKeySpec(key.modulus, key.publicExponent),
+                        )
+                    }.getOrNull()?.let { return it }
+                }
+                if (key is ECPrivateKey && key.params != null) {
+                    runCatching {
+                        val point = ecMultiply(key.params.generator, key.s, key.params.curve)
+                        if (point == ECPoint.POINT_INFINITY) return@runCatching null
+                        val spec = java.security.spec.ECPublicKeySpec(point, key.params)
+                        KeyFactory.getInstance("EC").generatePublic(spec)
+                    }.getOrNull()?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private object PKCS1 {
+        fun parse(der: ByteArray): RSAPublicKeySpec? {
+            // Walk the ASN.1 SEQUENCE and read modulus/publicExponent directly.
+            var at = 0
+            if (der.size < 2 || (der[at++].toInt() and 0xFF) != 0x30) return null
+            var length = der[at++].toInt() and 0xFF
+            if (length and 0x80 != 0) {
+                val count = length and 0x7F
+                if (count !in 1..3 || at + count > der.size) return null
+                length = 0
+                repeat(count) { length = (length shl 8) or (der[at++].toInt() and 0xFF) }
+            }
+            val end = minOf(der.size, at + length)
+            fun next(): BigInteger? {
+                if (at + 2 > end) return null
+                if ((der[at++].toInt() and 0xFF) != 0x02) return null
+                var len = der[at++].toInt() and 0xFF
+                if (len and 0x80 != 0) {
+                    val count = len and 0x7F
+                    if (count !in 1..3 || at + count > end) return null
+                    len = 0
+                    repeat(count) { len = (len shl 8) or (der[at++].toInt() and 0xFF) }
+                }
+                if (len < 0 || at + len > end) return null
+                val value = BigInteger(1, der.copyOfRange(at, at + len))
+                at += len
+                return value
+            }
+            next() ?: return null
+            val modulus = next() ?: return null
+            val exponent = next() ?: return null
+            return RSAPublicKeySpec(modulus, exponent)
+        }
+    }
+
+    private fun checkKeyPair(certPem: String, keyPem: String) {
+        val certKey = certificatePublicKey(certPem)
+            ?: throw IllegalArgumentException("The <cert> block doesn't contain a valid certificate")
+        val privateKey = derivePublicKey(keyPem)
+            ?: throw IllegalArgumentException("The <key> block doesn't contain a supported private key")
+        require(MessageDigest.isEqual(certKey.encoded, privateKey.encoded)) {
+            "The client certificate and private key don't match"
+        }
+    }
+
+    /** Where an unsupported line is, by its number: the line itself is never quoted. */
+    private fun Cfg.where(name: String) = line[name]?.let { " at line $it" }.orEmpty()
+
+    private fun network(s: String): String {
+        val n = s.lowercase().removeSuffix("-client")
+        require(n in setOf("udp", "udp4", "udp6", "tcp", "tcp4", "tcp6")) { "Unsupported protocol (use udp or tcp)" }
+        return n
+    }
+
+    private fun seconds(k: String, v: String?): String {
+        val n = v?.toIntOrNull()
+        require(n != null && n >= 0) { "Invalid $k value" }
+        return "${n}s"
+    }
+
+    private fun ciphers(k: String, v: String): List<String> = v.uppercase().split(':').filter { it.isNotEmpty() }.onEach {
+        require(CIPHERS.matches(it)) { "Unsupported cipher in $k (use AES-GCM, ChaCha20 or an AES/Camellia/ARIA CBC cipher)" }
+    }
+
+    private fun JsonObjectBuilder.put(key: String, v: List<String>) = putJsonArray(key) { v.forEach { add(it) } }
+
+    /** Validates a .ovpn and keeps it with its login. Throws IllegalArgumentException with a readable reason. */
+    fun parseOvpn(text: String, name: String, username: String, password: String): OvpnProfile {
+        require(username.isBlank() == password.isEmpty()) {
+            "Enter both a username and password, or leave both empty."
+        }
+        return OvpnProfile(name, text, username, password).also { build("check", it) }
+    }
+
+    private const val RISK = " Someone between you and this server may be able to read or change your traffic. Import it only if the server can't be updated."
+
+    // What weakens p's encryption, or null. Old servers may need it, so the user is warned and may accept it anyway.
+    fun weakness(p: OvpnProfile): String? {
+        val c = read(p.config)
+        val issues = listOfNotNull(
+            "allows TLS 1.0 or 1.1".takeIf { c.arg("tls-version-min") in setOf("1.0", "1.1") },
+            "allows the broken RC4 or 3DES ciphers".takeIf { c.arg("tls-cipher").orEmpty().split(':').any { "RC4" in it || "3DES" in it || "DES-CBC3" in it } },
+            "accepts weak server certificates (tls-cert-profile insecure)".takeIf { c.arg("tls-cert-profile") == "insecure" },
+            "doesn't check that it reaches the right server (no remote-cert-tls server, verify-x509-name or peer-fingerprint)".takeIf { !checksServer(c) },
+        )
+        return if (issues.isEmpty()) null else "This config ${issues.joinToString(", ")}.$RISK"
+    }
+
+    private fun checksServer(c: Cfg): Boolean {
+        val role = c.last("remote-cert-eku", "remote-cert-tls")?.let { (k, a) ->
+            a.singleOrNull()?.lowercase()?.let { if (k == "remote-cert-tls") it == "server" else it in SERVER_EKU } == true
+        } ?: false
+        return role || c.arg("ns-cert-type") == "server" || !c.arg("verify-x509-name").isNullOrEmpty() ||
+            c.d["peer-fingerprint"].orEmpty().any { it.isNotEmpty() } || !c.blocks["peer-fingerprint"].isNullOrBlank()
+    }
+
+    /** Stream ciphers have no integrity check. */
+    fun weakness(p: SsProfile): String? =
+        if ("gcm" in p.method || "poly1305" in p.method) null else "${p.method} has no integrity check.$RISK"
+
+    /** A sing-box `openvpn-client` endpoint for [p]. */
+    fun ovpnEndpoint(tag: String, p: OvpnProfile): JsonObject = build(tag, p)
+
+    /** The host of every remote line of [p], as the engine is given them, or empty when it can't read. */
+    fun ovpnHosts(p: OvpnProfile): List<String> = runCatching { read(p.config).d["remote"].orEmpty().map { it.getOrNull(0).orEmpty() } }.getOrDefault(emptyList())
+
+    /** Where a profile connects: its remotes plus the default port and protocol, as parsed. */
+    fun ovpnServers(p: OvpnProfile): List<String> = runCatching {
+        read(p.config).let { c -> c.d["remote"].orEmpty().map { it.joinToString(" ") } + listOfNotNull(c.last("port", "rport")?.second?.firstOrNull(), c.arg("proto")) }
+    }.getOrDefault(emptyList())
+
+    /** The login to use: typed credentials win, otherwise the profile inline auth-user-pass block gives username then password. */
+    private fun login(p: OvpnProfile, inline: String?): Pair<String, String> {
+        if (p.username.isNotBlank() || p.password.isNotEmpty() || inline == null) return p.username to p.password
+        val lines = inline.lines().filter { it.isNotBlank() }
+        return if (lines.size >= 2) lines[0].trim() to lines[1] else "" to ""
+    }
+
+    private fun build(tag: String, p: OvpnProfile): JsonObject {
+        require(p.config.length <= MAX_OVPN) { "That file is too large for an OpenVPN config" }
+        val c = read(p.config)
+        for (k in c.d.keys) {
+            REJECTED[k]?.let { throw IllegalArgumentException(it) }
+            require(k in USED || k in IGNORED) { "Unsupported OpenVPN option${c.where(k)}" }
+        }
+        for (k in c.blocks.keys) {
+            REJECTED[k]?.let { throw IllegalArgumentException(it) }
+            require(k in BLOCKS) { "Unsupported OpenVPN block${c.where("<$k>")}" }
+        }
+        require(c.has("client") || (c.has("tls-client") && c.has("pull"))) { "Not a client profile (no 'client' line)" }
+        val dev = c.arg("dev")
+        val devType = c.arg("dev-type")
+        require(devType in listOf(null, "tun") && (dev?.startsWith("tun") ?: (devType == "tun"))) { "Only tun (layer 3) profiles are supported" }
+        require(c.arg("key-method") in listOf(null, "2")) { "Unsupported key-method" }
+
+        val defaultPort = c.last("port", "rport")?.second?.firstOrNull()?.let { it.toIntOrNull() ?: throw IllegalArgumentException("Invalid port") } ?: 1194
+        val defaultNet = network(c.arg("proto") ?: "udp")
+        val remotes = c.d["remote"].orEmpty().map { a ->
+            val host = a.getOrNull(0).orEmpty()
+            require(host.isNotBlank()) { "Empty remote host" }
+            val port = a.getOrNull(1)?.let { it.toIntOrNull() ?: throw IllegalArgumentException("Invalid remote port") } ?: defaultPort
+            require(port in 1..65535) { "Remote port out of range" }
+            Triple(host, port, a.getOrNull(2)?.let(::network) ?: defaultNet)
+        }
+        require(remotes.isNotEmpty()) { "The profile has no 'remote' server" }
+
+        require(!c.has("ca") || "ca" in c.blocks) { "The CA must be inline (<ca> block), not a file path" }
+        for (k in listOf("cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2")) {
+            require(!c.has(k) || k in c.blocks) { "$k must be inline (<$k> block), not a file path" }
+        }
+        val fingerprints = c.d["peer-fingerprint"].orEmpty().mapNotNull { it.firstOrNull() } +
+            c.blocks["peer-fingerprint"].orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
+        require("ca" in c.blocks || fingerprints.isNotEmpty()) {
+            "The profile needs an inline <ca> block or a peer-fingerprint"
+        }
+        require(("cert" in c.blocks) == ("key" in c.blocks)) { "The profile needs both <cert> and <key>, or neither" }
+        val wraps = listOf("tls-auth", "tls-crypt", "tls-crypt-v2").filter { it in c.blocks }
+        require(wraps.size <= 1) { "Use only one of tls-auth, tls-crypt and tls-crypt-v2" }
+
+        require("extra-certs" !in c.blocks || "cert" in c.blocks) { "<extra-certs> needs a <cert> block" }
+        if ("cert" in c.blocks && "key" in c.blocks) {
+            checkKeyPair(pems("cert", c.blocks.getValue("cert")), pems("key", c.blocks.getValue("key")))
+        }
+
+        val needsLogin = c.has("auth-user-pass") || "auth-user-pass" in c.blocks
+        val (user, pass) = login(p, c.blocks["auth-user-pass"])
+        require(!needsLogin || (user.isNotBlank() && pass.isNotEmpty())) { "This profile needs a username and password" }
+
+        val compat = c.arg("compat-mode")?.let { v ->
+            Regex("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})").matchEntire(v)?.destructured?.let { (a, b, pr) -> a.toInt() * 10000 + b.toInt() * 100 + pr.toInt() }
+                ?: throw IllegalArgumentException("Invalid compat-mode")
+        } ?: 0
+        val before24 = compat in 1 until 20400
+        val before25 = compat in 1 until 20500
+        fun single(k: String, a: List<String>) = ciphers(k, a.firstOrNull().orEmpty()).singleOrNull() ?: throw IllegalArgumentException("Invalid $k value")
+        val named = c.seq.filter { it.first == "cipher" || it.first == "data-ciphers-fallback" }.map { (k, a) -> single(k, a) }.lastOrNull()
+        val explicit = (c.arg("data-ciphers") ?: c.arg("ncp-ciphers"))?.let { ciphers("data-ciphers", it) }
+        val pinned = if (c.has("ncp-disable")) listOf(requireNotNull(c.arg("cipher")?.let { single("cipher", listOf(it)) }) { "ncp-disable needs a cipher line" }) else null
+        require(!before24 || named != null) { "compat-mode below 2.4.0 needs a cipher line (the old BF-CBC default isn't supported)" }
+        val fallback = if (pinned != null) pinned[0] else named.takeIf { c.has("data-ciphers-fallback") || before24 }
+        val base = explicit ?: DEFAULT_CIPHERS
+        val dataCiphers = pinned ?: (if (before25 && named != null && named !in base) base + named else base).takeIf { explicit != null || it != DEFAULT_CIPHERS }
+        val tlsCipher = c.arg("tls-cipher")?.also { v ->
+            v.split(':').firstOrNull { it !in TLS_CIPHERS }?.let { throw IllegalArgumentException("Unsupported tls-cipher (only the TLS 1.2 suites sing-box implements, by OpenSSL or IANA name)") }
+        }
+        val auth = c.arg("auth")?.uppercase()?.also { require(it in DIGESTS) { "Unsupported auth digest" } }
+
+        val lzo = if (c.has("comp-lzo")) (c.arg("comp-lzo") ?: "adaptive").lowercase().also {
+            require(it in setOf("yes", "no", "adaptive", "asym")) { "Unsupported comp-lzo value" }
+        } else null
+        val compress = if (c.has("compress")) (c.arg("compress") ?: "stub").lowercase().also {
+            require(it in setOf("stub", "stub-v2", "lz4", "lz4-v2")) { "Unsupported compression" }
+        } else null
+        val compressing = (lzo != null && lzo != "no") || compress?.startsWith("lz4") == true
+        val allow = c.arg("allow-compression")?.also { require(it in setOf("no", "asym", "yes")) { "Invalid allow-compression" } }
+        require(!compressing || allow != "no") { "allow-compression no conflicts with the compression in this profile" }
+
+        val tcp = remotes.any { it.third.startsWith("tcp") }
+        val fragment = c.arg("fragment")?.let { f -> f.toIntOrNull()?.takeIf { it >= 68 } ?: throw IllegalArgumentException("Invalid fragment value") }
+        require(fragment == null || !tcp) { "fragment only works over UDP" }
+        val mtu = c.arg("tun-mtu")?.let { m -> m.toIntOrNull()?.takeIf { it in 576..9000 } ?: throw IllegalArgumentException("Invalid tun-mtu value") }
+
+        return buildJsonObject {
+            put("type", "openvpn-client")
+            put("tag", tag)
+            if (remotes.size == 1) {
+                put("server", remotes[0].first); put("server_port", remotes[0].second); put("network", remotes[0].third)
+            } else {
+                putJsonArray("servers") {
+                    remotes.forEach { (h, port, net) -> add(buildJsonObject { put("server", h); put("server_port", port); put("network", net) }) }
+                }
+                if (c.has("remote-random")) put("remote_random", true)
+            }
+            if (needsLogin) { put("username", user); put("password", pass) }
+            c.arg("auth-retry")?.let { r -> put("auth_retry", r.also { require(it in setOf("none", "nointeract", "interact")) { "Invalid auth-retry" } }) }
+            putJsonObject("tls") {
+                c.d["verify-x509-name"]?.last()?.let { a ->
+                    require(!a.firstOrNull().isNullOrEmpty()) { "verify-x509-name needs a name" }
+                    put("server_name", a[0])
+                    val type = (a.getOrNull(1) ?: "subject").also { require(it in setOf("subject", "name", "name-prefix")) { "Invalid verify-x509-name type" } }
+                    put("server_name_type", type)
+                    c.d["x509-username-field"]?.last()?.let { f ->
+                        require(type == "subject" || f.singleOrNull()?.equals("CN", true) == true) { "verify-x509-name with this x509-username-field isn't supported: only the certificate's CN can be checked" }
+                    }
+                }
+                c.blocks["ca"]?.let { put("certificate", pems("ca", it)) }
+                c.blocks["cert"]?.let { put("client_certificate", listOfNotNull(pems("cert", it), c.blocks["extra-certs"]?.let { x -> pems("extra-certs", x) }).joinToString("\n")) }
+                c.blocks["key"]?.let { put("client_key", pems("key", it)) }
+                if (fingerprints.isNotEmpty()) put("peer_fingerprint", fingerprints.map { f ->
+                    f.replace(":", "").lowercase().also { require(Regex("[0-9a-f]{64}").matches(it)) { "Invalid peer-fingerprint" } }
+                })
+                val ku = c.d["remote-cert-ku"]?.last()
+                ku?.takeIf { it.isNotEmpty() }?.let { put("remote_certificate_ku", it.onEach { v -> require(Regex("(0x)?[0-9a-fA-F]+").matches(v)) { "Invalid remote-cert-ku value" } }) }
+                c.last("remote-cert-eku", "remote-cert-tls")?.let { (k, a) ->
+                    val v = a.singleOrNull() ?: throw IllegalArgumentException("Invalid $k")
+                    val needsKu = (ku != null && ku.isEmpty()) || c.has("remote-cert-tls")
+                    val shorthand = if (k == "remote-cert-tls") v else when (v.lowercase()) {
+                        in SERVER_EKU -> "server".takeIf { needsKu && ku.isNullOrEmpty() }
+                        in CLIENT_EKU -> "client".takeIf { needsKu && ku.isNullOrEmpty() }
+                        else -> null
+                    }
+                    when {
+                        shorthand != null -> put("remote_certificate_tls", shorthand.also { require(it == "server" || it == "client") { "Invalid remote-cert-tls" } })
+                        needsKu && ku.isNullOrEmpty() -> throw IllegalArgumentException(
+                            "This remote-cert-eku can't be combined with remote-cert-tls or a bare remote-cert-ku (which require a key-usage extension); list the key usages (remote-cert-ku a0 88) or drop one",
+                        )
+                        else -> put("remote_certificate_eku", v)
+                    }
+                }
+                if (ku != null && ku.isEmpty() && c.last("remote-cert-eku", "remote-cert-tls") == null) throw IllegalArgumentException(
+                    "A bare remote-cert-ku isn't supported on its own; list the key usages (remote-cert-ku a0 88) or add remote-cert-tls server",
+                )
+                c.arg("ns-cert-type")?.let { put("ns_certificate_type", it.also { v -> require(v == "server" || v == "client") { "Invalid ns-cert-type" } }) }
+                c.arg("tls-version-min")?.let { put("version_min", it.also { v -> require(v in TLS_VERSIONS) { "Invalid tls-version-min" } }) }
+                c.arg("tls-version-max")?.let { put("version_max", it.also { v -> require(v in TLS_VERSIONS) { "Invalid tls-version-max" } }) }
+                tlsCipher?.let { put("cipher", it) }
+                c.arg("tls-cert-profile")?.let { put("certificate_profile", it.also { v -> require(v in PROFILES) { "Unsupported tls-cert-profile" } }) }
+                wraps.singleOrNull()?.let { w ->
+                    putJsonObject("control_wrap") {
+                        put("type", w.replace('-', '_'))
+                        put("key", pems(w, c.blocks.getValue(w)))
+                        if (w == "tls-auth") (c.arg("tls-auth", 1)?.takeIf { it != "[inline]" } ?: c.arg("key-direction"))?.let {
+                            put("direction", when (it) { "0" -> "server"; "1" -> "client"; else -> throw IllegalArgumentException("Invalid key-direction") })
+                        }
+                    }
+                }
+            }
+            dataCiphers?.let { put("data_ciphers", it) }
+            fallback?.let { put("data_ciphers_fallback", it) }
+            auth?.let { put("auth", it) }
+            lzo?.let { put("compression_lzo", it) }
+            compress?.let { put("compression", it) }
+            if (compressing || allow == "yes" || allow == "asym") put("allow_compression", "asym")
+            c.d["mssfix"]?.last()?.let { a ->
+                val n = a.getOrNull(0)?.let { v -> v.toIntOrNull()?.takeIf { it >= 0 } ?: throw IllegalArgumentException("Invalid mssfix value") }
+                if (n == 0) put("mss_fix_disabled", true)
+                else if (n != null) {
+                    put("mss_fix", n)
+                    a.getOrNull(1)?.let { put("mss_fix_mode", it.also { m -> require(m == "mtu" || m == "fixed") { "Invalid mssfix mode" } }) }
+                }
+            }
+            fragment?.let { put("fragment", it) }
+            mtu?.let { put("mtu", it) }
+            c.arg("reneg-sec")?.let { if (it.toIntOrNull() == 0) put("renegotiate_disabled", true) else put("renegotiate_interval", seconds("reneg-sec", it)) }
+            c.arg("reneg-bytes")?.let { put("renegotiate_bytes", it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: throw IllegalArgumentException("Invalid reneg-bytes")) }
+            c.arg("reneg-pkts")?.let { put("renegotiate_packets", it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: throw IllegalArgumentException("Invalid reneg-pkts")) }
+            val ka = c.d["keepalive"]?.last()
+            (c.arg("ping") ?: ka?.getOrNull(0))?.takeIf { it != "0" }?.let { put("ping_interval", seconds("ping", it)) }
+            (c.arg("ping-restart") ?: ka?.getOrNull(1))?.let {
+                if (it.toIntOrNull() == 0) put("ping_restart_disabled", true) else put("ping_restart", seconds("ping-restart", it))
+            }
+            c.arg("tls-timeout")?.let { put("tls_timeout", seconds("tls-timeout", it)) }
+            c.arg("hand-window")?.let { put("handshake_window", seconds("hand-window", it)) }
+            if (c.has("explicit-exit-notify")) put("explicit_exit_notify", (c.arg("explicit-exit-notify") ?: "1").toIntOrNull()?.takeIf { it >= 0 } ?: throw IllegalArgumentException("Invalid explicit-exit-notify"))
+            c.arg("replay-window")?.let { w ->
+                put("replay_window", w.toIntOrNull()?.takeIf { it in 1..65536 } ?: throw IllegalArgumentException("Invalid replay-window"))
+                c.arg("replay-window", 1)?.let { put("replay_window_time", seconds("replay-window", it)) }
+            }
+            c.d["pull-filter"]?.takeIf { it.isNotEmpty() }?.let { filters ->
+                putJsonArray("pull_filters") {
+                    filters.forEach { a ->
+                        require(a.size == 2 && a[0] in PULL_ACTIONS && a[1].isNotEmpty()) { "Invalid pull-filter: expected accept, ignore or reject and one text" }
+                        add(buildJsonObject { put("action", a[0]); put("text", a[1]) })
+                    }
+                }
+            }
+            put("route_no_pull", true)
+        }
+    }
+
+    private val SS_METHODS = setOf(
+        "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+        "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+        "aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "rc4-md5", "chacha20-ietf", "xchacha20",
+    )
+    private val SS_PLUGINS = mapOf("obfs-local" to "obfs-local", "simple-obfs" to "obfs-local", "v2ray-plugin" to "v2ray-plugin")
+
+    private fun unpercent(s: String): String =
+        runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrElse { throw IllegalArgumentException("The link has a malformed %-escape") }
+
+    private fun b64(s: String): String? = runCatching {
+        String(Base64.getUrlDecoder().decode(s.replace('+', '-').replace('/', '_').trimEnd('=')), Charsets.UTF_8)
+    }.getOrNull()
+
+    /** Parses a SIP002 or legacy `ss://` link. */
+    fun parseSs(link: String, name: String = ""): SsProfile {
+        require(link.length <= MAX_SS_LINK) { "That link is too long to be a Shadowsocks key" }
+        val s = link.trim()
+        require(!s.startsWith("ssconf://", ignoreCase = true)) { "Dynamic ssconf:// keys aren't supported; use the ss:// key" }
+        require(s.startsWith("ss://", ignoreCase = true)) { "Not a Shadowsocks link (expected ss://…)" }
+        val rest = s.substring(5)
+        val tag = rest.substringAfter('#', "").let(::unpercent).let(::plain)
+        val noFrag = rest.substringBefore('#')
+        val query = noFrag.substringAfter('?', "")
+        val body = noFrag.substringBefore('?').trimEnd('/')
+
+        val userinfo: String
+        val hostPort: String
+        if ('@' in body) {
+            userinfo = unpercent(body.substringBeforeLast('@')).let { if (':' in it) it else b64(it) ?: throw IllegalArgumentException("Can't decode the link's credentials") }
+            hostPort = body.substringAfterLast('@')
+        } else {
+            val decoded = b64(unpercent(body)) ?: throw IllegalArgumentException("Can't decode the link")
+            require('@' in decoded) { "The link has no server address" }
+            userinfo = decoded.substringBeforeLast('@')
+            hostPort = decoded.substringAfterLast('@')
+        }
+        require(userinfo.length <= MAX_SS_USERINFO) { "The link's credentials are too long" }
+        require(':' in userinfo) { "The link has no method or password" }
+        val method = userinfo.substringBefore(':').lowercase()
+        val password = userinfo.substringAfter(':')
+        require(method in SS_METHODS) { "Unsupported Shadowsocks cipher" }
+        require(password.isNotEmpty()) { "The link has an empty password" }
+
+        val host = if (hostPort.startsWith("[")) hostPort.substringAfter('[').substringBefore(']') else hostPort.substringBeforeLast(':')
+        val port = hostPort.substringAfterLast(':', "").toIntOrNull()
+        require(host.isNotBlank()) { "The link has no server host" }
+        require(host.none { it.isWhitespace() || it == '/' || it.isISOControl() || it in BIDI }) { "The link has an invalid server host" }
+        require(host.length <= MAX_HOST) { "The link's server host is too long" }
+        require(port != null && port in 1..65535) { "The link has an invalid port" }
+
+        val params = query.split('&').filter { it.isNotEmpty() }.associate {
+            unpercent(it.substringBefore('=')) to unpercent(it.substringAfter('=', ""))
+        }
+        require("prefix" !in params) { "Outline connection prefixes aren't supported" }
+        val spec = params["plugin"]?.takeIf { it.isNotBlank() }
+        val pluginName = spec?.substringBefore(';')?.trim()?.let {
+            SS_PLUGINS[it] ?: throw IllegalArgumentException("Unsupported Shadowsocks plugin (only obfs-local and v2ray-plugin)")
+        }
+        val given = plain(name)
+        require(given.length <= MAX_SS_NAME || given == host) { "The server name is too long (at most $MAX_SS_NAME characters)" }
+        val named = given.ifBlank { tag }.ifBlank { host }
+        val label = if (named == host) named else fitName(named, MAX_SS_NAME).trim().ifBlank { tag.ifBlank { host } }
+        val opts = spec?.substringAfter(';', "")?.ifEmpty { null }
+        require(opts?.replace("\\", "")?.split(';')?.none { it.substringBefore('=').trim() == "cert" } != false) {
+            "The plugin's cert= option reads a file on this phone; paste the certificate as certRaw= instead"
+        }
+        return SsProfile(label, host, port, method, password, pluginName, opts)
+    }
+
+    /** [p] as an ss:// link that [parseSs] reads back to [p]. */
+    fun ssLink(p: SsProfile): String {
+        fun esc(v: String) = v.toByteArray().joinToString("") { b ->
+            val c = b.toInt() and 0xff
+            if (c < 128 && c.toChar().isLetterOrDigit()) "${c.toChar()}" else "%%%02X".format(c)
+        }
+        val host = if (':' in p.server) "[${p.server}]" else p.server
+        val plugin = p.plugin?.let { "/?plugin=" + esc(it + (p.pluginOpts?.let { o -> ";$o" } ?: "")) }.orEmpty()
+        return "ss://${esc("${p.method}:${p.password}")}@$host:${p.port}$plugin"
+    }
+
+    /** Validates an already parsed [p] with the same rules as [parseSs], normalized for compilation. */
+    fun checkedSs(p: SsProfile): SsProfile {
+        val server = p.server
+        require(server.isNotBlank()) { "The link has no server host" }
+        require(server.none { it.isWhitespace() || it == '/' || it.isISOControl() || it in BIDI }) { "The link has an invalid server host" }
+        require(server.length <= MAX_HOST) { "The link's server host is too long" }
+        require(p.port in 1..65535) { "The link has an invalid port" }
+        val method = p.method.lowercase()
+        require(method in SS_METHODS) { "Unsupported Shadowsocks cipher" }
+        require(p.password.isNotEmpty()) { "The link has an empty password" }
+        val rawPlugin = p.plugin?.takeIf { it.isNotBlank() }
+        val plugin = rawPlugin?.let {
+            SS_PLUGINS[it.trim()] ?: throw IllegalArgumentException(
+                "Unsupported Shadowsocks plugin (only obfs-local and v2ray-plugin)",
+            )
+        }
+        val opts = p.pluginOpts?.takeIf { it.isNotEmpty() && plugin != null }
+        require(opts?.replace("\\", "")?.split(';')?.none { it.substringBefore('=').trim() == "cert" } != false) {
+            "The plugin's cert= option reads a file on this phone; paste the certificate as certRaw= instead"
+        }
+        val given = plain(p.name)
+        val fitted = if (given == server) given else fitName(given, MAX_SS_NAME).trim()
+        val label = fitted.ifBlank { fitName(server, MAX_SS_NAME).trim() }
+        require(label.isNotEmpty()) { "Choose a name for the server." }
+        return p.copy(name = label, method = method, plugin = plugin, pluginOpts = opts)
+    }
+
+    /** A sing-box `shadowsocks` outbound for [p]. */
+    fun ssOutbound(tag: String, p: SsProfile): JsonObject = buildJsonObject {
+        put("type", "shadowsocks")
+        put("tag", tag)
+        put("server", p.server)
+        put("server_port", p.port)
+        put("method", p.method)
+        put("password", p.password)
+        val normalized = when (p.plugin) {
+            "simple-obfs" -> "obfs-local"
+            else -> p.plugin
+        }
+        normalized?.let {
+            put("plugin", it)
+            if (it == "obfs-local" || it == "v2ray-plugin") put("network", "tcp")
+        }
+        p.pluginOpts?.let { put("plugin_opts", it) }
+    }
+}

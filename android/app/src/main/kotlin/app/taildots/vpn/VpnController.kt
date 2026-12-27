@@ -1,6 +1,7 @@
 package app.taildots.vpn
 
 import android.content.Intent
+import android.net.VpnService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +12,9 @@ import kotlinx.coroutines.sync.withLock
 
 interface VpnConsentGateway {
     fun prepareIntent(): Intent?
+
+    /** Whether Block connections without VPN is on. */
+    fun lockdown(): Boolean = false
 }
 
 interface VpnServiceLauncher {
@@ -27,6 +31,7 @@ sealed interface VpnProfileResult {
 sealed interface VpnRouteResult {
     data object Success : VpnRouteResult
     data class Invalid(val message: String) : VpnRouteResult
+    data class NeedsConfirmation(val message: String) : VpnRouteResult
     data class SaveFailed(val message: String) : VpnRouteResult
     data class Unreadable(val message: String) : VpnRouteResult
 }
@@ -40,6 +45,8 @@ class VpnController(
     private val scheduler: VpnResumeScheduler,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idGenerator: () -> String = VpnProfiles::newProfileId,
+    private val companion: VpnCompanionGateway? = null,
+    private val selfPackage: String = "app.taildots",
 ) {
     private enum class PendingConsent {
         Connect,
@@ -243,11 +250,213 @@ class VpnController(
         writeRouteChange(next, reload = true)
     }
 
+    suspend fun addWireGuardRoute(rawName: String, config: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val peer = try {
+            WgConf.parse(config, name).also { WgConf.requireFullTunnel(it) }
+        } catch (error: VpnCompileException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        val next = VpnRoutes.addWireGuard(setup, name, idGenerator(), peer)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun addOpenVpnRoute(
+        rawName: String,
+        config: String,
+        username: String,
+        password: String,
+        importAnyway: Boolean = false,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val profile = try {
+            Manual.parseOvpn(config, name, username, password)
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        } catch (error: VpnCompileException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        val weak = Manual.weakness(profile)
+        if (weak != null && !importAnyway) {
+            return@withLock VpnRouteResult.NeedsConfirmation(weak)
+        }
+        val next = VpnRoutes.addOpenVpn(setup, name, idGenerator(), profile)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun openVpnWeakness(config: String, username: String, password: String): String? = mutex.withLock {
+        val profile = try {
+            Manual.parseOvpn(config, "check", username, password)
+        } catch (error: IllegalArgumentException) {
+            return@withLock null
+        }
+        Manual.weakness(profile)
+    }
+
+    suspend fun validateOpenVpn(
+        rawName: String,
+        config: String,
+        username: String,
+        password: String,
+    ): String? = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock null
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock validation.message
+        return@withLock try {
+            Manual.parseOvpn(config, (validation as VpnNameResult.Valid).name, username, password)
+            null
+        } catch (error: IllegalArgumentException) {
+            safeMessage(error)
+        }
+    }
+
+    suspend fun validateShadowsocksLink(rawName: String, link: String): String? = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock null
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock validation.message
+        val name = (validation as VpnNameResult.Valid).name
+        return@withLock try {
+            Manual.checkedSs(Manual.parseSs(link, name).copy(name = name))
+            null
+        } catch (error: IllegalArgumentException) {
+            safeMessage(error)
+        }
+    }
+
+    suspend fun validateShadowsocksManual(rawName: String, profile: SsProfile): String? = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock null
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock validation.message
+        val name = (validation as VpnNameResult.Valid).name
+        return@withLock try {
+            Manual.checkedSs(profile.copy(name = name))
+            null
+        } catch (error: IllegalArgumentException) {
+            safeMessage(error)
+        }
+    }
+
+    suspend fun validateWireGuard(rawName: String, config: String): String? = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock null
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock validation.message
+        val name = (validation as VpnNameResult.Valid).name
+        return@withLock try {
+            val peer = WgConf.parse(config, name)
+            WgConf.requireFullTunnel(peer)
+            null
+        } catch (error: IllegalArgumentException) {
+            safeMessage(error)
+        }
+    }
+
+    suspend fun addShadowsocksRoute(
+        rawName: String,
+        link: String,
+        manual: SsProfile? = null,
+        importAnyway: Boolean = false,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val profile = try {
+            val parsed = if (manual != null) Manual.checkedSs(manual.copy(name = name)) else Manual.parseSs(link, name)
+            Manual.checkedSs(parsed.copy(name = name))
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        val weak = Manual.weakness(profile)
+        if (weak != null && !importAnyway) {
+            return@withLock VpnRouteResult.NeedsConfirmation(weak)
+        }
+        val next = VpnRoutes.addShadowsocks(setup, name, idGenerator(), profile)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun shadowsocksLinkName(link: String): String? = mutex.withLock {
+        runCatching {
+            val parsed = Manual.parseSs(link)
+            parsed.name.takeIf { it.isNotBlank() && it != parsed.server }
+        }.getOrNull()
+    }
+
+    suspend fun addSocks5Route(
+        rawName: String,
+        packageName: String,
+        port: Int,
+        username: String,
+        password: String,
+        allowUdp: Boolean,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val gateway = companion
+            ?: return@withLock VpnRouteResult.Invalid("Phone proxy checks are unavailable.")
+        if (consent.lockdown() || stateStore.state.value.lockdown) {
+            return@withLock VpnRouteResult.Invalid(
+                "Block connections without VPN prevents the companion app from staying online. Turn it off before adding a phone proxy route.",
+            )
+        }
+        val pkg = packageName.trim()
+        if (pkg == selfPackage) return@withLock VpnRouteResult.Invalid("The proxy app can't be taildots itself.")
+        if (!runCatching { gateway.isInstalled(pkg) }.getOrDefault(false)) {
+            return@withLock VpnRouteResult.Invalid("The proxy app isn't installed.")
+        }
+        val identity = runCatching { gateway.identity(pkg) }.getOrNull()
+            ?: return@withLock VpnRouteResult.Invalid("The proxy app has no verifiable signing identity.")
+        val uid = runCatching { gateway.uid(pkg) }.getOrNull()
+            ?: return@withLock VpnRouteResult.Invalid("The proxy app's user ID couldn't be verified.")
+        val owners = runCatching { gateway.packagesForUid(uid) }.getOrDefault(emptyList()).distinct()
+        if (owners.size != 1 || owners.singleOrNull() != pkg) {
+            return@withLock VpnRouteResult.Invalid("The proxy app shares its user ID with another app.")
+        }
+        val profile = try {
+            Socks5Profile(
+                name = name,
+                port = port,
+                packageName = pkg,
+                identity = identity.current,
+                username = username,
+                password = password,
+                allowUdp = allowUdp,
+            ).checked()
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        val problem = runCatching { gateway.problem(profile, selfPackage) }.getOrNull()
+        if (problem != null) return@withLock VpnRouteResult.Invalid(problem)
+        val next = VpnRoutes.addSocks5(setup, name, idGenerator(), profile)
+        writeRouteChange(next, reload = true)
+    }
+
+    private fun safeMessage(error: Throwable): String {
+        val message = error.message?.trim().orEmpty()
+        if (message.isEmpty() || message.length > 240) return "Check its settings."
+        if (message.any { it == '\n' || it == '\r' || it.isISOControl() }) return "Check its settings."
+        return message
+    }
+
     suspend fun setDefaultRoute(routeId: String): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
         val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
         val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
         if (active.defaultRouteId == route.id) return@withLock VpnRouteResult.Success
+        if (route.kind == ROUTE_KIND_SOCKS5 && (consent.lockdown() || stateStore.state.value.lockdown)) {
+            return@withLock VpnRouteResult.Invalid(
+                "Block connections without VPN prevents the companion app from staying online. Turn it off before using a phone proxy as default.",
+            )
+        }
         val next = VpnRoutes.setDefault(setup, route.id)
         writeRouteChange(next, reload = true)
     }

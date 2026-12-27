@@ -26,6 +26,8 @@ class AndroidVpnConsentGateway(context: Context) : VpnConsentGateway, VpnConsent
     override fun prepareIntent(): Intent? = VpnService.prepare(appContext)
 
     override fun hasConsent(): Boolean = VpnService.prepare(appContext) == null
+
+    override fun lockdown(): Boolean = TaildotsVpnService.lastKnownLockdown
 }
 
 class AndroidVpnServiceLauncher(context: Context) : VpnServiceLauncher {

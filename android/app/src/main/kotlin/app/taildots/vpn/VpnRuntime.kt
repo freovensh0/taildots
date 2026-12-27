@@ -67,12 +67,23 @@ class VpnRuntime(
     private val cacheFile: String,
     private val onStopRequested: () -> Unit = {},
     private val tailscale: TailscaleRouteGateway? = null,
+    private val companion: VpnCompanionGateway? = null,
+    private val bridges: VpnBridgeFactory = DefaultVpnBridgeFactory,
 ) {
     private data class TailscalePlan(
         val context: TailscaleCompileContext? = null,
         val changePref: Boolean = false,
         val targetExitNodeId: String? = null,
         val previousExitNodeId: String? = null,
+    )
+    private data class SocksPlan(
+        val bridges: Map<String, Compiler.SocksBridge> = emptyMap(),
+        val problems: Map<String, String> = emptyMap(),
+        val created: Map<String, LocalExit> = emptyMap(),
+    )
+    private class LocalExit(
+        val profile: Socks5Profile,
+        val bridge: Socks5Bridge,
     )
     private val mutex = Mutex()
     private var engine: VpnEngine? = null
@@ -84,6 +95,8 @@ class VpnRuntime(
     private var controllerCommand = 0L
     private var alwaysOn = false
     private var lockdown = false
+    private val localExits = LinkedHashMap<String, LocalExit>()
+    private val retiredBridges = mutableListOf<Socks5Bridge>()
 
     suspend fun handle(intent: VpnIntent) = mutex.withLock {
         val commandId = intent.commandId
@@ -139,6 +152,7 @@ class VpnRuntime(
 
     suspend fun shutdown() = mutex.withLock {
         stopEngine()
+        closeSocks(emptyList())
         val current = stateStore.state.value
         if (current.phase != VpnPhase.Off) {
             clearExitPreferenceBestEffort()
@@ -188,21 +202,26 @@ class VpnRuntime(
             enterBlockAll("Tailscale routes couldn't be prepared. Try again.")
             return
         }
+        val socks = prepareSocks(setup, profile)
         val config = try {
-            compiler.compile(CompileInput(setup, selfPackage, lockdown, cacheFile, profile, plan.context))
+            compiler.compile(CompileInput(setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems))
         } catch (error: VpnCompileException) {
+            closeSocks(socks.created.values)
             enterBlockAll(safeCompileMessage(error))
             return
         } catch (error: Exception) {
+            closeSocks(socks.created.values)
             enterBlockAll("The VPN configuration couldn't be compiled.")
             return
         }
         val validated = runCatching { engine().validate(config) }
         if (validated.isFailure) {
+            closeSocks(socks.created.values)
             enterBlockAll("The VPN configuration couldn't be validated. Check your routes and try again.")
             return
         }
         if (plan.changePref && !applyExitPreference(plan)) {
+            closeSocks(socks.created.values)
             val restored = restoreExitPreference(plan)
             val reason = if (restored) {
                 "The Tailscale exit node preference couldn't be applied. Try again."
@@ -214,6 +233,7 @@ class VpnRuntime(
         }
         val started = runCatching { engine().startOrReload(config) }
         if (started.isFailure) {
+            closeSocks(socks.created.values)
             if (plan.changePref && !restoreExitPreference(plan)) {
                 enterBlockAll(
                     "The VPN engine couldn't start. Apps stay offline because the previous Tailscale exit node preference couldn't be restored.",
@@ -223,6 +243,7 @@ class VpnRuntime(
             enterBlockAll("The VPN engine couldn't start. Apps stay offline until this is fixed.")
             return
         }
+        installSocks(socks)
         engineRunning = true
         appliedConfig = config
         appliedProfileId = profile.id
@@ -248,9 +269,11 @@ class VpnRuntime(
         }
         val previousConfig = appliedConfig
         val previousProfileId = appliedProfileId
+        val previousDefaultRouteId = appliedDefaultRouteId
         val previousBlockAll = appliedBlockAll
         val profileChanged = previousProfileId != null && previousProfileId != profile.id
         val prefix = if (profileChanged) "Couldn't switch profile." else "Couldn't apply VPN settings."
+        val ack = controllerCommand
         stateStore.set(
             current.copy(
                 error = null,
@@ -262,19 +285,25 @@ class VpnRuntime(
         val plan = try {
             resolveTailscalePlan(setup, profile)
         } catch (error: VpnCompileException) {
-            rollbackWithError(prefix, safeCompileMessage(error), previousConfig, previousProfileId, previousBlockAll)
+            rollbackWithError(prefix, safeCompileMessage(error), previousConfig, previousProfileId, previousBlockAll,
+                socks = emptyList(), keepBridges = true)
             return
         } catch (error: Exception) {
-            rollbackWithError(prefix, "Tailscale routes couldn't be prepared.", previousConfig, previousProfileId, previousBlockAll)
+            rollbackWithError(prefix, "Tailscale routes couldn't be prepared.", previousConfig, previousProfileId, previousBlockAll,
+                socks = emptyList(), keepBridges = true)
             return
         }
+        val socks = prepareSocks(setup, profile)
+        val companionBroken = socks.problems.keys.any { it in localExits }
         val newConfig = try {
-            compiler.compile(CompileInput(setup, selfPackage, lockdown, cacheFile, profile, plan.context))
+            compiler.compile(CompileInput(setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems))
         } catch (error: VpnCompileException) {
-            rollbackWithError(prefix, safeCompileMessage(error), previousConfig, previousProfileId, previousBlockAll)
+            rollbackWithError(prefix, safeCompileMessage(error), previousConfig, previousProfileId, previousBlockAll,
+                socks = socks.created.values.toList(), keepBridges = true, forceBlockAll = companionBroken)
             return
         } catch (error: Exception) {
-            rollbackWithError(prefix, "The VPN configuration couldn't be compiled.", previousConfig, previousProfileId, previousBlockAll)
+            rollbackWithError(prefix, "The VPN configuration couldn't be compiled.", previousConfig, previousProfileId, previousBlockAll,
+                socks = socks.created.values.toList(), keepBridges = true, forceBlockAll = companionBroken)
             return
         }
         val validated = runCatching { engine().validate(newConfig) }
@@ -285,6 +314,10 @@ class VpnRuntime(
                 previousConfig,
                 previousProfileId,
                 previousBlockAll,
+                previousDefaultRouteId = previousDefaultRouteId,
+                socks = socks.created.values.toList(),
+                keepBridges = true,
+                forceBlockAll = companionBroken,
             )
             return
         }
@@ -298,6 +331,9 @@ class VpnRuntime(
                     previousProfileId,
                     previousBlockAll,
                     prefRestoreFailed = true,
+                    socks = socks.created.values.toList(),
+                    keepBridges = true,
+                    forceBlockAll = companionBroken,
                 )
             } else {
                 rollbackWithError(
@@ -306,11 +342,18 @@ class VpnRuntime(
                     previousConfig,
                     previousProfileId,
                     previousBlockAll,
+                    socks = socks.created.values.toList(),
+                    keepBridges = true,
+                    forceBlockAll = companionBroken,
                 )
             }
             return
         }
-        if (!plan.changePref && !previousBlockAll && previousConfig != null && newConfig == previousConfig) {
+        if (!companionBroken && !plan.changePref && !previousBlockAll && previousConfig != null && newConfig == previousConfig &&
+            !socksChanged(setup, profile, socks)
+        ) {
+            // The running config is unchanged and every active bridge is already verified and open.
+            closeSocks(socks.created.values)
             appliedProfileId = profile.id
             appliedDefaultRouteId = profile.defaultRouteId
             publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
@@ -326,14 +369,19 @@ class VpnRuntime(
                 previousBlockAll,
                 plan = plan,
                 prefApplied = plan.changePref,
+                socks = socks.created.values.toList(),
+                keepBridges = true,
+                forceBlockAll = companionBroken,
             )
             return
         }
+        installSocks(socks)
         engineRunning = true
         appliedConfig = newConfig
         appliedProfileId = profile.id
         appliedDefaultRouteId = profile.defaultRouteId
         appliedBlockAll = false
+        if (currentCommandChanged(ack)) return
         publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
     }
 
@@ -356,9 +404,13 @@ class VpnRuntime(
         previousConfig: String?,
         previousProfileId: String?,
         previousBlockAll: Boolean,
+        previousDefaultRouteId: String? = appliedDefaultRouteId,
         plan: TailscalePlan? = null,
         prefApplied: Boolean = false,
         prefRestoreFailed: Boolean = false,
+        socks: List<LocalExit> = emptyList(),
+        keepBridges: Boolean = false,
+        forceBlockAll: Boolean = false,
     ) {
         val failureMessage = "$prefix $detail".trim()
         var storeRollbackOk = true
@@ -368,9 +420,8 @@ class VpnRuntime(
             if (rolledBack.activeProfileId != previousProfileId) {
                 rolledBack = VpnProfiles.revertActiveProfile(rolledBack, previousProfileId)
             }
-            val previousDefault = appliedDefaultRouteId
-            if (previousDefault != null && rolledBack.activeProfile?.defaultRouteId != previousDefault) {
-                rolledBack = VpnRoutes.setDefault(rolledBack, previousDefault)
+            if (previousDefaultRouteId != null && rolledBack.activeProfile?.defaultRouteId != previousDefaultRouteId) {
+                rolledBack = VpnRoutes.setDefault(rolledBack, previousDefaultRouteId)
             }
             if (rolledBack != setupNow) {
                 val result = store.update { rolledBack }
@@ -384,16 +435,26 @@ class VpnRuntime(
             prefRestoreOk = restoreExitPreference(plan)
         }
         var restored = false
-        if (storeRollbackOk && prefRestoreOk && previousConfig != null) {
+        if (!forceBlockAll && storeRollbackOk && prefRestoreOk && previousConfig != null) {
             restored = runCatching {
                 engine().validate(previousConfig)
                 engine().startOrReload(previousConfig)
             }.isSuccess
         }
         if (restored && prefRestoreOk) {
+            if (keepBridges) {
+                releaseRetiredSocks()
+                for (createdExit in socks) {
+                    if (localExits.values.none { it.bridge === createdExit.bridge }) {
+                        runCatching { createdExit.bridge.revoke() }
+                        runCatching { createdExit.bridge.close() }
+                    }
+                }
+            }
             engineRunning = true
             appliedConfig = previousConfig
             appliedProfileId = previousProfileId
+            appliedDefaultRouteId = previousDefaultRouteId
             appliedBlockAll = previousBlockAll
             publish(
                 VpnState(
@@ -407,12 +468,14 @@ class VpnRuntime(
             engineRunning = false
             appliedConfig = null
             appliedProfileId = previousProfileId
+            appliedDefaultRouteId = previousDefaultRouteId
             appliedBlockAll = true
             val restoreDetail = if (!prefRestoreOk) {
                 "Apps stay offline because the previous Tailscale exit node preference couldn't be restored."
             } else {
                 "Apps stay offline because the previous configuration couldn't be restored."
             }
+            closeSocks(socks)
             enterBlockAll("$failureMessage $restoreDetail")
         }
     }
@@ -489,6 +552,7 @@ class VpnRuntime(
     }
 
     private suspend fun enterBlockAll(reason: String) {
+        closeSocks(emptyList())
         val blockJson = compiler.blockAll(selfPackage)
         val validated = runCatching { engine().validate(blockJson) }
         if (validated.isFailure) {
@@ -535,6 +599,7 @@ class VpnRuntime(
             ),
         )
         stopEngine()
+        closeSocks(emptyList())
         clearApplied()
         clearExitPreferenceBestEffort()
         publish(
@@ -628,6 +693,7 @@ class VpnRuntime(
         scheduler.cancel()
         markers.clear()
         stopEngine()
+        closeSocks(emptyList())
         clearApplied()
         clearExitPreferenceBestEffort()
         publish(VpnState(phase = VpnPhase.Off, error = null, applying = false), notify = false)
@@ -639,6 +705,7 @@ class VpnRuntime(
         scheduler.cancel()
         markers.clear()
         stopEngine()
+        closeSocks(emptyList())
         clearApplied()
         clearExitPreferenceBestEffort()
         publish(VpnState(phase = VpnPhase.Off, error = VPN_TAKEN_MESSAGE), notify = false)
@@ -648,6 +715,7 @@ class VpnRuntime(
 
     private suspend fun failNoConsent() {
         stopEngine()
+        closeSocks(emptyList())
         clearApplied()
         if (alwaysOn || lockdown) {
             publish(
@@ -664,6 +732,130 @@ class VpnRuntime(
             notifier.cancel()
             onStopRequested()
         }
+    }
+
+    private fun socksEndpoints(): Map<String, Compiler.SocksBridge> = localExits.mapValues { (_, exit) ->
+        Compiler.SocksBridge(exit.bridge.port, exit.bridge.username, exit.bridge.password, exit.profile.allowUdp)
+    }
+
+    private fun prepareSocks(setup: VpnSetup, profile: VpnProfile): SocksPlan {
+        val active = setup.activeRouteIds(profile)
+            .mapNotNull { id -> setup.route(id)?.takeIf { it.kind == ROUTE_KIND_SOCKS5 }?.let { id to it } }
+        val problems = HashMap<String, String>()
+        val created = LinkedHashMap<String, LocalExit>()
+        if (active.isNotEmpty()) {
+            val gateway = companion
+            if (gateway == null) {
+                for ((id, _) in active) problems[id] = "Phone proxy checks are unavailable."
+            } else {
+                val forbidden = setup.routes.mapNotNull { it.socks5?.port }.toSet()
+                for ((id, route) in active) {
+                    val routeProfile = route.socks5
+                    if (routeProfile == null) {
+                        problems[id] = "Phone proxy settings are missing."
+                        continue
+                    }
+                    val checked = runCatching { routeProfile.checked() }.getOrNull()
+                    if (checked == null) {
+                        problems[id] = "Phone proxy settings are invalid."
+                        continue
+                    }
+                    val reason = runCatching { gateway.problem(checked, selfPackage) }.getOrElse {
+                        "The proxy app couldn't be verified."
+                    }
+                    if (reason != null) {
+                        problems[id] = reason
+                        continue
+                    }
+                    if (lockdown) {
+                        problems[id] = "Block connections without VPN prevents the companion app from staying online."
+                        continue
+                    }
+                    val existing = localExits[id]
+                    if (existing != null && existing.profile.sameConnection(checked) &&
+                        existing.profile.allowUdp == checked.allowUdp && existing.bridge.isOpen()
+                    ) {
+                        continue
+                    }
+                    val started = runCatching {
+                        bridges.start(checked, forbidden, gateway) { reportBridgeFailure(route.name) }
+                    }.getOrNull()
+                    if (started == null || started.port == checked.port || started.port in forbidden) {
+                        started?.close()
+                        problems[id] = "Couldn't open the local proxy bridge."
+                        continue
+                    }
+                    created[id] = LocalExit(checked, started)
+                }
+            }
+        }
+        val bridgeMap = LinkedHashMap<String, Compiler.SocksBridge>()
+        for ((id, route) in active) {
+            if (id in problems) continue
+            val bridge = created[id]?.bridge ?: localExits[id]?.takeIf { it.bridge.isOpen() }?.bridge ?: continue
+            val allowUdp = route.socks5?.allowUdp == true
+            bridgeMap[id] = Compiler.SocksBridge(bridge.port, bridge.username, bridge.password, allowUdp)
+        }
+        for ((id, exit) in created) {
+            if (id !in bridgeMap) {
+                exit.bridge.revoke()
+                exit.bridge.close()
+            }
+        }
+        return SocksPlan(bridgeMap, problems, created.filterKeys { it in bridgeMap })
+    }
+
+    private fun socksChanged(setup: VpnSetup, profile: VpnProfile, plan: SocksPlan): Boolean {
+        if (plan.created.isNotEmpty()) return true
+        val expected = plan.bridges.keys
+        if (expected != localExits.keys) return true
+        return localExits.any { (id, exit) ->
+            val route = setup.route(id)?.socks5
+            val bridge = plan.bridges[id]
+            route == null || bridge == null || !route.sameConnection(exit.profile) || route.allowUdp != exit.profile.allowUdp ||
+                bridge.port != exit.bridge.port
+        }
+    }
+
+    private fun installSocks(plan: SocksPlan) {
+        val keep = plan.bridges.keys
+        val toRetire = localExits.keys.filter { it !in keep || plan.created.containsKey(it) }
+        val retired = mutableListOf<Socks5Bridge>()
+        for (id in toRetire) {
+            val exit = localExits.remove(id) ?: continue
+            exit.bridge.revoke()
+            retired += exit.bridge
+        }
+        localExits.putAll(plan.created)
+        retiredBridges += retired
+        releaseRetiredSocks()
+    }
+
+    private fun releaseRetiredSocks() {
+        retiredBridges.forEach { runCatching { it.close() } }
+        retiredBridges.clear()
+    }
+
+    private fun closeSocks(created: Collection<LocalExit>) {
+        val toClose = LinkedHashSet<Socks5Bridge>()
+        toClose += created.map { it.bridge }
+        localExits.values.forEach { toClose += it.bridge }
+        localExits.clear()
+        toClose += retiredBridges
+        retiredBridges.clear()
+        toClose.forEach { bridge ->
+            runCatching { bridge.revoke() }
+            runCatching { bridge.close() }
+        }
+    }
+
+    private fun currentCommandChanged(ack: Long): Boolean = controllerCommand != ack
+
+    private fun reportBridgeFailure(routeName: String) {
+        val name = routeName.trim().ifEmpty { "Unnamed" }
+        val message = "Route '$name' lost its phone proxy connection. Check the companion app and reconnect."
+        stateStore.update { it.copy(error = message) }
+        notifier.alertError(message)
     }
 
     private fun engine(): VpnEngine =

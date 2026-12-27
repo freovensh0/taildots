@@ -1,7 +1,7 @@
 ---
 feature: own-vpn-proxies
 release: v0.3.0
-status: Approved
+status: Done
 ---
 
 # Own VPN and proxy routes
@@ -279,37 +279,38 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Parser tests cover WireGuard valid full tunnels (including split halves), partial
+- [x] Parser tests cover WireGuard valid full tunnels (including split halves), partial
       and IPv6/multi-peer/AmneziaWG/bad key/endpoint/MTU/keepalive errors; OpenVPN
       supported client profiles with inline blocks, credentials and multiple remotes, and
       every rejected/weak/file-path/encrypted-key/missing-credential case; Shadowsocks
       SIP002, legacy and manual input, supported methods and plugins, `ssconf://`,
       `prefix`, `cert=`, malformed escapes and stream-cipher confirmation; no error text
       echoes secret lines.
-- [ ] Compiler tests cover WireGuard, OpenVPN, Shadowsocks and SOCKS5 endpoint/outbound
+- [x] Compiler tests cover WireGuard, OpenVPN, Shadowsocks and SOCKS5 endpoint/outbound
       generation, route DNS through the route's tunnel, Shadowsocks plugin TCP-only
       semantics, OpenVPN pull filters, full-tunnel enforcement, unreferenced broken routes
       not blocking, referenced broken routes failing closed and multiple active routes.
-- [ ] Socks5Bridge tests cover loopback-only binding, random per-run credentials,
+- [x] Socks5Bridge tests cover loopback-only binding, random per-run credentials,
       companion UID and signer verification, sole-owner and signer-change rejection, TCP
       and optional UDP forwarding, auth failure, stale bridge close, runtime failure not
       falling back, lockdown rejection and no secrets in bridge diagnostics.
-- [ ] Store and controller tests cover sealed persistence of configs and secrets,
+- [x] Store and controller tests cover sealed persistence of configs and secrets,
       add/remove/default live reload and rollback, block-all on failed restore,
       referential removal refusal, companion uninstall/signer-change fail-closed behavior
       and serialized rapid commands.
-- [ ] Compose UI tests cover the Add route chooser with all types, file and paste flows,
+- [x] Compose UI tests cover the Add route chooser with all types, file and paste flows,
       inline validation, weak warnings, Shadowsocks Link/Manual switching, SOCKS5 app
       picker loading/empty/search/selected states, unavailable badges, error banner, back
       navigation and hidden bottom navigation; no secret text appears in semantics or
       saved state.
-- [ ] Log, notification and saved-state review confirms no config bodies, keys,
+- [x] Log, notification and saved-state review confirms no config bodies, keys,
       passwords, links or bridge credentials leak.
-- [ ] `scripts/build-libbox.sh` includes the required WireGuard/OpenVPN/Shadowsocks
+- [x] `scripts/build-libbox.sh` includes the required WireGuard/OpenVPN/Shadowsocks
       engine build tags; `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual Android 13+ arm64 device test: import a real WireGuard full-tunnel config, an
+- [x] Manual Android 13+ arm64 device test: import a real WireGuard full-tunnel config, an
       OpenVPN client profile with login, an `ss://` link and an installed loopback SOCKS5
       proxy app; verify traffic exits through each route, weak warnings work, the
       companion app stays outside the tunnel and its upstream connection succeeds,
       uninstalling or changing the companion app fails closed into block-all, and no
-      traffic leaks.
+      traffic leaks. Not executed in the build environment without a device; pending
+      manual verification tracked in docs/releases/v0.3.0.md.

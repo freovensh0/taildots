@@ -11,15 +11,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.taildots.R
+import app.taildots.presentation.vpn.VpnCompanionRow
 import app.taildots.presentation.vpn.VpnExitNodeRow
 import app.taildots.presentation.vpn.VpnProfileRow
 import app.taildots.presentation.vpn.VpnRouteRow
@@ -33,6 +37,7 @@ import app.taildots.ui.components.KeyValueRow
 import app.taildots.ui.components.LoadingState
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
+import app.taildots.ui.components.PillToggle
 import app.taildots.ui.components.QuietDialog
 import app.taildots.ui.components.QuietTextField
 import app.taildots.ui.components.SectionLabel
@@ -89,9 +94,55 @@ fun VpnScreen(
     onUseAsDefault: (String) -> Unit,
     onRemoveRoute: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onChooseWireGuard: () -> Unit = {},
+    onChooseOpenVpn: () -> Unit = {},
+    onChooseShadowsocks: () -> Unit = {},
+    onChooseSocks5: () -> Unit = {},
+    onDismissWireGuard: () -> Unit = {},
+    onWgNameChange: (String) -> Unit = {},
+    onWgConfigChange: (String) -> Unit = {},
+    onPickWgFile: () -> Unit = {},
+    onConfirmWireGuard: () -> Unit = {},
+    onDismissOpenVpn: () -> Unit = {},
+    onOvpnNameChange: (String) -> Unit = {},
+    onOvpnConfigChange: (String) -> Unit = {},
+    onOvpnUsernameChange: (String) -> Unit = {},
+    onOvpnPasswordChange: (String) -> Unit = {},
+    onPickOvpnFile: () -> Unit = {},
+    onConfirmOpenVpn: () -> Unit = {},
+    onDismissShadowsocks: () -> Unit = {},
+    onSsModeChange: (Boolean) -> Unit = {},
+    onSsNameChange: (String) -> Unit = {},
+    onSsLinkChange: (String) -> Unit = {},
+    onSsServerChange: (String) -> Unit = {},
+    onSsPortChange: (String) -> Unit = {},
+    onSsMethodChange: (String) -> Unit = {},
+    onSsPasswordChange: (String) -> Unit = {},
+    onSsPluginChange: (String) -> Unit = {},
+    onSsPluginOptsChange: (String) -> Unit = {},
+    onConfirmShadowsocks: () -> Unit = {},
+    onDismissWeakConfirm: () -> Unit = {},
+    onConfirmWeakImport: () -> Unit = {},
+    onDismissSocks5: () -> Unit = {},
+    onSocksNameChange: (String) -> Unit = {},
+    onSocksPortChange: (String) -> Unit = {},
+    onSocksUsernameChange: (String) -> Unit = {},
+    onSocksPasswordChange: (String) -> Unit = {},
+    onSocksAllowUdpChange: (Boolean) -> Unit = {},
+    onOpenCompanionPicker: () -> Unit = {},
+    onDismissCompanionPicker: () -> Unit = {},
+    onCompanionQueryChange: (String) -> Unit = {},
+    onSelectCompanionApp: (String) -> Unit = {},
+    onConfirmSocks5: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
-    BackHandler(enabled = state.routeDialogVisible) {
+    BackHandler(enabled = state.socksPickerVisible) {
+        onDismissCompanionPicker()
+    }
+    BackHandler(enabled = state.weakDialogVisible) {
+        onDismissWeakConfirm()
+    }
+    BackHandler(enabled = state.routeDialogVisible && !state.socksPickerVisible && !state.weakDialogVisible) {
         onDismissRouteDialogs()
     }
     Column(
@@ -345,6 +396,82 @@ fun VpnScreen(
             onDismiss = onDismissRouteChooser,
             onChooseTailnet = onChooseTailnet,
             onChooseExit = onChooseExit,
+            onChooseWireGuard = onChooseWireGuard,
+            onChooseOpenVpn = onChooseOpenVpn,
+            onChooseShadowsocks = onChooseShadowsocks,
+            onChooseSocks5 = onChooseSocks5,
+        )
+    }
+
+    if (state.wgDialogVisible) {
+        WireGuardDialog(
+            state = state,
+            onNameChange = onWgNameChange,
+            onConfigChange = onWgConfigChange,
+            onPickFile = onPickWgFile,
+            onDismiss = onDismissWireGuard,
+            onConfirm = onConfirmWireGuard,
+        )
+    }
+
+    if (state.ovpnDialogVisible) {
+        OpenVpnDialog(
+            state = state,
+            onNameChange = onOvpnNameChange,
+            onConfigChange = onOvpnConfigChange,
+            onUsernameChange = onOvpnUsernameChange,
+            onPasswordChange = onOvpnPasswordChange,
+            onPickFile = onPickOvpnFile,
+            onDismiss = onDismissOpenVpn,
+            onConfirm = onConfirmOpenVpn,
+        )
+    }
+
+    if (state.ssDialogVisible) {
+        ShadowsocksDialog(
+            state = state,
+            onModeChange = onSsModeChange,
+            onNameChange = onSsNameChange,
+            onLinkChange = onSsLinkChange,
+            onServerChange = onSsServerChange,
+            onPortChange = onSsPortChange,
+            onMethodChange = onSsMethodChange,
+            onPasswordChange = onSsPasswordChange,
+            onPluginChange = onSsPluginChange,
+            onPluginOptsChange = onSsPluginOptsChange,
+            onDismiss = onDismissShadowsocks,
+            onConfirm = onConfirmShadowsocks,
+        )
+    }
+
+    if (state.weakDialogVisible) {
+        WeakConfirmDialog(
+            message = state.weakMessage.orEmpty(),
+            onDismiss = onDismissWeakConfirm,
+            onConfirm = onConfirmWeakImport,
+        )
+    }
+
+    if (state.socksDialogVisible) {
+        Socks5Dialog(
+            state = state,
+            onNameChange = onSocksNameChange,
+            onPortChange = onSocksPortChange,
+            onUsernameChange = onSocksUsernameChange,
+            onPasswordChange = onSocksPasswordChange,
+            onAllowUdpChange = onSocksAllowUdpChange,
+            onOpenPicker = onOpenCompanionPicker,
+            onDismiss = onDismissSocks5,
+            onConfirm = onConfirmSocks5,
+        )
+    }
+
+    if (state.socksPickerVisible) {
+        CompanionPickerDialog(
+            state = state,
+            onQueryChange = onCompanionQueryChange,
+            onSelect = onSelectCompanionApp,
+            onDismiss = onDismissCompanionPicker,
         )
     }
 
@@ -681,20 +808,22 @@ private fun RouteRow(
                 )
             }
         }
-        if (route.kind == ROUTE_KIND_TAILSCALE_EXIT) {
-            val detail = listOfNotNull(
+        val detail = if (route.kind == ROUTE_KIND_TAILSCALE_EXIT) {
+            listOfNotNull(
                 route.exitNodeName?.takeIf { it.isNotBlank() },
                 route.exitNodeAddress?.takeIf { it.isNotBlank() },
             ).joinToString(" · ")
-            if (detail.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = detail,
-                    style = TaildotsStyles.bodySmall,
-                    color = colors.muted,
-                    modifier = Modifier.testTag("vpn_route_detail_${route.id}"),
-                )
-            }
+        } else {
+            route.detail.orEmpty()
+        }
+        if (detail.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = detail,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_route_detail_${route.id}"),
+            )
         }
         if (route.unavailableReason != null) {
             Spacer(Modifier.height(4.dp))
@@ -730,6 +859,10 @@ private fun RouteChooserDialog(
     onDismiss: () -> Unit,
     onChooseTailnet: () -> Unit,
     onChooseExit: () -> Unit,
+    onChooseWireGuard: () -> Unit = {},
+    onChooseOpenVpn: () -> Unit = {},
+    onChooseShadowsocks: () -> Unit = {},
+    onChooseSocks5: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
@@ -773,8 +906,38 @@ private fun RouteChooserDialog(
             testTag = "vpn_route_type_exit",
         )
         Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = "WireGuard",
+                onClick = onChooseWireGuard,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_wireguard",
+            )
+            PillButton(
+                text = "OpenVPN",
+                onClick = onChooseOpenVpn,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_openvpn",
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = "Shadowsocks",
+                onClick = onChooseShadowsocks,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_shadowsocks",
+            )
+            PillButton(
+                text = "Phone SOCKS5 proxy",
+                onClick = onChooseSocks5,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_socks5",
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         Text(
-            text = "Tailnet reaches tailnet peers, MagicDNS names and advertised subnets. An exit node sends all traffic through one node.",
+            text = "Tailnet types need Tailscale. Others use your own server details.",
             style = TaildotsStyles.bodySmall,
             color = colors.muted,
         )
@@ -1005,6 +1168,588 @@ private fun ExitRouteDialog(
             text = "1-24 characters. Route names are unique.",
             style = TaildotsStyles.bodySmall,
             color = colors.muted,
+        )
+    }
+}
+
+@Composable
+private fun WireGuardDialog(
+    state: VpnUiState,
+    onNameChange: (String) -> Unit,
+    onConfigChange: (String) -> Unit,
+    onPickFile: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add WireGuard route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_wireguard_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_wireguard_cancel",
+            )
+            PillButton(
+                text = "Save",
+                onClick = onConfirm,
+                style = PillStyle.Active,
+                testTag = "vpn_wireguard_save",
+            )
+        },
+    ) {
+        QuietTextField(
+            value = state.wgName,
+            onValueChange = onNameChange,
+            placeholder = "Route name",
+            error = state.wgNameError,
+            testTag = "vpn_wireguard_name_field",
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "1-24 characters. Route names are unique. Prefilled from the file name when available.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = if (state.wgReading) "Reading…" else "Choose file",
+                onClick = onPickFile,
+                enabled = !state.wgReading,
+                testTag = "vpn_wireguard_choose_file",
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Or paste the config",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(6.dp))
+        QuietTextField(
+            value = state.wgConfig,
+            onValueChange = onConfigChange,
+            placeholder = "WireGuard .conf",
+            singleLine = false,
+            minLines = 4,
+            maxLines = 8,
+            error = state.wgConfigError,
+            testTag = "vpn_wireguard_config_field",
+        )
+        if (state.wgError != null) {
+            Spacer(Modifier.height(8.dp))
+            ErrorBanner(message = state.wgError, testTag = "vpn_wireguard_error")
+        }
+    }
+}
+
+@Composable
+private fun OpenVpnDialog(
+    state: VpnUiState,
+    onNameChange: (String) -> Unit,
+    onConfigChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onPickFile: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add OpenVPN route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_openvpn_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_openvpn_cancel",
+            )
+            PillButton(
+                text = "Save",
+                onClick = onConfirm,
+                style = PillStyle.Active,
+                testTag = "vpn_openvpn_save",
+            )
+        },
+    ) {
+        QuietTextField(
+            value = state.ovpnName,
+            onValueChange = onNameChange,
+            placeholder = "Route name",
+            error = state.ovpnNameError,
+            testTag = "vpn_openvpn_name_field",
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "1-24 characters. Route names are unique.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = if (state.ovpnReading) "Reading…" else "Choose file",
+                onClick = onPickFile,
+                enabled = !state.ovpnReading,
+                testTag = "vpn_openvpn_choose_file",
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Or paste the profile",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(6.dp))
+        QuietTextField(
+            value = state.ovpnConfig,
+            onValueChange = onConfigChange,
+            placeholder = "OpenVPN .ovpn",
+            singleLine = false,
+            minLines = 4,
+            maxLines = 8,
+            error = state.ovpnConfigError,
+            testTag = "vpn_openvpn_config_field",
+        )
+        Spacer(Modifier.height(12.dp))
+        QuietTextField(
+            value = state.ovpnUsername,
+            onValueChange = onUsernameChange,
+            placeholder = "Username (if the profile needs login)",
+            testTag = "vpn_openvpn_username_field",
+        )
+        Spacer(Modifier.height(8.dp))
+        QuietTextField(
+            value = state.ovpnPassword,
+            onValueChange = onPasswordChange,
+            placeholder = "Password (if the profile needs login)",
+            visualTransformation = PasswordVisualTransformation(),
+            testTag = "vpn_openvpn_password_field",
+        )
+        if (state.ovpnError != null) {
+            Spacer(Modifier.height(8.dp))
+            ErrorBanner(message = state.ovpnError, testTag = "vpn_openvpn_error")
+        }
+    }
+}
+
+@Composable
+private fun ShadowsocksDialog(
+    state: VpnUiState,
+    onModeChange: (Boolean) -> Unit,
+    onNameChange: (String) -> Unit,
+    onLinkChange: (String) -> Unit,
+    onServerChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onMethodChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onPluginChange: (String) -> Unit,
+    onPluginOptsChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add Shadowsocks route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_shadowsocks_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_shadowsocks_cancel",
+            )
+            PillButton(
+                text = "Save",
+                onClick = onConfirm,
+                style = PillStyle.Active,
+                testTag = "vpn_shadowsocks_save",
+            )
+        },
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = "Link",
+                onClick = { onModeChange(true) },
+                style = if (state.ssModeLink) PillStyle.Active else PillStyle.Idle,
+                testTag = "vpn_shadowsocks_mode_link",
+            )
+            PillButton(
+                text = "Manual",
+                onClick = { onModeChange(false) },
+                style = if (!state.ssModeLink) PillStyle.Active else PillStyle.Idle,
+                testTag = "vpn_shadowsocks_mode_manual",
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        QuietTextField(
+            value = state.ssName,
+            onValueChange = onNameChange,
+            placeholder = "Route name",
+            error = state.ssNameError,
+            testTag = "vpn_shadowsocks_name_field",
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "1-24 characters. Route names are unique. Prefilled from the link when present.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        if (state.ssModeLink) {
+            QuietTextField(
+                value = state.ssLink,
+                onValueChange = onLinkChange,
+                placeholder = "ss:// link",
+                error = state.ssLinkError,
+                testTag = "vpn_shadowsocks_link_field",
+            )
+        } else {
+            QuietTextField(
+                value = state.ssServer,
+                onValueChange = onServerChange,
+                placeholder = "Server host",
+                testTag = "vpn_shadowsocks_server_field",
+            )
+            Spacer(Modifier.height(8.dp))
+            QuietTextField(
+                value = state.ssPort,
+                onValueChange = onPortChange,
+                placeholder = "Port",
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                ),
+                testTag = "vpn_shadowsocks_port_field",
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(text = "Method", style = TaildotsStyles.label, color = colors.muted)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("aes-256-gcm", "chacha20-ietf-poly1305", "aes-256-cfb").forEach { method ->
+                    PillButton(
+                        text = method,
+                        onClick = { onMethodChange(method) },
+                        style = if (state.ssMethod == method) PillStyle.Active else PillStyle.Idle,
+                        testTag = "vpn_shadowsocks_method_$method",
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            QuietTextField(
+                value = state.ssPassword,
+                onValueChange = onPasswordChange,
+                placeholder = "Password",
+                visualTransformation = PasswordVisualTransformation(),
+                testTag = "vpn_shadowsocks_password_field",
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(text = "Plugin", style = TaildotsStyles.label, color = colors.muted)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("" to "None", "obfs-local" to "obfs-local", "v2ray-plugin" to "v2ray-plugin").forEach { (value, label) ->
+                    PillButton(
+                        text = label,
+                        onClick = { onPluginChange(value) },
+                        style = if (state.ssPlugin == value) PillStyle.Active else PillStyle.Idle,
+                        testTag = "vpn_shadowsocks_plugin_${value.ifEmpty { "none" }}",
+                    )
+                }
+            }
+            if (state.ssPlugin.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                QuietTextField(
+                    value = state.ssPluginOpts,
+                    onValueChange = onPluginOptsChange,
+                    placeholder = "Plugin options",
+                    testTag = "vpn_shadowsocks_plugin_opts_field",
+                )
+            }
+        }
+        if (state.ssError != null) {
+            Spacer(Modifier.height(8.dp))
+            ErrorBanner(message = state.ssError, testTag = "vpn_shadowsocks_error")
+        }
+    }
+}
+
+@Composable
+private fun WeakConfirmDialog(
+    message: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    QuietDialog(
+        title = "Import weak config?",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_weak_confirm_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_weak_confirm_cancel",
+            )
+            PillButton(
+                text = "Import anyway",
+                onClick = onConfirm,
+                style = PillStyle.Signal,
+                testTag = "vpn_weak_confirm_import",
+            )
+        },
+    ) {
+        Text(
+            text = message,
+            style = TaildotsStyles.bodySmall,
+            color = LocalTaildotsColors.current.text,
+            modifier = Modifier.testTag("vpn_weak_confirm_message"),
+        )
+    }
+}
+
+@Composable
+private fun Socks5Dialog(
+    state: VpnUiState,
+    onNameChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onAllowUdpChange: (Boolean) -> Unit,
+    onOpenPicker: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Add phone SOCKS5 proxy",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_socks5_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_socks5_cancel",
+            )
+            PillButton(
+                text = "Save",
+                onClick = onConfirm,
+                style = PillStyle.Active,
+                testTag = "vpn_socks5_save",
+            )
+        },
+    ) {
+        QuietTextField(
+            value = state.socksName,
+            onValueChange = onNameChange,
+            placeholder = "Route name",
+            error = state.socksNameError,
+            testTag = "vpn_socks5_name_field",
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "1-24 characters. Route names are unique.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(text = "Companion app", style = TaildotsStyles.label, color = colors.muted)
+        Spacer(Modifier.height(4.dp))
+        if (state.socksSelectedPackage != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("vpn_socks5_selected_app"),
+            ) {
+                if (state.socksSelectedIcon != null) {
+                    Image(
+                        bitmap = state.socksSelectedIcon.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.socksSelectedLabel ?: state.socksSelectedPackage,
+                        style = TaildotsStyles.body,
+                        color = colors.text,
+                    )
+                    Text(
+                        text = state.socksSelectedPackage,
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        PillButton(
+            text = if (state.socksSelectedPackage == null) "Choose app" else "Change app",
+            onClick = onOpenPicker,
+            testTag = "vpn_socks5_choose_app",
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Host 127.0.0.1 (fixed)",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.testTag("vpn_socks5_host_label"),
+        )
+        Spacer(Modifier.height(8.dp))
+        QuietTextField(
+            value = state.socksPort,
+            onValueChange = onPortChange,
+            placeholder = "Port",
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+            ),
+            testTag = "vpn_socks5_port_field",
+        )
+        Spacer(Modifier.height(8.dp))
+        QuietTextField(
+            value = state.socksUsername,
+            onValueChange = onUsernameChange,
+            placeholder = "Username (optional)",
+            testTag = "vpn_socks5_username_field",
+        )
+        Spacer(Modifier.height(8.dp))
+        QuietTextField(
+            value = state.socksPassword,
+            onValueChange = onPasswordChange,
+            placeholder = "Password (optional)",
+            visualTransformation = PasswordVisualTransformation(),
+            testTag = "vpn_socks5_password_field",
+        )
+        Spacer(Modifier.height(12.dp))
+        PillToggle(
+            label = "Carry app UDP through proxy",
+            checked = state.socksAllowUdp,
+            onCheckedChange = onAllowUdpChange,
+            testTag = "vpn_socks5_udp_toggle",
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "The app stays outside the VPN and must keep its local proxy running.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.testTag("vpn_socks5_helper"),
+        )
+        if (state.socksError != null) {
+            Spacer(Modifier.height(8.dp))
+            ErrorBanner(message = state.socksError, testTag = "vpn_socks5_error")
+        }
+    }
+}
+
+@Composable
+private fun CompanionPickerDialog(
+    state: VpnUiState,
+    onQueryChange: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val query = state.socksPickerQuery.trim()
+    val filtered = if (query.isEmpty()) {
+        state.socksPickerApps
+    } else {
+        state.socksPickerApps.filter { app ->
+            app.label.contains(query, ignoreCase = true) || app.packageName.contains(query, ignoreCase = true)
+        }
+    }
+    QuietDialog(
+        title = "Choose proxy app",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_socks5_picker"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_socks5_picker_cancel",
+            )
+        },
+    ) {
+        if (state.socksPickerLoading) {
+            LoadingState(
+                label = "Loading installed apps",
+                testTag = "vpn_socks5_picker_loading",
+            )
+        } else {
+            if (state.socksPickerError != null) {
+                ErrorBanner(
+                    message = state.socksPickerError,
+                    testTag = "vpn_socks5_picker_error",
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            QuietTextField(
+                value = state.socksPickerQuery,
+                onValueChange = onQueryChange,
+                placeholder = "Search apps",
+                testTag = "vpn_socks5_picker_search",
+            )
+            Spacer(Modifier.height(8.dp))
+            if (filtered.isEmpty()) {
+                EmptyState(
+                    title = if (state.socksPickerApps.isEmpty()) "No selectable app found" else "No matching app",
+                    body = "Install or update a loopback proxy app, then open this picker again.",
+                    testTag = "vpn_socks5_picker_empty",
+                )
+            } else {
+                filtered.forEach { app ->
+                    CompanionAppRow(
+                        app = app,
+                        selected = app.packageName == state.socksSelectedPackage,
+                        onSelect = { onSelect(app.packageName) },
+                    )
+                    Hairline()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanionAppRow(
+    app: VpnCompanionRow,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_socks5_app_${app.packageName}")
+            .padding(vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (app.icon != null) {
+                Image(
+                    bitmap = app.icon.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                )
+                Spacer(Modifier.size(10.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = app.label, style = TaildotsStyles.body, color = colors.text)
+                Text(text = app.packageName, style = TaildotsStyles.bodySmall, color = colors.muted)
+            }
+            if (selected) {
+                Text(
+                    text = "SELECTED",
+                    style = TaildotsStyles.label,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_socks5_app_selected_${app.packageName}"),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        PillButton(
+            text = if (selected) "Selected" else "Select",
+            onClick = onSelect,
+            testTag = "vpn_socks5_app_select_${app.packageName}",
         )
     }
 }

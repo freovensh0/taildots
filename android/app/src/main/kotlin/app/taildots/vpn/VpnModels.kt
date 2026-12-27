@@ -10,6 +10,10 @@ const val DIRECT = "direct"
 const val TS_TAG = "home-ts"
 const val ROUTE_KIND_TAILNET = "tailnet"
 const val ROUTE_KIND_TAILSCALE_EXIT = "tailscale_exit"
+const val ROUTE_KIND_WIREGUARD = "wireguard"
+const val ROUTE_KIND_OPENVPN = "openvpn"
+const val ROUTE_KIND_SHADOWSOCKS = "shadowsocks"
+const val ROUTE_KIND_SOCKS5 = "socks5"
 const val MAX_PROFILES = 20
 const val PROFILE_NAME_MAX = 24
 const val INITIAL_PROFILE_ID = "default"
@@ -24,7 +28,13 @@ data class VpnRoute(
     val kind: String = "",
     val exitNodeId: String? = null,
     val exitNodeName: String? = null,
-)
+    val wg: WgPeer? = null,
+    val ovpn: OvpnProfile? = null,
+    val ss: SsProfile? = null,
+    val socks5: Socks5Profile? = null,
+) {
+    override fun toString(): String = "VpnRoute(id=$id, name=$name, kind=$kind)"
+}
 
 val VpnRoute.isTailscale: Boolean
     get() = kind == ROUTE_KIND_TAILNET || kind == ROUTE_KIND_TAILSCALE_EXIT
@@ -191,6 +201,46 @@ object VpnRoutes {
                 kind = ROUTE_KIND_TAILSCALE_EXIT,
                 exitNodeId = nodeId,
                 exitNodeName = nodeName,
+            ),
+        )
+
+    fun addWireGuard(setup: VpnSetup, name: String, id: String, peer: WgPeer): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_WIREGUARD,
+                wg = peer.copy(name = name),
+            ),
+        )
+
+    fun addOpenVpn(setup: VpnSetup, name: String, id: String, profile: OvpnProfile): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_OPENVPN,
+                ovpn = profile.copy(name = name),
+            ),
+        )
+
+    fun addShadowsocks(setup: VpnSetup, name: String, id: String, profile: SsProfile): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_SHADOWSOCKS,
+                ss = profile.copy(name = name),
+            ),
+        )
+
+    fun addSocks5(setup: VpnSetup, name: String, id: String, profile: Socks5Profile): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_SOCKS5,
+                socks5 = profile.copy(name = name),
             ),
         )
 
