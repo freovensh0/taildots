@@ -42,6 +42,7 @@ func newTSNetServer(cfg TSNetConfig) *tsnet.Server {
 		Dir:      cfg.Dir,
 		Hostname: cfg.Hostname,
 		AuthKey:  cfg.AuthKey,
+		Logf:     func(string, ...any) {},
 		UserLogf: func(string, ...any) {},
 	}
 }
