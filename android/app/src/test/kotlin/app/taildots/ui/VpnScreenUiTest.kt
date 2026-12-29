@@ -19,7 +19,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -36,7 +35,6 @@ import app.taildots.vpn.PAUSE_MINUTES_15
 import app.taildots.vpn.PAUSE_MINUTES_5
 import app.taildots.vpn.PAUSE_MINUTES_60
 import app.taildots.vpn.VpnPhase
-import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -169,7 +167,7 @@ class VpnScreenUiTest {
     }
 
     @Test
-    fun devicesShowsCenteredVpnPillBelowStatusDisplay() {
+    fun devicesShowsVpnPillInsideStatusCard() {
         var opened = 0
         setScreen {
             DevicesScreen(
@@ -196,9 +194,8 @@ class VpnScreenUiTest {
         compose.onNodeWithText("VPN").assertIsDisplayed()
         val vpnBounds = compose.onNodeWithTag("devices_vpn").fetchSemanticsNode().boundsInRoot
         val matrixBounds = compose.onNodeWithTag("devices_dot_matrix").fetchSemanticsNode().boundsInRoot
-        val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
-        assertEquals(rootWidth / 2f, (vpnBounds.left + vpnBounds.right) / 2f, 8f)
-        assert(vpnBounds.top > matrixBounds.bottom)
+        assertTrue(vpnBounds.left >= matrixBounds.right)
+        assertTrue(vpnBounds.top < matrixBounds.bottom)
         compose.onNodeWithTag("devices_vpn").performClick()
         assertEquals(1, opened)
     }
@@ -305,8 +302,6 @@ class VpnScreenUiTest {
         compose.onNodeWithText("Paused until about", substring = true).assertExists()
         compose.onNodeWithTag("vpn_pause_remaining").assertExists()
         compose.onNodeWithText("4m 0s left").assertExists()
-        compose.onNodeWithTag("vpn_pause_approx").assertExists()
-        compose.onNodeWithTag("vpn_lockdown_pause_note").assertExists()
         compose.onNodeWithTag("vpn_resume").assertIsDisplayed().performClick()
         compose.onNodeWithTag("vpn_disconnect").assertIsDisplayed().performClick()
         assertEquals(1, resumed)
@@ -535,7 +530,7 @@ class VpnScreenUiTest {
             ),
         )
         compose.onNodeWithTag("vpn_tailscale_signed_out").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Tailscale is signed out. Sign in from Settings to add Tailscale routes.").assertExists()
+        compose.onNodeWithText("Tailscale sign-in required.").assertExists()
         compose.onNodeWithTag("vpn_route_notice").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("This route is still used by Work (default). Change those profiles first.").assertExists()
     }

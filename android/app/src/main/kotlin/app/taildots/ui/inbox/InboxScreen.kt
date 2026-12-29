@@ -27,14 +27,17 @@ import app.taildots.core.InboxItem
 import app.taildots.presentation.inbox.InboxSegment
 import app.taildots.presentation.inbox.InboxUiState
 import app.taildots.ui.Formatting
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.Hairline
+import app.taildots.ui.components.IconPillButton
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.LoadingState
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
 import app.taildots.ui.components.PillToggle
+import app.taildots.ui.components.QuietCard
 import app.taildots.ui.components.SectionLabel
 import app.taildots.ui.theme.LocalTaildotsColors
 import app.taildots.ui.theme.TaildotsStyles
@@ -60,18 +63,18 @@ fun InboxScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                SectionLabel("Received and sent")
-                Spacer(Modifier.height(4.dp))
-                Text(text = "Inbox", style = TaildotsStyles.title, color = colors.text)
-            }
-            PillButton(
-                text = if (state.refreshing) "Refresh…" else "Refresh",
+            DotMatrixTitle(
+                text = "Inbox",
+                modifier = Modifier.weight(1f),
+            )
+            IconPillButton(
+                icon = R.drawable.ic_refresh,
+                contentDescription = if (state.refreshing) "Refreshing inbox" else "Refresh inbox",
                 onClick = onRefresh,
                 enabled = !state.refreshing,
-                icon = R.drawable.ic_refresh,
                 testTag = "inbox_refresh",
             )
         }
@@ -96,12 +99,14 @@ fun InboxScreen(
                 testTag = "inbox_segment_sent",
             )
         }
-        Spacer(Modifier.height(12.dp))
-        InfoBanner(
-            message = "Items expire after 30 days and are removed automatically.",
-            testTag = "inbox_expiry_notice",
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Items expire after 30 days.",
+            style = TaildotsStyles.meta,
+            color = colors.muted,
+            modifier = Modifier.testTag("inbox_expiry_notice"),
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (state.message != null) {
             InfoBanner(message = state.message, testTag = "inbox_message")
@@ -145,16 +150,20 @@ fun InboxScreen(
                     )
                 }
             } else {
-                visible.forEach { item ->
-                    InboxRow(
-                        item = item,
-                        busy = item.id in state.busyIds,
-                        onCopy = { onCopyText(item) },
-                        onOpen = { onOpenItem(item) },
-                        onShare = { onShareItem(item) },
-                        onDelete = { onDeleteItem(item) },
-                    )
-                    Hairline()
+                QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    visible.forEachIndexed { index, item ->
+                        InboxRow(
+                            item = item,
+                            busy = item.id in state.busyIds,
+                            onCopy = { onCopyText(item) },
+                            onOpen = { onOpenItem(item) },
+                            onShare = { onShareItem(item) },
+                            onDelete = { onDeleteItem(item) },
+                        )
+                        if (index < visible.lastIndex) {
+                            Hairline(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
                 }
             }
         }
@@ -177,7 +186,7 @@ private fun InboxRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("inbox_item_${item.id}")
-            .padding(vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(

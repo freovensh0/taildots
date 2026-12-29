@@ -23,6 +23,7 @@ import app.taildots.R
 import app.taildots.core.ConnectionState
 import app.taildots.presentation.settings.SettingsUiState
 import app.taildots.ui.Formatting
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.GrantBadges
@@ -62,9 +63,7 @@ fun SettingsScreen(
             .fillMaxWidth()
             .testTag("settings_screen"),
     ) {
-        SectionLabel("Preferences")
-        Spacer(Modifier.height(4.dp))
-        Text(text = "Settings", style = TaildotsStyles.title, color = colors.text)
+        DotMatrixTitle(text = "Settings")
         Spacer(Modifier.height(16.dp))
 
         if (state.message != null) {
@@ -93,12 +92,6 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
             testTag = "settings_service_toggle",
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "When on, taildots keeps the tailnet connection alive and listens for incoming items. When off, the connection only runs while the app is open in the foreground.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(12.dp))
         val status = state.status
         KeyValueRow(
@@ -126,12 +119,6 @@ fun SettingsScreen(
         Hairline()
         Spacer(Modifier.height(24.dp))
         SectionLabel("Auth key")
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Paste an auth key to sign this device in or reconnect after a key change.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(8.dp))
         QuietTextField(
             value = state.authKey,
@@ -163,12 +150,6 @@ fun SettingsScreen(
             error = state.deviceNameError,
             testTag = "settings_device_name",
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "1–63 letters, digits or hyphens. No leading or trailing hyphen.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(8.dp))
         PillButton(
             text = if (state.renaming) "Saving…" else "Save name",
@@ -187,12 +168,6 @@ fun SettingsScreen(
             StatusDot(color = colors.text, label = "Permission granted")
         } else {
             StatusDot(color = colors.signal, label = "Permission needed")
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Android needs notification permission before taildots can alert you. Messages and clipboard text are never shown in notifications.",
-                style = TaildotsStyles.bodySmall,
-                color = colors.muted,
-            )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(
@@ -216,12 +191,7 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
             testTag = "settings_notifications_toggle",
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Notifies about new inbox items, pairing requests and clipboard text received in the background. Notifications show only the sender and item kind or file name.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
+
 
         Spacer(Modifier.height(24.dp))
         Hairline()
@@ -238,7 +208,7 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(8.dp))
         InfoBanner(
-            message = "Clipboard sync only works while taildots is open and focused in the foreground. It never syncs automatically in the background.",
+            message = "Foreground only.",
             testTag = "settings_clipboard_note",
         )
         Spacer(Modifier.height(12.dp))
@@ -360,12 +330,6 @@ fun SettingsScreen(
         KeyValueRow(
             label = "Core version",
             value = status?.version?.takeIf { it.isNotBlank() } ?: "—",
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "taildots connects your own devices directly over a tailnet. No analytics, crash reporting, telemetry or update checks.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
         )
         Spacer(Modifier.height(28.dp))
     }

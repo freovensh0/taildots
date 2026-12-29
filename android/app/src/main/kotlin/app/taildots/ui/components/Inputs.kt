@@ -33,6 +33,7 @@ fun QuietTextField(
     maxLines: Int = if (singleLine) 1 else 6,
     error: String? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    bordered: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     testTag: String? = null,
@@ -62,9 +63,16 @@ fun QuietTextField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .background(if (enabled) colors.field else colors.raised, shape)
-                        .border(1.dp, borderColor, shape)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .then(
+                            if (bordered) {
+                                Modifier
+                                    .background(if (enabled) colors.field else colors.raised, shape)
+                                    .border(1.dp, borderColor, shape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = if (bordered) 16.dp else 0.dp, vertical = 12.dp),
                 ) {
                     if (value.isEmpty()) {
                         Text(

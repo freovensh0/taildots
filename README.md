@@ -49,7 +49,7 @@ then send from the Send tab or the Android share sheet. The Terminal tab opens a
 a paired shell-granted Linux device and lists incoming shell approvals; approving a paired
 device remembers it until its shell access is revoked.
 
-The VPN page opens from the centered **VPN** button on the Devices screen once signed in.
+The VPN page opens from the **VPN** pill button in the status card on the Devices screen once signed in.
 Its Routes section adds **Tailnet** and **Tailscale exit node** routes through the existing
 signed-in embedded node without a second login, plus **WireGuard** (single-peer full-tunnel
 `.conf` file or paste), **OpenVPN** (inline-certificate client `.ovpn` with login), 

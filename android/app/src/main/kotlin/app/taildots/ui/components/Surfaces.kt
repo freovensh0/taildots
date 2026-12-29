@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,17 +36,27 @@ import app.taildots.ui.theme.TaildotsStyles
 @Composable
 fun ScreenHeader(
     title: String,
-    meta: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    DotMatrixTitle(text = title, modifier = modifier.fillMaxWidth())
+}
+
+@Composable
+fun QuietCard(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val colors = LocalTaildotsColors.current
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (meta != null) {
-            Text(text = meta.uppercase(), style = TaildotsStyles.label, color = colors.muted)
-            Spacer(Modifier.height(4.dp))
-        }
-        Text(text = title, style = TaildotsStyles.title, color = colors.text)
-    }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.panel, shape)
+            .border(1.dp, colors.line, shape)
+            .padding(contentPadding),
+        content = content,
+    )
 }
 
 @Composable

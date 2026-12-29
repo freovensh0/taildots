@@ -24,11 +24,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -54,6 +59,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.taildots.R
 import app.taildots.core.ConnectionState
 import app.taildots.data.repository.TailnetRepository
 import app.taildots.platform.DeepLinkBus
@@ -88,14 +94,15 @@ import org.koin.compose.viewmodel.koinViewModel
 private data class RootTab(
     val route: String,
     val label: String,
+    val icon: Int,
 )
 
 private val rootTabs = listOf(
-    RootTab(NavRoutes.DEVICES, "Devices"),
-    RootTab(NavRoutes.SEND, "Send"),
-    RootTab(NavRoutes.INBOX, "Inbox"),
-    RootTab(NavRoutes.TERMINAL, "Terminal"),
-    RootTab(NavRoutes.SETTINGS, "Settings"),
+    RootTab(NavRoutes.DEVICES, "Devices", R.drawable.ic_devices),
+    RootTab(NavRoutes.SEND, "Send", R.drawable.ic_send),
+    RootTab(NavRoutes.INBOX, "Inbox", R.drawable.ic_inbox),
+    RootTab(NavRoutes.TERMINAL, "Terminal", R.drawable.ic_terminal),
+    RootTab(NavRoutes.SETTINGS, "Settings", R.drawable.ic_settings),
 )
 
 @Composable
@@ -548,24 +555,50 @@ fun MainShell() {
         }
 
         if (!isDetail) {
-            Hairline()
+            BottomPillBar(
+                currentRoute = currentRoute,
+                onSelect = { tab -> navigateTab(tab.route) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomPillBar(
+    currentRoute: String,
+    onSelect: (RootTab) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val barShape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 360.dp),
+            shape = barShape,
+            color = colors.panel,
+            contentColor = colors.text,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.line),
+        ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.canvas)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                    .padding(6.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 rootTabs.forEach { tab ->
                     val selected = currentRoute == tab.route
-                    RootTabPill(
-                        label = tab.label,
+                    RootTabItem(
+                        tab = tab,
                         selected = selected,
-                        onClick = { navigateTab(tab.route) },
-                        testTag = "tab_${tab.route}",
-                        modifier = Modifier.weight(1f),
+                        onClick = { onSelect(tab) },
                     )
                 }
             }
@@ -574,38 +607,62 @@ fun MainShell() {
 }
 
 @Composable
-private fun RootTabPill(
-    label: String,
+private fun RootTabItem(
+    tab: RootTab,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier,
 ) {
     val colors = LocalTaildotsColors.current
     val shape = RoundedCornerShape(50)
     val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .testTag(testTag)
-            .heightIn(min = 44.dp)
-            .clip(shape)
-            .background(if (selected) colors.buttonActive else colors.buttonBase)
-            .selectable(
-                selected = selected,
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick,
-            )
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = TaildotsStyles.button,
-            color = if (selected) colors.buttonActiveInk else colors.buttonInk,
-            maxLines = 1,
+    val tagged = Modifier
+        .testTag("tab_${tab.route}")
+        .selectable(
+            selected = selected,
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Tab,
+            onClick = onClick,
         )
+    if (selected) {
+        Row(
+            modifier = tagged
+                .heightIn(min = 44.dp)
+                .clip(shape)
+                .background(colors.buttonActive)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painter = painterResource(tab.icon),
+                contentDescription = null,
+                tint = colors.buttonActiveInk,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = tab.label,
+                style = TaildotsStyles.button,
+                color = colors.buttonActiveInk,
+                maxLines = 1,
+            )
+        }
+    } else {
+        Box(
+            modifier = tagged
+                .heightIn(min = 44.dp)
+                .widthIn(min = 44.dp)
+                .clip(shape)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(tab.icon),
+                contentDescription = tab.label,
+                tint = colors.muted,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

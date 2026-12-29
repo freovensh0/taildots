@@ -197,7 +197,6 @@ class ScreenUiTest {
         compose.onNodeWithTag("onboarding_device_name").assertIsNotEnabled()
         compose.onNodeWithTag("onboarding_browser_login").assertIsNotEnabled()
         compose.onNodeWithTag("onboarding_key_login").assertIsNotEnabled()
-        compose.onNodeWithText("Finish sign-in in your browser. This screen updates automatically.").assertIsDisplayed()
 
         compose.onNodeWithText("Retry").performScrollTo().performClick()
         assertEquals(1, retryKey)
@@ -241,9 +240,6 @@ class ScreenUiTest {
         )
         compose.onNodeWithText("NOTIFICATIONS ALLOWED").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("onboarding_notifications").assertDoesNotExist()
-        compose.onNodeWithText("No analytics, crash reporting or update checks are included.", substring = true)
-            .performScrollTo()
-            .assertIsDisplayed()
     }
 
     private fun devicesState(
@@ -629,7 +625,6 @@ class ScreenUiTest {
         assertEquals(1, pickFile)
         assertEquals(1, clearAttachment)
         compose.onNodeWithText("Send file").assertExists()
-        compose.onNodeWithText("Will send to 1 device.").assertExists()
     }
 
     @Test

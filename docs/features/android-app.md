@@ -40,25 +40,36 @@ module, desktop Compose, iOS, and any telemetry or update checks.
   completes; auth key can be pasted in Settings/onboarding. Device name is editable.
 - Android backup disabled (`allowBackup=false`); no analytics, crash reporting or update
   checks.
-- Screens: bottom pill navigation tabs **Devices**, **Send**, **Inbox**, **Settings**.
+- Screens: a floating pill bottom bar with tabs **Devices**, **Send**, **Inbox**,
+  **Terminal**, **Settings** (Terminal added by `android-terminal`). The bar is centered,
+  compact (wrap-content, not full width), has a hairline border and only the selected
+  tab shows icon and label inside an inverted active pill; the other tabs show their icon
+  only, each with a 44 pt target. There is no center VPN button in the bar.
+  - Every page and surface header uses the large dot-matrix display font as its title
+    (Devices, Send, Inbox, Terminal, Settings, VPN, Device detail, Apps); no small meta
+    label sits above a page title.
   - Onboarding/login: intro, login button, auth key input, device name, notification
-    permission explanation.
-  - Devices: connection header with one dot-matrix display moment showing state/count,
-    paired devices with online state and grant badges, unpaired tailnet peers with Pair
+    permission button.
+  - Devices: dot-matrix title with a circular refresh icon button, status card with the
+    dot-matrix state/count and the **VPN** pill beside it, paired devices in a card list
+    with online state and grant badges, unpaired tailnet peers in a card list with a Pair
     action, incoming approval dialog with grant toggles (send on, clipboard off, shell
     off), pair pending/denied/timeout states, rename/unpair/grants actions.
-  - Send: text composer, image/file picker via SAF, multi-select paired send-granted
-    targets, send button, per-target progress and outbox cancel/retry; share target
-    `ACTION_SEND` for text/images/files opens this tab prefilled.
+  - Send: composer card with text field and inline image/file icon buttons plus the
+    primary Send pill, multi-select paired send-granted targets as a card list, per-target
+    progress and outbox cancel/retry; share target `ACTION_SEND` for text/images/files
+    opens this tab prefilled.
   - Inbox: Received and Sent segments, text copy action, file open/share/delete actions,
     expiry notice, empty/loading/error states.
   - Settings: connection toggle, device name, notification toggle, clipboard master and
     per-device auto-sync toggles, paired device management, about/version.
 - Visual system: quiet-instrument-ui tokens in system light and dark themes: opaque
   monochrome surfaces, flat solid pill buttons with inverted active states, hairline
-  dividers, 8/4 pt grid, 44 pt targets, inline SVG icons, one dot-matrix display moment,
-  brand name shown at most once per screen, no gradients/shadows, fluid motion with
-  reduced-motion fallback, real empty/loading/error/disabled states.
+  dividers and cards, 8/4 pt grid, 44 pt targets, inline SVG icons, large dot-matrix page
+  titles, brand name shown at most once per screen, no gradients/shadows, fluid motion
+  with reduced-motion fallback, real empty/loading/error/disabled states. Explanatory
+  helper paragraphs under buttons, toggles and headings are not shown; only functional
+  status text, validation errors, confirmations and required privacy notices remain.
 - System back: Navigation Compose plus BackHandler so back pops tabs/screens to root and
   exits only from root (akici rule).
 
@@ -117,5 +128,5 @@ module, desktop Compose, iOS, and any telemetry or update checks.
       receive text/image/file with Linux, share-sheet send, notifications, foreground
       clipboard sync, rotation and back navigation.
 - [ ] Dark and light themes render without clipping or contrast issues and show the
-      single dot-matrix moment and opaque pill controls per quiet-instrument-ui.
+      dot-matrix page titles and opaque pill controls per quiet-instrument-ui.
 - [x] `./scripts/test.sh` and `./scripts/build.sh` pass.

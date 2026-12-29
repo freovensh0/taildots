@@ -1,10 +1,10 @@
 package app.taildots.ui.devices
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,6 +18,7 @@ import app.taildots.R
 import app.taildots.core.Device
 import app.taildots.presentation.devices.DevicesUiState
 import app.taildots.ui.Formatting
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.GrantBadges
 import app.taildots.ui.components.Hairline
@@ -25,6 +26,7 @@ import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
 import app.taildots.ui.components.PillToggle
+import app.taildots.ui.components.QuietCard
 import app.taildots.ui.components.QuietDialog
 import app.taildots.ui.components.SectionLabel
 import app.taildots.ui.components.StatusDot
@@ -51,6 +53,7 @@ fun DeviceDetailContent(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PillButton(
                 text = "Back",
@@ -61,22 +64,10 @@ fun DeviceDetailContent(
         }
         Spacer(Modifier.height(20.dp))
         if (device == null) {
-            Text(text = "Device unavailable", style = TaildotsStyles.title, color = colors.text)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "This device is no longer paired or visible on the tailnet.",
-                style = TaildotsStyles.body,
-                color = colors.muted,
-            )
+            DotMatrixTitle(text = "Device unavailable")
             return@Column
         }
-        SectionLabel("Paired device")
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = Formatting.peerDisplay(device.name),
-            style = TaildotsStyles.title,
-            color = colors.text,
-        )
+        DotMatrixTitle(text = Formatting.peerDisplay(device.name))
         Spacer(Modifier.height(12.dp))
         StatusDot(
             color = if (device.online) colors.text else colors.muted,
@@ -105,12 +96,6 @@ fun DeviceDetailContent(
 
         SectionLabel("Grants")
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Choose what this device may do with you. Changes take effect immediately.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(12.dp))
         PillToggle(
             label = "Send to me",
             checked = device.grants.send,
@@ -142,12 +127,6 @@ fun DeviceDetailContent(
         Hairline()
         Spacer(Modifier.height(24.dp))
         SectionLabel("Danger zone")
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Unpairing removes the shared grants and stops sends in both directions until you pair again.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(
@@ -181,7 +160,7 @@ fun DeviceDetailContent(
             },
         ) {
             Text(
-                text = "This device will lose its grants. You can pair again later while both devices are online.",
+                text = "This device will lose its grants.",
                 style = TaildotsStyles.bodySmall,
                 color = colors.muted,
             )

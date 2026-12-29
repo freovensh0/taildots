@@ -15,8 +15,8 @@ pause/resume, Always-on/lockdown awareness, live configuration reload with rollb
 fail-closed block-all mode that keeps apps offline instead of leaking traffic when the
 saved settings or effective configuration cannot be used.
 
-The first delivery exposes a new VPN page reached from a centered **VPN** button on the
-existing Devices screen. It contains connection controls, profile management and a route
+The first delivery exposes a new VPN page reached from the **VPN** pill button in the
+Devices status card on the existing Devices screen. It contains connection controls, profile management and a route
 summary. Engine work and the fail-closed block-all path are complete in this feature;
 Tailscale routes arrive in `tailscale-routes`, own WireGuard/OpenVPN/Shadowsocks/SOCKS5
 routes in `own-vpn-proxies`, and app assignments in `per-app-routing`.
@@ -112,22 +112,24 @@ Out of scope:
   re-enter block-all as appropriate. Another VPN taking the slot revokes taildots; the
   service tears down cleanly and the page shows the system disconnect reason. OS VPN
   settings are never changed by the app.
-- Navigation and visual system: add a centered pill **VPN** button on the existing
-  Devices screen and a detail route opened from it. No bottom tab or Home tab is added.
-  The VPN page uses existing quiet-instrument-ui tokens, opaque surfaces, pill buttons,
-  one dot-matrix status moment, hairline separators, 44 pt targets, real empty/loading/
-  error/paused/blocked states and the existing back policy (back from the VPN flow pops to
-  Devices; root exits only from Devices). The page is available to all users; engine
-  features that need a route show their real empty state until those routes exist.
+- Navigation and visual system: add a **VPN** pill button in the Devices status card
+  on the existing Devices screen and a detail route opened from it. No bottom tab or
+  Home tab is added, and the bottom bar has no center VPN button. The VPN page uses a
+  dot-matrix **VPN** title, existing quiet-instrument-ui tokens, opaque surfaces, pill
+  buttons, a dot-matrix status block, hairline separators, 44 pt targets, real
+  empty/loading/error/paused/blocked states and the existing back policy (back from the
+  VPN flow pops to Devices; root exits only from Devices). The page is available to all
+  users; engine features that need a route show their real empty state until those routes
+  exist.
 
 ## Surfaces, flows and states
 
-- Devices entry: centered **VPN** pill button on `DevicesScreen` below the existing
-  status display, opening the VPN page via the existing Navigation Compose host. Bottom
-  navigation is hidden while in the VPN flow as for Device detail; Back returns to
-  Devices.
+- Devices entry: **VPN** pill button inside the `DevicesScreen` status card beside the
+  existing status display, opening the VPN page via the existing Navigation Compose host.
+  Bottom navigation is hidden while in the VPN flow as for Device detail; Back returns
+  to Devices.
 - VPN page foundation:
-  - Header with Back and title **VPN**.
+  - Header with Back pill and dot-matrix title **VPN**.
   - Status block with one dot-matrix moment and text for states: **Off**, **Connecting**,
     **On**, **Paused**, **Blocked**, **Error**, plus Always-on and lockdown indicators
     when Android reports them.

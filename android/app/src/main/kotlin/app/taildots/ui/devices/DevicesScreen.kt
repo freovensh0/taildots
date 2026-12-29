@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.taildots.R
 import app.taildots.core.ConnectionState
@@ -36,15 +37,18 @@ import app.taildots.core.IncomingPairRequest
 import app.taildots.presentation.devices.DevicesUiState
 import app.taildots.ui.Formatting
 import app.taildots.ui.components.DotMatrixDisplay
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.GrantBadges
 import app.taildots.ui.components.Hairline
+import app.taildots.ui.components.IconPillButton
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.LoadingState
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
 import app.taildots.ui.components.PillToggle
+import app.taildots.ui.components.QuietCard
 import app.taildots.ui.components.QuietDialog
 import app.taildots.ui.components.QuietTextField
 import app.taildots.ui.components.SectionLabel
@@ -94,45 +98,43 @@ fun DevicesScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                SectionLabel("Tailnet")
-                Spacer(Modifier.height(4.dp))
-                Text(text = "Devices", style = TaildotsStyles.title, color = colors.text)
-            }
-            PillButton(
-                text = if (state.refreshing) "Refresh…" else "Refresh",
+            DotMatrixTitle(
+                text = "Devices",
+                modifier = Modifier.weight(1f),
+            )
+            IconPillButton(
+                icon = R.drawable.ic_refresh,
+                contentDescription = if (state.refreshing) "Refreshing devices" else "Refresh devices",
                 onClick = onRefresh,
                 enabled = !state.refreshing,
-                icon = R.drawable.ic_refresh,
                 testTag = "devices_refresh",
             )
         }
         Spacer(Modifier.height(16.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.panel, RoundedCornerShape(8.dp))
-                .border(1.dp, colors.line, RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            DotMatrixDisplay(
-                lines = statusLines,
-                contentDescription = "Tailnet status $stateLabel, $pairedCount paired, $onlineCount online",
-                modifier = Modifier.testTag("devices_dot_matrix"),
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            PillButton(
-                text = "VPN",
-                onClick = onOpenVpn,
-                testTag = "devices_vpn",
-            )
+        QuietCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                DotMatrixDisplay(
+                    lines = statusLines,
+                    contentDescription = "Tailnet status $stateLabel, $pairedCount paired, $onlineCount online",
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("devices_dot_matrix"),
+                )
+                PillButton(
+                    text = "VPN",
+                    onClick = onOpenVpn,
+                    icon = R.drawable.ic_vpn,
+                    style = PillStyle.Active,
+                    testTag = "devices_vpn",
+                )
+            }
         }
         Spacer(Modifier.height(16.dp))
 
@@ -188,33 +190,32 @@ fun DevicesScreen(
         } else {
             val selfDevice = state.devices.firstOrNull { it.self }
             if (selfDevice != null || status?.deviceName != null) {
-                SectionLabel("This device")
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                QuietCard(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Text(
                             text = selfDevice?.name?.ifBlank { null }
                                 ?: status?.deviceName.orEmpty(),
                             style = TaildotsStyles.body,
                             color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            text = "Editable name",
-                            style = TaildotsStyles.bodySmall,
-                            color = colors.muted,
+                        PillButton(
+                            text = "Rename",
+                            onClick = onOpenRename,
+                            modifier = Modifier.padding(0.dp),
+                            testTag = "device_rename_open",
                         )
                     }
-                    PillButton(
-                        text = "Rename",
-                        onClick = onOpenRename,
-                        testTag = "device_rename_open",
-                    )
                 }
                 Spacer(Modifier.height(16.dp))
-                Hairline()
             }
 
             if (state.dismissedActiveRequests.isNotEmpty()) {
@@ -251,64 +252,73 @@ fun DevicesScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
             SectionLabel("Paired devices")
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
             if (state.pairedDevices.isEmpty()) {
-                EmptyState(
-                    title = "No paired devices yet",
-                    body = "Pair another taildots device that is online on the same tailnet. Pairing needs the peer online.",
-                    testTag = "paired_empty",
-                )
-            } else {
-                state.pairedDevices.forEach { device ->
-                    PairedDeviceRow(
-                        device = device,
-                        onOpen = { onOpenDevice(device.nodeId) },
+                QuietCard {
+                    EmptyState(
+                        title = "No paired devices yet",
+                        body = "Pair another taildots device that is online on the same tailnet.",
+                        testTag = "paired_empty",
                     )
-                    Hairline()
+                }
+            } else {
+                QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    state.pairedDevices.forEachIndexed { index, device ->
+                        PairedDeviceRow(
+                            device = device,
+                            onOpen = { onOpenDevice(device.nodeId) },
+                        )
+                        if (index < state.pairedDevices.lastIndex) {
+                            Hairline(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
             SectionLabel("Online peers")
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
             if (state.unpairedPeers.isEmpty()) {
-                EmptyState(
-                    title = "No online peers found",
-                    body = "Make sure the other device is running taildots on the same tailnet, then refresh.",
-                    testTag = "peers_empty",
-                )
+                QuietCard {
+                    EmptyState(
+                        title = "No online peers found",
+                        body = "Make sure the other device is running taildots on the same tailnet, then refresh.",
+                        testTag = "peers_empty",
+                    )
+                }
             } else {
-                state.unpairedPeers.forEach { device ->
-                    val isPairing = state.pairingTargetId == device.nodeId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    state.unpairedPeers.forEachIndexed { index, device ->
+                        val isPairing = state.pairingTargetId == device.nodeId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             Text(
                                 text = Formatting.peerDisplay(device.name),
                                 style = TaildotsStyles.body,
                                 color = colors.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = "Online · not paired",
-                                style = TaildotsStyles.bodySmall,
-                                color = colors.muted,
+                            PillButton(
+                                text = if (isPairing) "Pairing…" else "Pair",
+                                onClick = { onPair(device.nodeId) },
+                                enabled = !state.pairPending && !isPairing,
+                                style = if (isPairing) PillStyle.Idle else PillStyle.Active,
+                                testTag = "pair_${device.nodeId}",
                             )
                         }
-                        PillButton(
-                            text = if (isPairing) "Pairing…" else "Pair",
-                            onClick = { onPair(device.nodeId) },
-                            enabled = !state.pairPending && !isPairing,
-                            style = if (isPairing) PillStyle.Idle else PillStyle.Active,
-                            testTag = "pair_${device.nodeId}",
-                        )
+                        if (index < state.unpairedPeers.lastIndex) {
+                            Hairline(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
                     }
-                    Hairline()
                 }
             }
         }
@@ -337,12 +347,6 @@ fun DevicesScreen(
                 error = state.renameError,
                 testTag = "device_rename_field",
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "1–63 letters, digits or hyphens.",
-                style = TaildotsStyles.bodySmall,
-                color = colors.muted,
-            )
         }
     }
 
@@ -370,10 +374,9 @@ private fun PairedDeviceRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("device_row_${device.nodeId}")
-            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onOpen)
             .heightIn(min = 56.dp)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SmallDot(if (device.online) colors.text else colors.muted)
@@ -441,13 +444,7 @@ private fun IncomingPairDialog(
             style = TaildotsStyles.heading,
             color = colors.text,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "This device wants to pair with you. Choose what it is allowed to do.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-            modifier = Modifier.padding(bottom = 16.dp),
-        )
+        Spacer(Modifier.height(16.dp))
         PillToggle(
             label = "Send to me",
             checked = send,
@@ -473,12 +470,6 @@ private fun IncomingPairDialog(
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
             testTag = "grant_shell_toggle",
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "Send lets this device deliver items to your inbox. Clipboard and shell stay off unless you turn them on.",
-            style = TaildotsStyles.meta,
-            color = colors.muted,
         )
     }
 }

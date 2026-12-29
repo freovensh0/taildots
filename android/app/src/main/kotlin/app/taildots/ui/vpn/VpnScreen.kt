@@ -49,6 +49,7 @@ import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.ROUTE_KIND_WIREGUARD
 import app.taildots.ui.components.DotMatrixDisplay
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.Hairline
@@ -58,6 +59,7 @@ import app.taildots.ui.components.LoadingState
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
 import app.taildots.ui.components.PillToggle
+import app.taildots.ui.components.QuietCard
 import app.taildots.ui.components.QuietDialog
 import app.taildots.ui.components.QuietTextField
 import app.taildots.ui.components.SectionLabel
@@ -254,7 +256,7 @@ fun VpnScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PillButton(
                 text = "Back",
@@ -262,7 +264,10 @@ fun VpnScreen(
                 icon = R.drawable.ic_back,
                 testTag = "vpn_back",
             )
-            Text(text = "VPN", style = TaildotsStyles.title, color = colors.text)
+            DotMatrixTitle(
+                text = "VPN",
+                modifier = Modifier.weight(1f),
+            )
         }
         Spacer(Modifier.height(20.dp))
 
@@ -275,13 +280,7 @@ fun VpnScreen(
         val statusLine = statusLine(state)
         SectionLabel("Status")
         Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.panel, RoundedCornerShape(8.dp))
-                .border(1.dp, colors.line, RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
+        QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
             Column {
                 DotMatrixDisplay(
                     lines = listOf(statusLabel),
@@ -435,12 +434,6 @@ fun VpnScreen(
                 error = state.createError,
                 testTag = "vpn_profile_create_field",
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "1-24 characters. Profile names are unique.",
-                style = TaildotsStyles.bodySmall,
-                color = LocalTaildotsColors.current.muted,
-            )
         }
     }
 
@@ -469,12 +462,6 @@ fun VpnScreen(
                 placeholder = "Profile name",
                 error = state.renameError,
                 testTag = "vpn_profile_rename_field",
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "1-24 characters. Profile names are unique.",
-                style = TaildotsStyles.bodySmall,
-                color = LocalTaildotsColors.current.muted,
             )
         }
     }
@@ -683,15 +670,6 @@ private fun ConnectionControls(
                 color = colors.muted,
                 modifier = Modifier.testTag("vpn_pause_remaining"),
             )
-            if (state.pauseApprox) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Android may wake the VPN slightly after this time.",
-                    style = TaildotsStyles.bodySmall,
-                    color = colors.muted,
-                    modifier = Modifier.testTag("vpn_pause_approx"),
-                )
-            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(
@@ -708,15 +686,6 @@ private fun ConnectionControls(
                 )
             }
         }
-    }
-    if (state.lockdown && state.phase == VpnPhase.Paused) {
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Block connections without VPN is on. Apps may stay offline while paused.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-            modifier = Modifier.testTag("vpn_lockdown_pause_note"),
-        )
     }
 }
 
@@ -852,9 +821,9 @@ private fun RoutesSection(
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (state.tailscaleError != null) {
-                "Tailscale status is unavailable. Try again."
+                "Tailscale status is unavailable."
             } else {
-                "Tailscale is signed out. Sign in from Settings to add Tailscale routes."
+                "Tailscale sign-in required."
             },
             style = TaildotsStyles.bodySmall,
             color = colors.muted,
@@ -997,9 +966,9 @@ private fun RouteChooserDialog(
         if (!signedIn) {
             Text(
                 text = if (statusUnavailable) {
-                    "Tailscale status is unavailable. Try again from Settings or the VPN page."
+                    "Tailscale status is unavailable."
                 } else {
-                    "Tailscale is signed out. Sign in from Settings to add Tailscale routes."
+                    "Sign in to Tailscale in Settings to use these routes."
                 },
                 style = TaildotsStyles.bodySmall,
                 color = colors.muted,
@@ -1052,12 +1021,6 @@ private fun RouteChooserDialog(
                 testTag = "vpn_route_type_socks5",
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Tailnet types need Tailscale. Others use your own server details.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
     }
 }
 
@@ -1094,12 +1057,6 @@ private fun TailnetDialog(
             placeholder = "Route name",
             error = error,
             testTag = "vpn_tailnet_name_field",
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "1-24 characters. Route names are unique. No endpoint or secret is needed.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
         )
     }
 }
@@ -1280,12 +1237,6 @@ private fun ExitRouteDialog(
             error = state.exitRouteNameError,
             testTag = "vpn_exit_route_name_field",
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "1-24 characters. Route names are unique.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
     }
 }
 
@@ -1324,12 +1275,6 @@ private fun WireGuardDialog(
             error = state.wgNameError,
             testTag = "vpn_wireguard_name_field",
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "1-24 characters. Route names are unique. Prefilled from the file name when available.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(
@@ -1340,12 +1285,7 @@ private fun WireGuardDialog(
             )
         }
         Spacer(Modifier.height(12.dp))
-        Text(
-            text = "Or paste the config",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(6.dp))
+
         QuietTextField(
             value = state.wgConfig,
             onValueChange = onConfigChange,
@@ -1400,12 +1340,6 @@ private fun OpenVpnDialog(
             error = state.ovpnNameError,
             testTag = "vpn_openvpn_name_field",
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "1-24 characters. Route names are unique.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(
@@ -1416,12 +1350,7 @@ private fun OpenVpnDialog(
             )
         }
         Spacer(Modifier.height(12.dp))
-        Text(
-            text = "Or paste the profile",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(6.dp))
+
         QuietTextField(
             value = state.ovpnConfig,
             onValueChange = onConfigChange,
@@ -1509,12 +1438,6 @@ private fun ShadowsocksDialog(
             placeholder = "Route name",
             error = state.ssNameError,
             testTag = "vpn_shadowsocks_name_field",
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "1-24 characters. Route names are unique. Prefilled from the link when present.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
         )
         Spacer(Modifier.height(12.dp))
         if (state.ssModeLink) {
@@ -1664,12 +1587,6 @@ private fun Socks5Dialog(
             error = state.socksNameError,
             testTag = "vpn_socks5_name_field",
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "1-24 characters. Route names are unique.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
         Spacer(Modifier.height(12.dp))
         Text(text = "Companion app", style = TaildotsStyles.label, color = colors.muted)
         Spacer(Modifier.height(4.dp))
@@ -1744,13 +1661,6 @@ private fun Socks5Dialog(
             checked = state.socksAllowUdp,
             onCheckedChange = onAllowUdpChange,
             testTag = "vpn_socks5_udp_toggle",
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "The app stays outside the VPN and must keep its local proxy running.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-            modifier = Modifier.testTag("vpn_socks5_helper"),
         )
         if (state.socksError != null) {
             Spacer(Modifier.height(8.dp))
@@ -1884,11 +1794,6 @@ private fun PausePickerDialog(
             PillButton(text = "Cancel", onClick = onDismiss, testTag = "vpn_pause_cancel")
         },
     ) {
-        Text(
-            text = "Pause stops the VPN until the timer ends or you resume manually.",
-            style = TaildotsStyles.bodySmall,
-            color = LocalTaildotsColors.current.muted,
-        )
         Spacer(Modifier.height(16.dp))
         PillButton(
             text = "5 minutes",
@@ -2123,10 +2028,8 @@ private fun AppsSelectorModal(
                         icon = R.drawable.ic_back,
                         testTag = "vpn_apps_back",
                     )
-                    Text(
+                    DotMatrixTitle(
                         text = "Apps",
-                        style = TaildotsStyles.title,
-                        color = colors.text,
                         modifier = Modifier.weight(1f),
                     )
                     if (!state.appsLoading && state.appsError == null && state.appsRows.any { it.installed }) {

@@ -18,8 +18,9 @@ port forwarding. Android terminal works only while the app is open in the foregr
 
 ## Technical decisions
 
-- Add a fifth bottom pill tab **Terminal** after Devices, Send, Inbox, Settings; follows
-  quiet-instrument-ui tokens and akici-uygulama patterns already used by the app.
+- Add a fifth tab **Terminal** after Devices, Send, Inbox, Settings in the floating pill
+  bottom bar; follows quiet-instrument-ui tokens and akici-uygulama patterns already used
+  by the app, with a dot-matrix **Terminal** page title and icon-only inactive tab.
 - Terminal tab shows paired devices with the shell grant; selecting a device requests a
   PTY session with the current terminal grid size, shows waiting-for-approval state, and
   attaches when approved.

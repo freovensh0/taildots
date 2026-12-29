@@ -46,19 +46,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.taildots.R
 import app.taildots.core.IncomingShellApproval
 import app.taildots.presentation.terminal.TerminalKey
 import app.taildots.presentation.terminal.TerminalLine
 import app.taildots.presentation.terminal.TerminalStyle
 import app.taildots.presentation.terminal.TerminalUiState
 import app.taildots.ui.Formatting
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.Hairline
+import app.taildots.ui.components.IconPillButton
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.LoadingState
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
+import app.taildots.ui.components.QuietCard
 import app.taildots.ui.components.QuietDialog
 import app.taildots.ui.components.SectionLabel
 import app.taildots.ui.components.StatusDot
@@ -208,11 +212,6 @@ fun TerminalScreen(
                     color = colors.text,
                     modifier = Modifier.testTag("shell_approval_detail"),
                 )
-                Text(
-                    text = "Approving remembers this device until its shell grant is turned off or it is unpaired.",
-                    style = TaildotsStyles.bodySmall,
-                    color = colors.muted,
-                )
             }
         }
     }
@@ -238,14 +237,18 @@ private fun TerminalHome(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 18.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                SectionLabel("Remote")
-                Spacer(Modifier.height(4.dp))
-                Text(text = "Terminal", style = TaildotsStyles.title, color = colors.text)
-            }
-            PillButton(
-                text = if (state.refreshing) "Refreshing…" else "Refresh",
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            DotMatrixTitle(
+                text = "Terminal",
+                modifier = Modifier.weight(1f),
+            )
+            IconPillButton(
+                icon = R.drawable.ic_refresh,
+                contentDescription = if (state.refreshing) "Refreshing terminal" else "Refresh terminal",
                 onClick = onRefresh,
                 enabled = !state.refreshing,
                 testTag = "terminal_refresh",
@@ -291,12 +294,6 @@ private fun TerminalHome(
         }
         SectionLabel("Open shell")
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Pick a paired device with shell access. The remote device must approve the request first.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(12.dp))
         if (state.shellDevices.isEmpty()) {
             EmptyState(
                 title = "No shell devices",
@@ -304,31 +301,37 @@ private fun TerminalHome(
                 testTag = "terminal_no_devices",
             )
         } else {
-            state.shellDevices.forEach { device ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = Formatting.peerDisplay(device.name),
-                            style = TaildotsStyles.body,
-                            color = colors.text,
-                        )
-                        StatusDot(
-                            color = if (device.online) colors.text else colors.muted,
-                            label = if (device.online) "Online" else "Offline",
+            QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                state.shellDevices.forEachIndexed { index, device ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = Formatting.peerDisplay(device.name),
+                                style = TaildotsStyles.body,
+                                color = colors.text,
+                            )
+                            StatusDot(
+                                color = if (device.online) colors.text else colors.muted,
+                                label = if (device.online) "Online" else "Offline",
+                            )
+                        }
+                        PillButton(
+                            text = "Open",
+                            onClick = { onOpenDevice(device.nodeId) },
+                            enabled = device.online,
+                            style = PillStyle.Active,
+                            testTag = "terminal_open_${device.nodeId}",
                         )
                     }
-                    PillButton(
-                        text = "Open",
-                        onClick = { onOpenDevice(device.nodeId) },
-                        enabled = device.online,
-                        style = PillStyle.Active,
-                        testTag = "terminal_open_${device.nodeId}",
-                    )
+                    if (index < state.shellDevices.lastIndex) {
+                        Hairline(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
         }
@@ -364,12 +367,6 @@ private fun TerminalHome(
             }
         }
         Spacer(Modifier.height(24.dp))
-        Text(
-            text = "Android acts as a terminal client only. Shell runs on the paired Linux device; output stays in memory and is never saved.",
-            style = TaildotsStyles.meta,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(16.dp))
     }
 }
 

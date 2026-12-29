@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.taildots.core.ConnectionState
 import app.taildots.presentation.onboarding.ConnectionUiState
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.Hairline
 import app.taildots.ui.components.InfoBanner
@@ -58,14 +59,8 @@ fun OnboardingScreen(
             .padding(horizontal = 24.dp, vertical = 24.dp)
             .testTag("onboarding_screen"),
     ) {
-        Text(text = "taildots", style = TaildotsStyles.title, color = colors.text)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Send text, images and files directly between your own devices on a private tailnet. No account, no cloud, no telemetry.",
-            style = TaildotsStyles.body,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(20.dp))
+        DotMatrixTitle(text = "taildots")
+        Spacer(Modifier.height(16.dp))
         Hairline()
 
         if (state.loading) {
@@ -113,12 +108,6 @@ fun OnboardingScreen(
                 error = state.deviceNameError,
                 testTag = "onboarding_device_name",
             )
-            Text(
-                text = "1–63 letters, digits or hyphens.",
-                style = TaildotsStyles.bodySmall,
-                color = colors.muted,
-                modifier = Modifier.padding(top = 6.dp),
-            )
 
             Spacer(Modifier.height(24.dp))
             SectionLabel("Sign in")
@@ -132,14 +121,6 @@ fun OnboardingScreen(
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "onboarding_browser_login",
                 )
-                if (state.browserBusy) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Finish sign-in in your browser. This screen updates automatically.",
-                        style = TaildotsStyles.bodySmall,
-                        color = colors.muted,
-                    )
-                }
                 Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Hairline(Modifier.weight(1f))
@@ -190,12 +171,6 @@ fun OnboardingScreen(
             Spacer(Modifier.height(24.dp))
             SectionLabel("Notifications")
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = "taildots can notify you when a paired device sends something or copies to your clipboard. Notification text never includes message content. You can change this later in Settings.",
-                style = TaildotsStyles.bodySmall,
-                color = colors.muted,
-            )
-            Spacer(Modifier.height(12.dp))
             if (notificationsPermitted) {
                 StatusDot(color = colors.text, label = "Notifications allowed")
             } else {
@@ -206,12 +181,6 @@ fun OnboardingScreen(
                     testTag = "onboarding_notifications",
                 )
             }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                text = "Tailnet connection only runs on this device. No analytics, crash reporting or update checks are included.",
-                style = TaildotsStyles.meta,
-                color = colors.muted,
-            )
         }
         Spacer(Modifier.height(24.dp))
     }

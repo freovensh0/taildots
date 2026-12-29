@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -108,6 +109,57 @@ fun PillButton(
             color = content,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun IconPillButton(
+    @DrawableRes icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    style: PillStyle = PillStyle.Idle,
+    testTag: String? = null,
+) {
+    val colors = LocalTaildotsColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val fill = when {
+        !enabled -> colors.buttonDisabled
+        style == PillStyle.Active -> colors.buttonActive
+        style == PillStyle.Signal -> colors.signal
+        pressed -> colors.buttonBasePressed
+        else -> colors.buttonBase
+    }
+    val content = when {
+        !enabled -> colors.buttonDisabledInk
+        style == PillStyle.Active -> colors.buttonActiveInk
+        style == PillStyle.Signal -> colors.signalInk
+        else -> colors.buttonInk
+    }
+    val shape = RoundedCornerShape(50)
+    val tagged = if (testTag != null) modifier.testTag(testTag) else modifier
+    Box(
+        modifier = tagged
+            .size(44.dp)
+            .clip(shape)
+            .background(fill)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = contentDescription,
+            tint = content,
+            modifier = Modifier.size(20.dp),
         )
     }
 }

@@ -1,14 +1,18 @@
 package app.taildots.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.taildots.ui.theme.LocalTaildotsColors
@@ -64,6 +68,53 @@ object DotMatrixFont {
 }
 
 @Composable
+fun DotMatrixTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    maxUnit: Dp = 4.6.dp,
+) {
+    val colors = LocalTaildotsColors.current
+    val normalized = text.uppercase()
+    val chars = normalized.length.coerceAtLeast(1)
+    BoxWithConstraints(modifier = modifier) {
+        val unit = (maxWidth / (chars * 6f)).coerceAtMost(maxUnit)
+        val width = unit * chars * 6f - unit
+        val height = unit * 7f
+        Canvas(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .semantics {
+                    contentDescription = text
+                    this[SemanticsProperties.Text] = listOf(AnnotatedString(text))
+                },
+        ) {
+            val unitPx = unit.toPx()
+            val activeRadius = unitPx * 0.31f
+            val inactiveRadius = unitPx * 0.17f
+            normalized.forEachIndexed { charIndex, char ->
+                val glyph = DotMatrixFont.glyph(char)
+                val charLeft = charIndex * 6f * unitPx
+                for (row in 0..6) {
+                    val bits = glyph[row]
+                    for (col in 0..4) {
+                        if (char == ' ') continue
+                        val active = bits[col] == '1'
+                        val cx = charLeft + col * unitPx + unitPx / 2f
+                        val cy = row * unitPx + unitPx / 2f
+                        drawCircle(
+                            color = if (active) colors.text else colors.line.copy(alpha = 0.55f),
+                            radius = if (active) activeRadius else inactiveRadius,
+                            center = Offset(cx, cy),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun DotMatrixDisplay(
     lines: List<String>,
     contentDescription: String,
@@ -74,40 +125,45 @@ fun DotMatrixDisplay(
     val normalized = lines.map { it.uppercase() }.filter { it.isNotEmpty() }
     val maxChars = normalized.maxOfOrNull { it.length } ?: 1
     val rowCount = normalized.size.coerceAtLeast(1) * 7 + (normalized.size.coerceAtLeast(1) - 1) * 2
-    val unit = matrixUnit(maxChars, rowCount)
-    val dotDiameter = unit * 0.62f
-    val height = unit * rowCount.toFloat() + 4.dp
-    Canvas(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(height)
             .semantics { this.contentDescription = contentDescription },
     ) {
-        val unitPx = unit.toPx()
-        val dotPx = dotDiameter.toPx()
-        val charWidth = unitPx * 6f
-        val lineHeight = unitPx * 9f
-        val totalHeight = if (normalized.isEmpty()) 0f else (normalized.size - 1) * lineHeight + unitPx * 7f
-        val startY = (size.height - totalHeight) / 2f
-        normalized.forEachIndexed { lineIndex, line ->
-            val lineWidth = line.length * charWidth - unitPx
-            val startX = (size.width - lineWidth) / 2f
-            val lineTop = startY + lineIndex * lineHeight
-            line.forEachIndexed { charIndex, char ->
-                val glyph = DotMatrixFont.glyph(char)
-                val charLeft = startX + charIndex * charWidth
-                for (row in 0..6) {
-                    val bits = glyph[row]
-                    for (col in 0..4) {
-                        if (char == ' ') continue
-                        val cx = charLeft + col * unitPx + unitPx / 2f
-                        val cy = lineTop + row * unitPx + unitPx / 2f
-                        val active = bits[col] == '1'
-                        drawCircle(
-                            color = if (active) activeColor else inactiveColor.copy(alpha = 0.55f),
-                            radius = dotPx / 2f,
-                            center = Offset(cx, cy),
-                        )
+        val unit = matrixUnit(maxWidth.value, maxChars, rowCount)
+        val dotDiameter = unit * 0.62f
+        val height = unit * rowCount.toFloat() + 4.dp
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height),
+        ) {
+            val unitPx = unit.toPx()
+            val dotPx = dotDiameter.toPx()
+            val charWidth = unitPx * 6f
+            val lineHeight = unitPx * 9f
+            val totalHeight = if (normalized.isEmpty()) 0f else (normalized.size - 1) * lineHeight + unitPx * 7f
+            val startY = (size.height - totalHeight) / 2f
+            normalized.forEachIndexed { lineIndex, line ->
+                val lineWidth = line.length * charWidth - unitPx
+                val startX = (size.width - lineWidth) / 2f
+                val lineTop = startY + lineIndex * lineHeight
+                line.forEachIndexed { charIndex, char ->
+                    val glyph = DotMatrixFont.glyph(char)
+                    val charLeft = startX + charIndex * charWidth
+                    for (row in 0..6) {
+                        val bits = glyph[row]
+                        for (col in 0..4) {
+                            if (char == ' ') continue
+                            val cx = charLeft + col * unitPx + unitPx / 2f
+                            val cy = lineTop + row * unitPx + unitPx / 2f
+                            val active = bits[col] == '1'
+                            drawCircle(
+                                color = if (active) activeColor else inactiveColor.copy(alpha = 0.55f),
+                                radius = dotPx / 2f,
+                                center = Offset(cx, cy),
+                            )
+                        }
                     }
                 }
             }
@@ -115,8 +171,8 @@ fun DotMatrixDisplay(
     }
 }
 
-private fun matrixUnit(maxChars: Int, rowCount: Int): Dp {
-    val byWidth = 320f / (maxChars * 6f + 1f)
+private fun matrixUnit(availableWidth: Float, maxChars: Int, rowCount: Int): Dp {
+    val byWidth = availableWidth / (maxChars * 6f + 1f)
     val byHeight = 58f / (rowCount + 1f)
     return byWidth.coerceAtMost(byHeight).coerceIn(1.6f, 4.2f).dp
 }

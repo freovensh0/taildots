@@ -3,6 +3,7 @@ package app.taildots.ui.send
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,13 +31,16 @@ import app.taildots.core.Device
 import app.taildots.core.OutboxItem
 import app.taildots.presentation.send.SendUiState
 import app.taildots.ui.Formatting
+import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.GrantBadges
 import app.taildots.ui.components.Hairline
+import app.taildots.ui.components.IconPillButton
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
+import app.taildots.ui.components.QuietCard
 import app.taildots.ui.components.QuietProgressBar
 import app.taildots.ui.components.QuietTextField
 import app.taildots.ui.components.SectionLabel
@@ -60,15 +64,12 @@ fun SendScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTaildotsColors.current
-    val selectedCount = state.activeSelectedIds.size
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("send_screen"),
     ) {
-        SectionLabel("Compose")
-        Spacer(Modifier.height(4.dp))
-        Text(text = "Send", style = TaildotsStyles.title, color = colors.text)
+        DotMatrixTitle(text = "Send")
         Spacer(Modifier.height(16.dp))
 
         if (state.message != null) {
@@ -92,70 +93,81 @@ fun SendScreen(
             Spacer(Modifier.height(8.dp))
         }
 
-        SectionLabel("Message")
-        Spacer(Modifier.height(8.dp))
-        QuietTextField(
-            value = state.text,
-            onValueChange = onTextChange,
-            placeholder = "Write a message",
-            enabled = !state.sending,
-            singleLine = false,
-            minLines = 4,
-            maxLines = 8,
-            testTag = "send_text",
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Text only. Attach a file below to send a file instead.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-        )
-        Spacer(Modifier.height(16.dp))
-
-        SectionLabel("Attachment")
-        Spacer(Modifier.height(8.dp))
-        if (state.attachment != null) {
-            AttachmentCard(
-                attachment = state.attachment,
+        QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+            QuietTextField(
+                value = state.text,
+                onValueChange = onTextChange,
+                placeholder = "Write a message",
                 enabled = !state.sending,
-                onRemove = onClearAttachment,
+                singleLine = false,
+                minLines = 4,
+                maxLines = 8,
+                bordered = false,
+                testTag = "send_text",
             )
-            Spacer(Modifier.height(12.dp))
+            if (state.attachment != null) {
+                Spacer(Modifier.height(10.dp))
+                AttachmentCard(
+                    attachment = state.attachment,
+                    enabled = !state.sending,
+                    onRemove = onClearAttachment,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Hairline()
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconPillButton(
+                    icon = R.drawable.ic_image,
+                    contentDescription = if (state.importing) "Reading image" else "Attach image",
+                    onClick = onPickImage,
+                    enabled = !state.importing && !state.sending,
+                    style = PillStyle.Idle,
+                    testTag = "send_pick_image",
+                )
+                IconPillButton(
+                    icon = R.drawable.ic_attach,
+                    contentDescription = "Attach file",
+                    onClick = onPickFile,
+                    enabled = !state.importing && !state.sending,
+                    style = PillStyle.Idle,
+                    testTag = "send_pick_file",
+                )
+                Spacer(Modifier.weight(1f))
+                PillButton(
+                    text = when {
+                        state.sending -> "Sending…"
+                        state.importing -> "Reading…"
+                        state.attachment != null -> "Send file"
+                        else -> "Send"
+                    },
+                    onClick = onSend,
+                    enabled = state.canSend,
+                    style = PillStyle.Active,
+                    icon = R.drawable.ic_send,
+                    testTag = "send_button",
+                )
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton(
-                text = if (state.importing) "Reading…" else "Image",
-                onClick = onPickImage,
-                enabled = !state.importing && !state.sending,
-                icon = R.drawable.ic_image,
-                testTag = "send_pick_image",
-            )
-            PillButton(
-                text = "File",
-                onClick = onPickFile,
-                enabled = !state.importing && !state.sending,
-                icon = R.drawable.ic_attach,
-                testTag = "send_pick_file",
-            )
-        }
-        Text(
-            text = "Images and files are copied to the app cache before sending. Maximum file size is 10 GB.",
-            style = TaildotsStyles.bodySmall,
-            color = colors.muted,
-            modifier = Modifier.padding(top = 8.dp),
-        )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionLabel("Send to", modifier = Modifier.weight(1f))
-            Text(
-                text = "${state.targets.size} AVAILABLE",
-                style = TaildotsStyles.label,
-                color = colors.muted,
-            )
+            if (state.targets.size > 1) {
+                PillButton(
+                    text = "Select all",
+                    onClick = onSelectAllTargets,
+                    enabled = !state.sending,
+                    testTag = "send_select_all",
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         if (state.loading && state.targets.isEmpty()) {
@@ -171,48 +183,20 @@ fun SendScreen(
                 testTag = "send_no_targets",
             )
         } else {
-            state.targets.forEach { device ->
-                val selected = device.nodeId in state.selectedIds
-                TargetRow(
-                    device = device,
-                    selected = selected,
-                    enabled = !state.sending,
-                    onToggle = { onToggleTarget(device.nodeId) },
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            if (state.targets.size > 1) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    PillButton(
-                        text = "Select all",
-                        onClick = onSelectAllTargets,
+            QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                state.targets.forEachIndexed { index, device ->
+                    val selected = device.nodeId in state.selectedIds
+                    TargetRow(
+                        device = device,
+                        selected = selected,
                         enabled = !state.sending,
-                        testTag = "send_select_all",
+                        onToggle = { onToggleTarget(device.nodeId) },
                     )
+                    if (index < state.targets.lastIndex) {
+                        Hairline(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        PillButton(
-            text = when {
-                state.sending -> "Sending…"
-                state.importing -> "Reading file…"
-                state.attachment != null -> "Send file"
-                else -> "Send"
-            },
-            onClick = onSend,
-            enabled = state.canSend,
-            style = PillStyle.Active,
-            modifier = Modifier.fillMaxWidth(),
-            testTag = "send_button",
-        )
-        if (selectedCount > 0) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Will send to $selectedCount ${if (selectedCount == 1) "device" else "devices"}.",
-                style = TaildotsStyles.bodySmall,
-                color = colors.muted,
-            )
         }
 
         Spacer(Modifier.height(24.dp))
@@ -223,7 +207,7 @@ fun SendScreen(
         if (state.outbox.isEmpty()) {
             EmptyState(
                 title = "No transfers yet",
-                body = "Queued sends appear here with per-device progress. You can cancel pending sends or retry failed ones.",
+                body = "Queued sends appear here with per-device progress.",
                 testTag = "outbox_empty",
             )
         } else {
@@ -294,38 +278,28 @@ private fun TargetRow(
     onToggle: () -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
-    val shape = RoundedCornerShape(8.dp)
-    val fill = if (selected) colors.raised else colors.panel
-    val borderColor = if (selected) colors.text else colors.line
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("send_target_${device.nodeId}")
-            .clip(shape)
-            .background(fill, shape)
-            .border(1.dp, borderColor, shape)
             .toggleable(
                 value = selected,
                 enabled = enabled,
                 role = Role.Checkbox,
                 onValueChange = { onToggle() },
             )
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            painter = painterResource(if (selected) R.drawable.ic_check else R.drawable.ic_devices),
-            contentDescription = if (selected) "Selected" else "Not selected",
-            tint = if (selected) colors.text else colors.muted,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = Formatting.peerDisplay(device.name),
                 style = TaildotsStyles.body,
                 color = colors.text,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -336,6 +310,27 @@ private fun TargetRow(
                 )
                 Spacer(Modifier.width(8.dp))
                 GrantBadges(grants = device.grants)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) colors.buttonActive else androidx.compose.ui.graphics.Color.Transparent)
+                .border(
+                    1.5.dp,
+                    if (selected) colors.buttonActive else colors.line,
+                    RoundedCornerShape(50),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = "Selected",
+                    tint = colors.buttonActiveInk,
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
     }

@@ -376,7 +376,6 @@ class OwnVpnScreenUiTest {
         compose.onNodeWithTag("vpn_socks5_dialog").assertIsDisplayed()
         compose.onNodeWithTag("vpn_socks5_host_label").assertIsDisplayed()
         compose.onNodeWithText("127.0.0.1", substring = true).assertIsDisplayed()
-        compose.onNodeWithTag("vpn_socks5_helper").assertExists()
         compose.onNodeWithTag("vpn_socks5_error").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("vpn_socks5_udp_toggle").performScrollTo().assertExists()
         compose.onNodeWithTag("vpn_socks5_udp_toggle").performScrollTo().performClick()
