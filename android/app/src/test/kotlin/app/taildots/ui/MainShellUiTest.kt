@@ -266,6 +266,19 @@ class MainShellUiTest {
     }
 
     @Test
+    fun shellExpandsSelectedTabLabelAndCollapsesPrevious() {
+        setShell()
+        compose.onNodeWithTag("tab_label_devices", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("tab_label_send", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("tab_send").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("tab_label_send", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("tab_label_devices", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("tab_send").assertIsSelected()
+    }
+
+    @Test
     fun shellShowsOfflineBanner() {
         repository.statusHandler = {
             Result.success(
