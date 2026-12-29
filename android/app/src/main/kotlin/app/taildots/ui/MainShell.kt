@@ -11,7 +11,6 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -632,7 +631,6 @@ private fun RootTabItem(
     val shape = RoundedCornerShape(50)
     val interaction = remember { MutableInteractionSource() }
     val expansion = remember { Animatable(if (selected) 1f else 0f) }
-    val jiggle = remember { Animatable(0f) }
     var settled by remember { mutableStateOf(false) }
 
     LaunchedEffect(selected) {
@@ -640,39 +638,17 @@ private fun RootTabItem(
             settled = true
             return@LaunchedEffect
         }
-        jiggle.snapTo(0f)
         if (!motion) {
             expansion.snapTo(if (selected) 1f else 0f)
             return@LaunchedEffect
         }
-        if (selected) {
-            expansion.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = 320,
-                    easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f),
-                ),
-            )
-            jiggle.animateTo(
-                targetValue = 0f,
-                animationSpec = keyframes {
-                    durationMillis = 260
-                    0f at 0
-                    2.2f at 55
-                    -1.6f at 115
-                    1f at 170
-                    -0.4f at 220
-                },
-            )
-        } else {
-            expansion.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = 220,
-                    easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f),
-                ),
-            )
-        }
+        expansion.animateTo(
+            targetValue = if (selected) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (selected) 320 else 220,
+                easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f),
+            ),
+        )
     }
 
     val labelWidth = remember(tab.label, density) {
@@ -706,9 +682,6 @@ private fun RootTabItem(
 
     Row(
         modifier = tagged
-            .graphicsLayer {
-                translationX = with(density) { jiggle.value.dp.toPx() }
-            }
             .heightIn(min = 44.dp)
             .width(pillWidth)
             .clip(shape)

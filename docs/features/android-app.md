@@ -72,10 +72,9 @@ module, desktop Compose, iOS, and any telemetry or update checks.
   status text, validation errors, confirmations and required privacy notices remain.
 - Bottom pill bar motion: selecting a tab expands its pill from the compact icon-only
   state to the icon and label, revealing the label left-to-right with a clipped fade,
-  while the previously selected pill shrinks back to icon-only. When the expansion
-  finishes, the selected pill plays one very light decaying horizontal jiggle. Uses
-  Compose animation APIs only with no new dependency; the initial tab renders expanded
-  without motion and reduced motion snaps between states without expand or jiggle.
+  while the previously selected pill shrinks back to icon-only. Uses Compose animation
+  APIs only with no new dependency; the initial tab renders expanded without motion and
+  reduced motion snaps between states without expand.
 - System back: Navigation Compose plus BackHandler so back pops tabs/screens to root and
   exits only from root (akici rule).
 
