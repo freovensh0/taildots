@@ -29,7 +29,8 @@ Out of scope:
 - Data model: each profile in `VpnSetup` stores `apps: Map<packageName, routeId or
   DIRECT>` and `appSigners: Map<packageName, signingPin>`. A missing app entry means
   **Follow default** and resolves to the profile's current default route. `DIRECT` is a
-  built-in choice, not a catalog route. **Save as profile** copies apps and pins;
+  built-in choice, not a catalog route. **New profile** creates an empty profile (no
+  apps or pins) and switching profiles uses that profile's assignments;
   renaming or deleting a profile preserves or removes its assignments; switching
   profiles applies the target profile's assignments. Assignments never duplicate route
   secrets.
@@ -81,9 +82,10 @@ Out of scope:
   every installed package of the UID is Direct, the UID is excluded normally. The saved
   Direct choice remains stored and its own exclusion resumes when the sibling no longer
   needs the VPN. Under lockdown no UID is excluded.
-- Default route choices: the VPN page **Routes** tab offers **Use Direct as default**
-  beside each route's **Use as default**, stores `DIRECT` on the active profile, shows
-  **Direct** as the active default, and applies live with the same rollback policy. A
+- Default route choices: the VPN page status card shows the active default with a
+  **Default route** pill that opens a chooser listing **Direct** and every route; the
+  chosen value is stored on the active profile, shown as the active default, and applied
+  live with the same rollback policy. Route rows have no **Use as default** buttons. A
   missing default still fails closed.
 - Effective config and fail-closed rules: the compiler resolves each installed app with
   an explicit valid assignment to that route or Direct; unassigned apps use the profile
@@ -211,7 +213,7 @@ Out of scope:
 
 ## Done criteria
 
-- [x] Store tests cover per-profile apps and pins persistence, Save as profile copying,
+- [x] Store tests cover per-profile apps and pins persistence, new-profile creation,
       profile rename/delete behavior, atomic bulk updates, Follow default semantics,
       missing-route and stale-pin handling, uninstalled/reinstalled apps and serialized
       writes.

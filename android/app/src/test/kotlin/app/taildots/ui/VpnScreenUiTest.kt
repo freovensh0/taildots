@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -95,10 +96,10 @@ class VpnScreenUiTest {
         onOpenReset: () -> Unit = {},
         onDismissReset: () -> Unit = {},
         onConfirmReset: () -> Unit = {},
-        onOpenSaveProfile: () -> Unit = {},
-        onDismissSaveProfile: () -> Unit = {},
-        onCreateNameChange: (String) -> Unit = {},
-        onConfirmSaveProfile: () -> Unit = {},
+        onOpenNewProfile: () -> Unit = {},
+        onDismissNewProfile: () -> Unit = {},
+        onNewProfileNameChange: (String) -> Unit = {},
+        onConfirmNewProfile: () -> Unit = {},
         onOpenRename: (String) -> Unit = {},
         onDismissRename: () -> Unit = {},
         onRenameNameChange: (String) -> Unit = {},
@@ -119,7 +120,10 @@ class VpnScreenUiTest {
         onExitRouteNameChange: (String) -> Unit = {},
         onConfirmExitRoute: () -> Unit = {},
         onDismissRouteDialogs: () -> Unit = {},
-        onUseAsDefault: (String) -> Unit = {},
+        onOpenDefaultPicker: () -> Unit = {},
+        onDismissDefaultPicker: () -> Unit = {},
+        onChooseDefaultRoute: (String) -> Unit = {},
+        onOpenRouteEditor: (String) -> Unit = {},
         onRemoveRoute: (String) -> Unit = {},
     ) {
         setScreen {
@@ -137,10 +141,10 @@ class VpnScreenUiTest {
                 onOpenReset = onOpenReset,
                 onDismissReset = onDismissReset,
                 onConfirmReset = onConfirmReset,
-                onOpenSaveProfile = onOpenSaveProfile,
-                onDismissSaveProfile = onDismissSaveProfile,
-                onCreateNameChange = onCreateNameChange,
-                onConfirmSaveProfile = onConfirmSaveProfile,
+                onOpenNewProfile = onOpenNewProfile,
+                onDismissNewProfile = onDismissNewProfile,
+                onNewProfileNameChange = onNewProfileNameChange,
+                onConfirmNewProfile = onConfirmNewProfile,
                 onOpenRename = onOpenRename,
                 onDismissRename = onDismissRename,
                 onRenameNameChange = onRenameNameChange,
@@ -161,7 +165,10 @@ class VpnScreenUiTest {
                 onExitRouteNameChange = onExitRouteNameChange,
                 onConfirmExitRoute = onConfirmExitRoute,
                 onDismissRouteDialogs = onDismissRouteDialogs,
-                onUseAsDefault = onUseAsDefault,
+                onOpenDefaultPicker = onOpenDefaultPicker,
+                onDismissDefaultPicker = onDismissDefaultPicker,
+                onChooseDefaultRoute = onChooseDefaultRoute,
+                onOpenRouteEditor = onOpenRouteEditor,
                 onRemoveRoute = onRemoveRoute,
             )
         }
@@ -216,15 +223,15 @@ class VpnScreenUiTest {
         var connected = 0
         setVpn(baseState(), onBack = { backed++ }, onConnect = { connected++ })
         compose.onNodeWithTag("vpn_screen").assertIsDisplayed()
-        compose.onNodeWithTag("vpn_status_dot_matrix").assertExists()
-        compose.onNodeWithText("VPN is off.").assertExists()
+        compose.onNodeWithTag("vpn_status_icon").assertExists()
+        compose.onNodeWithTag("vpn_status_label").assertTextEquals("OFF")
         compose.onNodeWithTag("vpn_connect").assertIsDisplayed().performClick()
         compose.onNodeWithTag("vpn_disconnect").assertDoesNotExist()
         compose.onNodeWithTag("vpn_pause").assertDoesNotExist()
         compose.onNodeWithTag("vpn_resume").assertDoesNotExist()
         compose.onNodeWithTag("vpn_routes_summary").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Configured routes: 0").assertExists()
-        compose.onNodeWithText("Not set").assertExists()
+        compose.onNodeWithTag("vpn_default_route_value").assertTextEquals("Not set")
         compose.onNodeWithTag("vpn_routes_empty").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No routes configured").assertExists()
         compose.onNodeWithTag("vpn_back").performScrollTo().performClick()
@@ -235,7 +242,7 @@ class VpnScreenUiTest {
     @Test
     fun connectingOnBlockedAndErrorStatesShowCorrectControls() {
         setVpn(baseState(phase = VpnPhase.Connecting))
-        compose.onNodeWithText("Connecting VPN…").assertExists()
+        compose.onNodeWithTag("vpn_status_label").assertTextEquals("CONNECTING")
         compose.onNodeWithTag("vpn_connect").assertDoesNotExist()
         compose.onNodeWithTag("vpn_disconnect").assertIsDisplayed()
         compose.onNodeWithTag("vpn_pause").assertDoesNotExist()
@@ -248,7 +255,7 @@ class VpnScreenUiTest {
             baseState(phase = VpnPhase.On).copy(alwaysOn = true, lockdown = true),
             onOpenPausePicker = { pauseOpened++ },
         )
-        compose.onNodeWithText("VPN is on.").assertExists()
+        compose.onNodeWithTag("vpn_status_label").assertTextEquals("ON")
         compose.onNodeWithTag("vpn_pause").assertIsDisplayed().performClick()
         compose.onNodeWithTag("vpn_disconnect").assertIsDisplayed()
         compose.onNodeWithTag("vpn_always_on").assertExists()
@@ -265,9 +272,7 @@ class VpnScreenUiTest {
             baseState(phase = VpnPhase.Blocked).copy(error = "No default route is selected."),
             onDisconnect = { disconnected++ },
         )
-        compose.onNodeWithTag("vpn_status_dot_matrix")
-            .assertContentDescriptionEquals("VPN status BLOCKED")
-        compose.onNodeWithText("Apps are blocked to prevent leaks.").assertExists()
+        compose.onNodeWithTag("vpn_status_label").assertTextEquals("BLOCKED")
         compose.onNodeWithTag("vpn_error").assertIsDisplayed()
         compose.onNodeWithText("No default route is selected.").assertExists()
         compose.onNodeWithTag("vpn_pause").assertIsDisplayed()
@@ -278,9 +283,7 @@ class VpnScreenUiTest {
     @Test
     fun errorStateShowsErrorStatusAndConnect() {
         setVpn(baseState(phase = VpnPhase.Error).copy(error = "VPN engine failed."))
-        compose.onNodeWithTag("vpn_status_dot_matrix")
-            .assertContentDescriptionEquals("VPN status ERROR")
-        compose.onNodeWithText("VPN encountered an error.").assertExists()
+        compose.onNodeWithTag("vpn_status_label").assertTextEquals("ERROR")
         compose.onNodeWithTag("vpn_error").assertIsDisplayed()
         compose.onNodeWithTag("vpn_connect").assertExists()
     }
@@ -349,7 +352,7 @@ class VpnScreenUiTest {
             onSelectProfile = { selected = it },
             onOpenRename = { renamed = it },
             onDeleteProfile = { deleted = it },
-            onOpenSaveProfile = { saveOpened++ },
+            onOpenNewProfile = { saveOpened++ },
         )
         compose.onNodeWithText("Active profile: Default").assertExists()
         compose.onNodeWithTag("vpn_profile_settings").performClick()
@@ -363,7 +366,7 @@ class VpnScreenUiTest {
         compose.waitForIdle()
         compose.onNodeWithTag("vpn_profile_settings").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("vpn_save_profile").performScrollTo().performClick()
+        compose.onNodeWithTag("vpn_new_profile").performScrollTo().performClick()
         assertEquals("p-work", selected)
         assertEquals("p-work", renamed)
         assertEquals("default", deleted)
@@ -394,9 +397,9 @@ class VpnScreenUiTest {
                 createName = "default",
                 createError = "A profile with this name already exists.",
             ),
-            onCreateNameChange = { changed += it },
-            onConfirmSaveProfile = { saved++ },
-            onDismissSaveProfile = { dismissed++ },
+            onNewProfileNameChange = { changed += it },
+            onConfirmNewProfile = { saved++ },
+            onDismissNewProfile = { dismissed++ },
         )
         compose.onNodeWithTag("vpn_profile_create_dialog").assertExists()
         compose.onNodeWithText("A profile with this name already exists.").assertExists()
@@ -445,7 +448,7 @@ class VpnScreenUiTest {
         compose.onNodeWithTag("vpn_routes_summary").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Configured routes: 1").assertExists()
         compose.onNodeWithTag("vpn_default_route").performScrollTo().assertIsDisplayed()
-        compose.onAllNodesWithText("Route A").assertCountEquals(2)
+        compose.onNodeWithTag("vpn_default_route_value").assertTextEquals("Route A")
         compose.onNodeWithTag("vpn_routes_empty").assertDoesNotExist()
     }
 
@@ -493,8 +496,8 @@ class VpnScreenUiTest {
 
     @Test
     fun routeRowsShowTailscaleBadgeExitDetailsDefaultMarkerAndActions() {
-        var defaulted = ""
         var removed = ""
+        var edited = ""
         setVpn(
             baseState().copy(
                 tailscaleSignedIn = true,
@@ -513,7 +516,7 @@ class VpnScreenUiTest {
                 routeCount = 2,
                 defaultRouteLabel = "Tailnet",
             ),
-            onUseAsDefault = { defaulted = it },
+            onOpenRouteEditor = { edited = it },
             onRemoveRoute = { removed = it },
         )
         compose.onNodeWithTag("vpn_route_badge_r-tailnet").performScrollTo().assertIsDisplayed()
@@ -523,40 +526,50 @@ class VpnScreenUiTest {
         compose.onNodeWithText("exit-one · 100.64.0.9").assertExists()
         compose.onNodeWithTag("vpn_route_unavailable_r-exit").assertExists()
         compose.onNodeWithText("Exit node is offline.").assertExists()
-        compose.onNodeWithTag("vpn_route_use_default_r-tailnet").assertIsNotEnabled()
-        compose.onNodeWithTag("vpn_route_use_default_r-exit").performScrollTo().performClick()
+        compose.onNodeWithTag("vpn_route_edit_r-exit").performScrollTo().performClick()
         compose.onNodeWithTag("vpn_route_remove_r-exit").performScrollTo().performClick()
-        assertEquals("r-exit", defaulted)
+        assertEquals("r-exit", edited)
         assertEquals("r-exit", removed)
+        compose.onNodeWithTag("vpn_route_use_default_r-exit").assertDoesNotExist()
     }
 
     @Test
-    fun routesSectionAllowsDirectDefaultAndHidesActionWhenAlreadyDirect() {
-        var defaulted = ""
+    fun defaultRouteButtonOpensChooserWithDirectAndRoutes() {
+        var opened = 0
+        var chosen = ""
         setVpn(
             baseState().copy(
                 routes = listOf(VpnRouteRow("r-wg", "Reddit", "wireguard")),
                 routeCount = 1,
                 defaultRouteLabel = "Not set",
+                defaultPickerVisible = true,
             ),
-            onUseAsDefault = { defaulted = it },
+            onOpenDefaultPicker = { opened++ },
+            onChooseDefaultRoute = { chosen = it },
         )
-        compose.onNodeWithTag("vpn_route_use_direct_default").performScrollTo().performClick()
-        assertEquals(DIRECT, defaulted)
+        compose.onNodeWithTag("vpn_default_route_dialog").assertExists()
+        compose.onNodeWithTag("vpn_default_choice_direct").performClick()
+        assertEquals(DIRECT, chosen)
+        compose.onNodeWithTag("vpn_default_choice_r-wg").performClick()
+        assertEquals("r-wg", chosen)
+        compose.onNodeWithTag("vpn_default_route_cancel").performClick()
+        assertEquals(0, opened)
     }
 
     @Test
-    fun routesSectionHidesDirectDefaultActionWhenAlreadyDirect() {
+    fun defaultRouteButtonDispatchesOpenAndShowsDirectLabel() {
+        var opened = 0
         setVpn(
             baseState().copy(
                 routes = listOf(VpnRouteRow("r-wg", "Reddit", "wireguard")),
                 routeCount = 1,
                 defaultRouteLabel = "Direct",
             ),
+            onOpenDefaultPicker = { opened++ },
         )
-        compose.onNodeWithTag("vpn_default_route").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Direct").assertExists()
-        compose.onNodeWithTag("vpn_route_use_direct_default").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_default_route_value").assertTextEquals("Direct")
+        compose.onNodeWithTag("vpn_default_route").performClick()
+        assertEquals(1, opened)
     }
 
     @Test

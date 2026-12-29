@@ -125,16 +125,10 @@ object VpnProfiles {
 
     fun newProfileId(): String = "p-${UUID.randomUUID()}"
 
-    fun saveAs(setup: VpnSetup, name: String, newId: String): VpnSetup {
-        val active = setup.activeProfile ?: error("No active profile")
+    fun newProfile(setup: VpnSetup, name: String, newId: String): VpnSetup {
         require(setup.profiles.size < MAX_PROFILES) { "Profile limit reached" }
-        val copy = active.copy(
-            id = newId,
-            name = name,
-            apps = active.apps.toMap(),
-            appSigners = active.appSigners.toMap(),
-        )
-        return setup.copy(profiles = setup.profiles + copy, activeProfileId = newId)
+        val created = VpnProfile(id = newId, name = name)
+        return setup.copy(profiles = setup.profiles + created, activeProfileId = newId)
     }
 
     fun select(setup: VpnSetup, profileId: String): VpnSetup =
@@ -268,6 +262,9 @@ object VpnRoutes {
 
     fun remove(setup: VpnSetup, routeId: String): VpnSetup =
         setup.copy(routes = setup.routes.filterNot { it.id == routeId })
+
+    fun update(setup: VpnSetup, route: VpnRoute): VpnSetup =
+        setup.copy(routes = setup.routes.map { existing -> if (existing.id == route.id) route else existing })
 
     fun referencingProfiles(setup: VpnSetup, routeId: String): List<String> =
         setup.profiles.mapNotNull { profile ->

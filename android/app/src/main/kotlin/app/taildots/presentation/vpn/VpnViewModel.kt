@@ -161,6 +161,9 @@ data class VpnUiState(
     val tailscaleStatus: TailnetStatus? = null,
     val tailscaleError: String? = null,
     val routeNotice: String? = null,
+    val defaultPickerVisible: Boolean = false,
+    val defaultPickerError: String? = null,
+    val editRouteId: String? = null,
     val routeChooserVisible: Boolean = false,
     val tailnetDialogVisible: Boolean = false,
     val tailnetName: String = "Tailnet",
@@ -255,9 +258,9 @@ data class VpnUiState(
         get() = error ?: localError
     val unreadable: Boolean get() = unreadableMessage != null
     val routeDialogVisible: Boolean
-        get() = routeChooserVisible || tailnetDialogVisible || exitPickerVisible || exitRouteDialogVisible ||
-            wgDialogVisible || ovpnDialogVisible || ssDialogVisible || socksDialogVisible ||
-            socksPickerVisible || weakDialogVisible
+        get() = defaultPickerVisible || routeChooserVisible || tailnetDialogVisible || exitPickerVisible ||
+            exitRouteDialogVisible || wgDialogVisible || ovpnDialogVisible || ssDialogVisible ||
+            socksDialogVisible || socksPickerVisible || weakDialogVisible
     val appChangeVisible: Boolean
         get() = appsSelectorVisible || appsChoicePackage != null
 }
@@ -383,7 +386,7 @@ class VpnViewModel(
         }
     }
 
-    fun openSaveProfile() {
+    fun openNewProfile() {
         _state.update {
             it.copy(
                 createDialogVisible = true,
@@ -394,18 +397,18 @@ class VpnViewModel(
         }
     }
 
-    fun dismissSaveProfile() {
+    fun dismissNewProfile() {
         _state.update { it.copy(createDialogVisible = false, createError = null) }
     }
 
-    fun onCreateNameChange(value: String) {
+    fun onNewProfileNameChange(value: String) {
         _state.update { it.copy(createName = value, createError = null) }
     }
 
-    fun confirmSaveProfile() {
+    fun confirmNewProfile() {
         val name = _state.value.createName
         viewModelScope.launch {
-            when (val result = controller.saveAsProfile(name)) {
+            when (val result = controller.newProfile(name)) {
                 is VpnProfileResult.Success -> _state.update {
                     it.copy(createDialogVisible = false, createName = "", createError = null)
                 }
@@ -500,12 +503,131 @@ class VpnViewModel(
         }
     }
 
+    fun openDefaultPicker() {
+        _state.update {
+            it.copy(
+                defaultPickerVisible = true,
+                defaultPickerError = null,
+                routeNotice = null,
+            )
+        }
+    }
+
+    fun dismissDefaultPicker() {
+        _state.update { it.copy(defaultPickerVisible = false, defaultPickerError = null) }
+    }
+
+    fun chooseDefaultRoute(routeId: String) {
+        _state.update { it.copy(defaultPickerError = null) }
+        viewModelScope.launch {
+            when (val result = controller.setDefaultRoute(routeId)) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(defaultPickerVisible = false, defaultPickerError = null, routeNotice = null)
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(defaultPickerError = result.message) }
+                is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(defaultPickerError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+            }
+        }
+    }
+
+    fun openRouteEditor(routeId: String) {
+        val setup = currentSetup ?: return
+        val route = setup.route(routeId) ?: return
+        _state.update { _state ->
+            val base = _state.copy(
+                editRouteId = routeId,
+                routeNotice = null,
+                weakDialogVisible = false,
+                weakMessage = null,
+                weakKind = null,
+            )
+            when (route.kind) {
+                ROUTE_KIND_TAILNET -> base.copy(
+                    tailnetDialogVisible = true,
+                    tailnetName = route.name,
+                    tailnetError = null,
+                )
+                ROUTE_KIND_TAILSCALE_EXIT -> base.copy(
+                    exitRouteDialogVisible = true,
+                    exitRouteName = route.name,
+                    exitRouteNameError = null,
+                    exitRouteNodeId = route.exitNodeId,
+                    exitRouteNodeName = route.exitNodeName,
+                    exitRouteNodeAddress = null,
+                )
+                ROUTE_KIND_WIREGUARD -> base.copy(
+                    wgDialogVisible = true,
+                    wgName = route.name,
+                    wgNameError = null,
+                    wgConfig = route.wg?.let { WgConf.text(it) }.orEmpty(),
+                    wgConfigError = null,
+                    wgError = null,
+                    wgReading = false,
+                )
+                ROUTE_KIND_OPENVPN -> {
+                    val ovpn = route.ovpn
+                    base.copy(
+                        ovpnDialogVisible = true,
+                        ovpnName = route.name,
+                        ovpnNameError = null,
+                        ovpnConfig = ovpn?.config.orEmpty(),
+                        ovpnConfigError = null,
+                        ovpnUsername = ovpn?.username.orEmpty(),
+                        ovpnPassword = ovpn?.password.orEmpty(),
+                        ovpnError = null,
+                        ovpnReading = false,
+                    )
+                }
+                ROUTE_KIND_SHADOWSOCKS -> {
+                    val ss = route.ss
+                    base.copy(
+                        ssDialogVisible = true,
+                        ssModeLink = false,
+                        ssName = route.name,
+                        ssNameError = null,
+                        ssLink = "",
+                        ssLinkError = null,
+                        ssServer = ss?.server.orEmpty(),
+                        ssPort = ss?.port?.toString().orEmpty(),
+                        ssMethod = ss?.method?.takeIf { it.isNotBlank() } ?: "aes-256-gcm",
+                        ssPassword = ss?.password.orEmpty(),
+                        ssPlugin = ss?.plugin.orEmpty(),
+                        ssPluginOpts = ss?.pluginOpts.orEmpty(),
+                        ssError = null,
+                    )
+                }
+                ROUTE_KIND_SOCKS5 -> {
+                    val socks = route.socks5
+                    val pkg = socks?.packageName.orEmpty()
+                    val known = installedApps?.firstOrNull { it.packageName == pkg }
+                    base.copy(
+                        socksDialogVisible = true,
+                        socksName = route.name,
+                        socksNameError = null,
+                        socksPort = socks?.port?.toString().orEmpty(),
+                        socksUsername = socks?.username.orEmpty(),
+                        socksPassword = socks?.password.orEmpty(),
+                        socksAllowUdp = socks?.allowUdp == true,
+                        socksError = null,
+                        socksSelectedPackage = pkg.takeIf { it.isNotBlank() },
+                        socksSelectedLabel = known?.label ?: pkg.takeIf { it.isNotBlank() },
+                        socksSelectedIcon = known?.icon,
+                    )
+                }
+                else -> base
+            }
+        }
+    }
+
     fun openAddRoute() {
         _state.update {
             it.copy(
                 routeChooserVisible = true,
                 routeNotice = null,
                 exitPickerError = null,
+                editRouteId = null,
             )
         }
     }
@@ -543,11 +665,20 @@ class VpnViewModel(
     }
 
     fun confirmTailnetRoute() {
-        val name = _state.value.tailnetName
+        val current = _state.value
+        val name = current.tailnetName
+        val editId = current.editRouteId
         viewModelScope.launch {
-            when (val result = controller.addTailnetRoute(name)) {
+            val result = if (editId != null) controller.updateTailnetRoute(editId, name) else controller.addTailnetRoute(name)
+            when (result) {
                 is VpnRouteResult.Success -> _state.update {
-                    it.copy(tailnetDialogVisible = false, tailnetName = "Tailnet", tailnetError = null, routeNotice = null)
+                    it.copy(
+                        tailnetDialogVisible = false,
+                        tailnetName = "Tailnet",
+                        tailnetError = null,
+                        routeNotice = null,
+                        editRouteId = null,
+                    )
                 }
                 is VpnRouteResult.Invalid -> _state.update { it.copy(tailnetError = result.message) }
                 is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(tailnetError = result.message) }
@@ -577,6 +708,7 @@ class VpnViewModel(
                 exitPickerVisible = true,
                 exitPickerError = null,
                 exitPickerLoading = true,
+                editRouteId = null,
             )
         }
         refreshExitNodes()
@@ -695,10 +827,16 @@ class VpnViewModel(
 
     fun confirmExitRoute() {
         val current = _state.value
+        val editId = current.editRouteId
         val nodeId = current.exitRouteNodeId ?: return
         val nodeName = current.exitRouteNodeName.orEmpty()
         viewModelScope.launch {
-            when (val result = controller.addExitRoute(current.exitRouteName, nodeId, nodeName)) {
+            val result = if (editId != null) {
+                controller.updateExitRoute(editId, current.exitRouteName)
+            } else {
+                controller.addExitRoute(current.exitRouteName, nodeId, nodeName)
+            }
+            when (result) {
                 is VpnRouteResult.Success -> _state.update {
                     it.copy(
                         exitRouteDialogVisible = false,
@@ -708,6 +846,7 @@ class VpnViewModel(
                         exitRouteNodeName = null,
                         exitRouteNodeAddress = null,
                         routeNotice = null,
+                        editRouteId = null,
                     )
                 }
                 is VpnRouteResult.Invalid -> _state.update { it.copy(exitRouteNameError = result.message) }
@@ -733,6 +872,7 @@ class VpnViewModel(
                 wgConfigError = null,
                 wgError = null,
                 wgReading = false,
+                editRouteId = null,
             )
         }
     }
@@ -746,6 +886,7 @@ class VpnViewModel(
                 wgConfigError = null,
                 wgError = null,
                 wgReading = false,
+                editRouteId = null,
             )
         }
     }
@@ -781,13 +922,23 @@ class VpnViewModel(
 
     fun confirmWireGuard() {
         val current = _state.value
+        val editId = current.editRouteId
         viewModelScope.launch {
-            val error = controller.validateWireGuard(current.wgName, current.wgConfig)
+            val error = if (editId == null) {
+                controller.validateWireGuard(current.wgName, current.wgConfig)
+            } else {
+                null
+            }
             if (error != null) {
                 _state.update { it.copy(wgError = error) }
                 return@launch
             }
-            when (val result = controller.addWireGuardRoute(current.wgName, current.wgConfig)) {
+            val result = if (editId != null) {
+                controller.updateWireGuardRoute(editId, current.wgName, current.wgConfig)
+            } else {
+                controller.addWireGuardRoute(current.wgName, current.wgConfig)
+            }
+            when (result) {
                 is VpnRouteResult.Success -> _state.update {
                     it.copy(
                         wgDialogVisible = false,
@@ -797,6 +948,7 @@ class VpnViewModel(
                         wgConfigError = null,
                         wgError = null,
                         routeNotice = null,
+                        editRouteId = null,
                     )
                 }
                 is VpnRouteResult.Invalid -> _state.update { it.copy(wgError = result.message) }
@@ -824,6 +976,7 @@ class VpnViewModel(
                 ovpnPassword = "",
                 ovpnError = null,
                 ovpnReading = false,
+                editRouteId = null,
             )
         }
     }
@@ -842,6 +995,7 @@ class VpnViewModel(
                 weakDialogVisible = false,
                 weakMessage = null,
                 weakKind = null,
+                editRouteId = null,
             )
         }
     }
@@ -895,26 +1049,47 @@ class VpnViewModel(
 
     fun confirmOpenVpn(importAnyway: Boolean = false) {
         val current = _state.value
+        val editId = current.editRouteId
         viewModelScope.launch {
-            val error = controller.validateOpenVpn(
-                current.ovpnName,
-                current.ovpnConfig,
-                current.ovpnUsername,
-                current.ovpnPassword,
-            )
+            val error = if (editId != null) {
+                controller.validateOpenVpnEdit(
+                    editId,
+                    current.ovpnName,
+                    current.ovpnConfig,
+                    current.ovpnUsername,
+                    current.ovpnPassword,
+                )
+            } else {
+                controller.validateOpenVpn(
+                    current.ovpnName,
+                    current.ovpnConfig,
+                    current.ovpnUsername,
+                    current.ovpnPassword,
+                )
+            }
             if (error != null) {
                 _state.update { it.copy(ovpnError = error) }
                 return@launch
             }
-            when (
-                val result = controller.addOpenVpnRoute(
+            val result = if (editId != null) {
+                controller.updateOpenVpnRoute(
+                    editId,
                     current.ovpnName,
                     current.ovpnConfig,
                     current.ovpnUsername,
                     current.ovpnPassword,
                     importAnyway,
                 )
-            ) {
+            } else {
+                controller.addOpenVpnRoute(
+                    current.ovpnName,
+                    current.ovpnConfig,
+                    current.ovpnUsername,
+                    current.ovpnPassword,
+                    importAnyway,
+                )
+            }
+            when (result) {
                 is VpnRouteResult.Success -> _state.update {
                     it.copy(
                         ovpnDialogVisible = false,
@@ -929,6 +1104,7 @@ class VpnViewModel(
                         weakMessage = null,
                         weakKind = null,
                         routeNotice = null,
+                        editRouteId = null,
                     )
                 }
                 is VpnRouteResult.NeedsConfirmation -> _state.update {
@@ -966,6 +1142,7 @@ class VpnViewModel(
                 ssPlugin = "",
                 ssPluginOpts = "",
                 ssError = null,
+                editRouteId = null,
             )
         }
     }
@@ -987,12 +1164,23 @@ class VpnViewModel(
                 weakDialogVisible = false,
                 weakMessage = null,
                 weakKind = null,
+                editRouteId = null,
             )
         }
     }
 
     fun setShadowsocksLinkMode(link: Boolean) {
-        _state.update { it.copy(ssModeLink = link, ssError = null) }
+        val editing = _state.value.editRouteId != null
+        _state.update {
+            if (link) it.copy(ssModeLink = true, ssError = null) else it.copy(ssModeLink = false, ssError = null)
+        }
+        if (editing && link) {
+            val setup = currentSetup
+            val ss = _state.value.editRouteId?.let { setup?.route(it)?.ss }
+            if (ss != null) {
+                _state.update { it.copy(ssLink = Manual.ssLink(ss), ssLinkError = null) }
+            }
+        }
     }
 
     fun onSsNameChange(value: String) {
@@ -1001,7 +1189,7 @@ class VpnViewModel(
 
     fun onSsLinkChange(value: String) {
         _state.update { it.copy(ssLink = value, ssLinkError = null, ssError = null) }
-        if (value.isBlank()) return
+        if (_state.value.editRouteId != null || value.isBlank()) return
         viewModelScope.launch {
             val suggested = controller.shadowsocksLinkName(value)
             if (suggested != null && _state.value.ssName.isBlank()) {
@@ -1036,6 +1224,7 @@ class VpnViewModel(
 
     fun confirmShadowsocks(importAnyway: Boolean = false) {
         val current = _state.value
+        val editId = current.editRouteId
         viewModelScope.launch {
             val manual = if (current.ssModeLink) {
                 null
@@ -1051,7 +1240,13 @@ class VpnViewModel(
                     pluginOpts = current.ssPluginOpts.takeIf { it.isNotBlank() && current.ssPlugin.isNotBlank() },
                 )
             }
-            val error = if (manual != null) {
+            val error = if (editId != null) {
+                if (manual != null) {
+                    controller.validateShadowsocksManualEdit(editId, current.ssName, manual)
+                } else {
+                    controller.validateShadowsocksLinkEdit(editId, current.ssName, current.ssLink)
+                }
+            } else if (manual != null) {
                 controller.validateShadowsocksManual(current.ssName, manual)
             } else {
                 controller.validateShadowsocksLink(current.ssName, current.ssLink)
@@ -1060,14 +1255,23 @@ class VpnViewModel(
                 _state.update { it.copy(ssError = error) }
                 return@launch
             }
-            when (
-                val result = controller.addShadowsocksRoute(
+            val result = if (editId != null) {
+                controller.updateShadowsocksRoute(
+                    routeId = editId,
                     rawName = current.ssName,
                     link = if (manual == null) current.ssLink else "",
                     manual = manual,
                     importAnyway = importAnyway,
                 )
-            ) {
+            } else {
+                controller.addShadowsocksRoute(
+                    rawName = current.ssName,
+                    link = if (manual == null) current.ssLink else "",
+                    manual = manual,
+                    importAnyway = importAnyway,
+                )
+            }
+            when (result) {
                 is VpnRouteResult.Success -> _state.update {
                     it.copy(
                         ssDialogVisible = false,
@@ -1085,6 +1289,7 @@ class VpnViewModel(
                         weakMessage = null,
                         weakKind = null,
                         routeNotice = null,
+                        editRouteId = null,
                     )
                 }
                 is VpnRouteResult.NeedsConfirmation -> _state.update {
@@ -1133,6 +1338,7 @@ class VpnViewModel(
                 socksSelectedPackage = null,
                 socksSelectedLabel = null,
                 socksSelectedIcon = null,
+                editRouteId = null,
             )
         }
     }
@@ -1155,6 +1361,7 @@ class VpnViewModel(
                 socksPickerLoading = false,
                 socksPickerError = null,
                 socksPickerQuery = "",
+                editRouteId = null,
             )
         }
     }
@@ -1253,6 +1460,7 @@ class VpnViewModel(
 
     fun confirmSocks5() {
         val current = _state.value
+        val editId = current.editRouteId
         viewModelScope.launch {
             val pkg = current.socksSelectedPackage
             if (pkg.isNullOrBlank()) {
@@ -1264,8 +1472,9 @@ class VpnViewModel(
                 _state.update { it.copy(socksError = "Choose a port from 1 to 65535.") }
                 return@launch
             }
-            when (
-                val result = controller.addSocks5Route(
+            val result = if (editId != null) {
+                controller.updateSocks5Route(
+                    routeId = editId,
                     rawName = current.socksName,
                     packageName = pkg,
                     port = port,
@@ -1273,7 +1482,17 @@ class VpnViewModel(
                     password = current.socksPassword,
                     allowUdp = current.socksAllowUdp,
                 )
-            ) {
+            } else {
+                controller.addSocks5Route(
+                    rawName = current.socksName,
+                    packageName = pkg,
+                    port = port,
+                    username = current.socksUsername,
+                    password = current.socksPassword,
+                    allowUdp = current.socksAllowUdp,
+                )
+            }
+            when (result) {
                 is VpnRouteResult.Success -> _state.update {
                     it.copy(
                         socksDialogVisible = false,
@@ -1288,6 +1507,7 @@ class VpnViewModel(
                         socksSelectedLabel = null,
                         socksSelectedIcon = null,
                         routeNotice = null,
+                        editRouteId = null,
                     )
                 }
                 is VpnRouteResult.Invalid -> _state.update { it.copy(socksError = result.message) }
@@ -1305,6 +1525,9 @@ class VpnViewModel(
     fun dismissRouteDialogs() {
         _state.update {
             it.copy(
+                defaultPickerVisible = false,
+                defaultPickerError = null,
+                editRouteId = null,
                 routeChooserVisible = false,
                 tailnetDialogVisible = false,
                 tailnetError = null,
@@ -1355,19 +1578,6 @@ class VpnViewModel(
                 socksPickerError = null,
                 socksPickerQuery = "",
             )
-        }
-    }
-
-    fun useAsDefault(routeId: String) {
-        _state.update { it.copy(routeNotice = null) }
-        viewModelScope.launch {
-            when (val result = controller.setDefaultRoute(routeId)) {
-                is VpnRouteResult.Success -> _state.update { it.copy(routeNotice = null) }
-                is VpnRouteResult.Invalid -> _state.update { it.copy(routeNotice = result.message) }
-                is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(routeNotice = result.message) }
-                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
-                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
-            }
         }
     }
 

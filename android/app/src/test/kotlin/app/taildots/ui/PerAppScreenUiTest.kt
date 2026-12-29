@@ -155,10 +155,10 @@ class PerAppScreenUiTest {
                         onOpenReset = {},
                         onDismissReset = {},
                         onConfirmReset = {},
-                        onOpenSaveProfile = {},
-                        onDismissSaveProfile = {},
-                        onCreateNameChange = {},
-                        onConfirmSaveProfile = {},
+                        onOpenNewProfile = {},
+                        onDismissNewProfile = {},
+                        onNewProfileNameChange = {},
+                        onConfirmNewProfile = {},
                         onOpenRename = {},
                         onDismissRename = {},
                         onRenameNameChange = {},
@@ -179,7 +179,10 @@ class PerAppScreenUiTest {
                         onExitRouteNameChange = {},
                         onConfirmExitRoute = {},
                         onDismissRouteDialogs = {},
-                        onUseAsDefault = {},
+                        onOpenDefaultPicker = {},
+                        onDismissDefaultPicker = {},
+                        onChooseDefaultRoute = {},
+                        onOpenRouteEditor = {},
                         onRemoveRoute = {},
                         onOpenAppsSelector = { callbacks.openSelector++ },
                         onDismissAppsSelector = { callbacks.dismissSelector++ },
@@ -247,7 +250,7 @@ class PerAppScreenUiTest {
         openAppsTab()
         compose.onNodeWithTag("vpn_apps_group_route-a").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("vpn_apps_group_badge_route-a").assertExists()
-        compose.onAllNodesWithText("Route A").assertCountEquals(1)
+        compose.onAllNodesWithText("Route A").assertCountEquals(2)
         compose.onNodeWithTag("vpn_apps_group_packages_route-a").assertExists()
         compose.onNodeWithTag("vpn_apps_group_direct").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("4 apps follow default").performScrollTo().assertIsDisplayed()

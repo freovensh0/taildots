@@ -254,22 +254,24 @@ class VpnViewModelTest {
     @Test
     fun profileDialogsValidateInlineAndMutateActiveProfile() {
         val h = harness(routeSetup())
-        h.vm.openSaveProfile()
+        h.vm.openNewProfile()
         assertTrue(h.vm.state.value.createDialogVisible)
-        h.vm.onCreateNameChange("default")
-        h.vm.confirmSaveProfile()
+        h.vm.onNewProfileNameChange("default")
+        h.vm.confirmNewProfile()
         mainRule.runCurrent()
         assertEquals("A profile with this name already exists.", h.vm.state.value.createError)
         assertTrue(h.vm.state.value.createDialogVisible)
 
-        h.vm.onCreateNameChange("Work")
-        h.vm.confirmSaveProfile()
+        h.vm.onNewProfileNameChange("Work")
+        h.vm.confirmNewProfile()
         mainRule.runCurrent()
         assertFalse(h.vm.state.value.createDialogVisible)
         assertNull(h.vm.state.value.createError)
         assertEquals(listOf("Default", "Second", "Work"), h.vm.state.value.profiles.map { it.name })
         assertEquals("Work", h.vm.state.value.activeProfileName)
         val work = h.vm.state.value.profiles.first { it.name == "Work" }
+        assertEquals("Not set", h.vm.state.value.defaultRouteLabel)
+        assertEquals(0, h.vm.state.value.appGroups.size)
 
         h.vm.openRename(work.id)
         assertNotNull(h.vm.state.value.renameDialogId)
@@ -312,9 +314,9 @@ class VpnViewModelTest {
         h.vm.requestConnect { }
         mainRule.runCurrent()
         failWrites = true
-        h.vm.openSaveProfile()
-        h.vm.onCreateNameChange("Work")
-        h.vm.confirmSaveProfile()
+        h.vm.openNewProfile()
+        h.vm.onNewProfileNameChange("Work")
+        h.vm.confirmNewProfile()
         mainRule.runCurrent()
         assertNotNull(h.vm.state.value.saveError)
         assertTrue(h.vm.state.value.bannerError.orEmpty().contains("Couldn't save"))
@@ -325,7 +327,7 @@ class VpnViewModelTest {
         mainRule.runCurrent()
         assertNull(h.vm.state.value.saveError)
         assertTrue(h.vm.state.value.profiles.any { it.name == "Work" })
-        assertEquals("Work", h.vm.state.value.activeProfileName)
+        assertEquals("Default", h.vm.state.value.activeProfileName)
         assertEquals(VpnPhase.On, h.vm.state.value.phase)
     }
 
@@ -531,8 +533,11 @@ class VpnViewModelTest {
         h.vm.confirmTailnetRoute()
         mainRule.runCurrent()
         val tailnet = h.vm.state.value.routes.single { it.kind == ROUTE_KIND_TAILNET }
-        h.vm.useAsDefault(tailnet.id)
+        h.vm.openDefaultPicker()
+        assertTrue(h.vm.state.value.defaultPickerVisible)
+        h.vm.chooseDefaultRoute(tailnet.id)
         mainRule.runCurrent()
+        assertFalse(h.vm.state.value.defaultPickerVisible)
         assertEquals("Tailnet", h.vm.state.value.defaultRouteLabel)
         assertTrue(h.vm.state.value.routes.first { it.id == tailnet.id }.isDefault)
         h.vm.removeRoute(tailnet.id)
@@ -541,7 +546,8 @@ class VpnViewModelTest {
         assertTrue(refusal.contains("Default (default)"))
         assertTrue(refusal.contains("Change those profiles first"))
         assertTrue(h.vm.state.value.routes.any { it.id == tailnet.id })
-        h.vm.useAsDefault("a")
+        h.vm.openDefaultPicker()
+        h.vm.chooseDefaultRoute("a")
         mainRule.runCurrent()
         h.vm.removeRoute(tailnet.id)
         mainRule.runCurrent()

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -53,14 +55,12 @@ import app.taildots.vpn.ROUTE_KIND_SOCKS5
 import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.ROUTE_KIND_WIREGUARD
-import app.taildots.ui.components.DotMatrixDisplay
 import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.Hairline
 import app.taildots.ui.components.IconPillButton
 import app.taildots.ui.components.InfoBanner
-import app.taildots.ui.components.KeyValueRow
 import app.taildots.ui.components.LoadingState
 import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
@@ -95,10 +95,10 @@ fun VpnScreen(
     onOpenReset: () -> Unit,
     onDismissReset: () -> Unit,
     onConfirmReset: () -> Unit,
-    onOpenSaveProfile: () -> Unit,
-    onDismissSaveProfile: () -> Unit,
-    onCreateNameChange: (String) -> Unit,
-    onConfirmSaveProfile: () -> Unit,
+    onOpenNewProfile: () -> Unit = {},
+    onDismissNewProfile: () -> Unit = {},
+    onNewProfileNameChange: (String) -> Unit = {},
+    onConfirmNewProfile: () -> Unit = {},
     onOpenRename: (String) -> Unit,
     onDismissRename: () -> Unit,
     onRenameNameChange: (String) -> Unit,
@@ -119,8 +119,11 @@ fun VpnScreen(
     onExitRouteNameChange: (String) -> Unit,
     onConfirmExitRoute: () -> Unit,
     onDismissRouteDialogs: () -> Unit,
-    onUseAsDefault: (String) -> Unit,
-    onRemoveRoute: (String) -> Unit,
+    onOpenDefaultPicker: () -> Unit = {},
+    onDismissDefaultPicker: () -> Unit = {},
+    onChooseDefaultRoute: (String) -> Unit = {},
+    onOpenRouteEditor: (String) -> Unit = {},
+    onRemoveRoute: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     onChooseWireGuard: () -> Unit = {},
     onChooseOpenVpn: () -> Unit = {},
@@ -288,21 +291,28 @@ fun VpnScreen(
         }
 
         val statusLabel = statusLabel(state.phase)
-        val statusLine = statusLine(state)
         QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
             Column {
-                DotMatrixDisplay(
-                    lines = listOf(statusLabel),
-                    contentDescription = "VPN status $statusLabel",
-                    modifier = Modifier.testTag("vpn_status_dot_matrix"),
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = statusLine,
-                    style = TaildotsStyles.bodySmall,
-                    color = colors.text,
-                    modifier = Modifier.testTag("vpn_status_text"),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_vpn),
+                        contentDescription = null,
+                        tint = colors.text,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("vpn_status_icon"),
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = TaildotsStyles.title,
+                        color = colors.text,
+                        modifier = Modifier.testTag("vpn_status_label"),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Hairline()
                 Spacer(Modifier.height(10.dp))
@@ -323,6 +333,31 @@ fun VpnScreen(
                         contentDescription = "Profiles",
                         onClick = { profilesDialogVisible = true },
                         testTag = "vpn_profile_settings",
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "DEFAULT ROUTE",
+                            style = TaildotsStyles.label,
+                            color = colors.muted,
+                        )
+                        Text(
+                            text = state.defaultRouteLabel,
+                            style = TaildotsStyles.meta,
+                            color = colors.text,
+                            modifier = Modifier.testTag("vpn_default_route_value"),
+                        )
+                    }
+                    PillButton(
+                        text = "Default route",
+                        onClick = onOpenDefaultPicker,
+                        testTag = "vpn_default_route",
                     )
                 }
                 if (state.alwaysOn || state.lockdown) {
@@ -420,7 +455,7 @@ fun VpnScreen(
             VpnTab.Routes -> RoutesSection(
                 state = state,
                 onOpenAddRoute = onOpenAddRoute,
-                onUseAsDefault = onUseAsDefault,
+                onOpenRouteEditor = onOpenRouteEditor,
                 onRemoveRoute = onRemoveRoute,
             )
             VpnTab.Apps -> AppsSection(
@@ -434,9 +469,9 @@ fun VpnScreen(
         ProfilesDialog(
             state = state,
             onDismiss = { profilesDialogVisible = false },
-            onOpenSaveProfile = {
+            onOpenNewProfile = {
                 profilesDialogVisible = false
-                onOpenSaveProfile()
+                onOpenNewProfile()
             },
             onSelectProfile = onSelectProfile,
             onOpenRename = { profileId ->
@@ -444,6 +479,14 @@ fun VpnScreen(
                 onOpenRename(profileId)
             },
             onDeleteProfile = onDeleteProfile,
+        )
+    }
+
+    if (state.defaultPickerVisible) {
+        DefaultRouteDialog(
+            state = state,
+            onDismiss = onDismissDefaultPicker,
+            onChoose = onChooseDefaultRoute,
         )
     }
 
@@ -456,26 +499,32 @@ fun VpnScreen(
 
     if (state.createDialogVisible) {
         QuietDialog(
-            title = "Save as profile",
-            onDismiss = onDismissSaveProfile,
+            title = "New profile",
+            onDismiss = onDismissNewProfile,
             modifier = Modifier.testTag("vpn_profile_create_dialog"),
             actions = {
                 PillButton(
                     text = "Cancel",
-                    onClick = onDismissSaveProfile,
+                    onClick = onDismissNewProfile,
                     testTag = "vpn_profile_create_cancel",
                 )
                 PillButton(
-                    text = "Save",
-                    onClick = onConfirmSaveProfile,
+                    text = "Create",
+                    onClick = onConfirmNewProfile,
                     style = PillStyle.Active,
                     testTag = "vpn_profile_create_save",
                 )
             },
         ) {
+            Text(
+                text = "Starts empty: no default route and no app assignments.",
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+            )
+            Spacer(Modifier.height(10.dp))
             QuietTextField(
                 value = state.createName,
-                onValueChange = onCreateNameChange,
+                onValueChange = onNewProfileNameChange,
                 placeholder = "Profile name",
                 error = state.createError,
                 testTag = "vpn_profile_create_field",
@@ -556,6 +605,7 @@ fun VpnScreen(
     if (state.wgDialogVisible) {
         WireGuardDialog(
             state = state,
+            editing = state.editRouteId != null,
             onNameChange = onWgNameChange,
             onConfigChange = onWgConfigChange,
             onPickFile = onPickWgFile,
@@ -567,6 +617,7 @@ fun VpnScreen(
     if (state.ovpnDialogVisible) {
         OpenVpnDialog(
             state = state,
+            editing = state.editRouteId != null,
             onNameChange = onOvpnNameChange,
             onConfigChange = onOvpnConfigChange,
             onUsernameChange = onOvpnUsernameChange,
@@ -580,6 +631,7 @@ fun VpnScreen(
     if (state.ssDialogVisible) {
         ShadowsocksDialog(
             state = state,
+            editing = state.editRouteId != null,
             onModeChange = onSsModeChange,
             onNameChange = onSsNameChange,
             onLinkChange = onSsLinkChange,
@@ -605,6 +657,7 @@ fun VpnScreen(
     if (state.socksDialogVisible) {
         Socks5Dialog(
             state = state,
+            editing = state.editRouteId != null,
             onNameChange = onSocksNameChange,
             onPortChange = onSocksPortChange,
             onUsernameChange = onSocksUsernameChange,
@@ -629,6 +682,7 @@ fun VpnScreen(
         TailnetDialog(
             name = state.tailnetName,
             error = state.tailnetError,
+            editing = state.editRouteId != null,
             onNameChange = onTailnetNameChange,
             onDismiss = onDismissTailnet,
             onConfirm = onConfirmTailnet,
@@ -647,6 +701,7 @@ fun VpnScreen(
     if (state.exitRouteDialogVisible) {
         ExitRouteDialog(
             state = state,
+            editing = state.editRouteId != null,
             onNameChange = onExitRouteNameChange,
             onDismiss = onDismissExitRoute,
             onConfirm = onConfirmExitRoute,
@@ -744,7 +799,7 @@ private enum class VpnTab {
 private fun ProfilesDialog(
     state: VpnUiState,
     onDismiss: () -> Unit,
-    onOpenSaveProfile: () -> Unit,
+    onOpenNewProfile: () -> Unit,
     onSelectProfile: (String) -> Unit,
     onOpenRename: (String) -> Unit,
     onDeleteProfile: (String) -> Unit,
@@ -770,7 +825,7 @@ private fun ProfilesDialog(
         if (state.profiles.isEmpty()) {
             EmptyState(
                 title = "No profiles yet",
-                body = "Save a profile to keep this VPN setup.",
+                body = "Create a profile to keep a separate VPN setup.",
                 testTag = "vpn_profiles_empty",
             )
         } else {
@@ -786,22 +841,92 @@ private fun ProfilesDialog(
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(
+        PillButton(
+            text = "New profile",
+            onClick = onOpenNewProfile,
+            testTag = "vpn_new_profile",
+        )
+    }
+}
+
+@Composable
+private fun DefaultRouteDialog(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onChoose: (String) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    QuietDialog(
+        title = "Default route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_default_route_dialog"),
+        actions = {
+            PillButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                testTag = "vpn_default_route_cancel",
+            )
+        },
+    ) {
+        if (state.defaultPickerError != null) {
+            ErrorBanner(message = state.defaultPickerError, testTag = "vpn_default_route_error")
+            Spacer(Modifier.height(8.dp))
+        }
+        val current = when (state.defaultRouteLabel) {
+            "Not set", "Missing route" -> null
+            "Direct" -> DIRECT
+            else -> state.routes.firstOrNull { it.name == state.defaultRouteLabel }?.id
+        }
+        PillButton(
+            text = if (current == DIRECT) "Direct (selected)" else "Direct",
+            onClick = { onChoose(DIRECT) },
+            style = if (current == DIRECT) PillStyle.Active else PillStyle.Idle,
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+            testTag = "vpn_default_choice_direct",
+        )
+        Spacer(Modifier.height(8.dp))
+        if (state.routes.isEmpty()) {
             Text(
-                text = "Save the current setup under a new name.",
+                text = "No routes configured. Add a route in Routes to use it as default.",
                 style = TaildotsStyles.bodySmall,
                 color = colors.muted,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.testTag("vpn_default_route_empty"),
             )
-            PillButton(
-                text = "Save as profile",
-                onClick = onOpenSaveProfile,
-                testTag = "vpn_save_profile",
-            )
+        } else {
+            state.routes.forEach { route ->
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = route.name,
+                            style = TaildotsStyles.body,
+                            color = colors.text,
+                        )
+                        val detail = listOfNotNull(
+                            route.badge,
+                            route.unavailableReason ?: route.detail ?: route.exitNodeName,
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                        if (detail.isNotBlank()) {
+                            Text(
+                                text = detail,
+                                style = TaildotsStyles.bodySmall,
+                                color = if (route.unavailableReason != null) colors.signal else colors.muted,
+                            )
+                        }
+                    }
+                    PillButton(
+                        text = if (route.isDefault) "Selected" else "Choose",
+                        onClick = { onChoose(route.id) },
+                        enabled = !route.isDefault,
+                        style = if (route.isDefault) PillStyle.Active else PillStyle.Idle,
+                        testTag = "vpn_default_choice_${route.id}",
+                    )
+                }
+            }
         }
     }
 }
@@ -862,24 +987,12 @@ private fun ProfileRow(
 private fun RoutesSection(
     state: VpnUiState,
     onOpenAddRoute: () -> Unit,
-    onUseAsDefault: (String) -> Unit,
+    onOpenRouteEditor: (String) -> Unit,
     onRemoveRoute: (String) -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Routes")
     Spacer(Modifier.height(8.dp))
-    Box(modifier = Modifier.testTag("vpn_default_route")) {
-        KeyValueRow(label = "Default route", value = state.defaultRouteLabel)
-    }
-    if (state.defaultRouteLabel != "Direct") {
-        Spacer(Modifier.height(4.dp))
-        PillButton(
-            text = "Use Direct as default",
-            onClick = { onUseAsDefault(DIRECT) },
-            testTag = "vpn_route_use_direct_default",
-        )
-    }
-    Spacer(Modifier.height(4.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -929,7 +1042,7 @@ private fun RoutesSection(
         state.routes.forEach { route ->
             RouteRow(
                 route = route,
-                onUseAsDefault = { onUseAsDefault(route.id) },
+                onEdit = { onOpenRouteEditor(route.id) },
                 onRemove = { onRemoveRoute(route.id) },
             )
             Hairline()
@@ -940,7 +1053,7 @@ private fun RoutesSection(
 @Composable
 private fun RouteRow(
     route: VpnRouteRow,
-    onUseAsDefault: () -> Unit,
+    onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
@@ -971,9 +1084,17 @@ private fun RouteRow(
                     text = "DEFAULT",
                     style = TaildotsStyles.label,
                     color = colors.muted,
-                    modifier = Modifier.testTag("vpn_route_is_default_${route.id}"),
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .testTag("vpn_route_is_default_${route.id}"),
                 )
             }
+            IconPillButton(
+                icon = R.drawable.ic_settings,
+                contentDescription = "Edit ${route.name}",
+                onClick = onEdit,
+                testTag = "vpn_route_edit_${route.id}",
+            )
         }
         val detail = if (route.kind == ROUTE_KIND_TAILSCALE_EXIT) {
             listOfNotNull(
@@ -1002,20 +1123,12 @@ private fun RouteRow(
             )
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PillButton(
-                text = "Use as default",
-                onClick = onUseAsDefault,
-                enabled = !route.isDefault,
-                testTag = "vpn_route_use_default_${route.id}",
-            )
-            PillButton(
-                text = "Remove",
-                onClick = onRemove,
-                style = PillStyle.Signal,
-                testTag = "vpn_route_remove_${route.id}",
-            )
-        }
+        PillButton(
+            text = "Remove",
+            onClick = onRemove,
+            style = PillStyle.Signal,
+            testTag = "vpn_route_remove_${route.id}",
+        )
     }
 }
 
@@ -1109,13 +1222,14 @@ private fun RouteChooserDialog(
 private fun TailnetDialog(
     name: String,
     error: String?,
+    editing: Boolean,
     onNameChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
-        title = "Add Tailnet route",
+        title = if (editing) "Edit Tailnet route" else "Add Tailnet route",
         onDismiss = onDismiss,
         modifier = Modifier.testTag("vpn_tailnet_dialog"),
         actions = {
@@ -1275,13 +1389,14 @@ private fun ExitNodeRow(
 @Composable
 private fun ExitRouteDialog(
     state: VpnUiState,
+    editing: Boolean,
     onNameChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
-        title = "Add exit node route",
+        title = if (editing) "Edit exit node route" else "Add exit node route",
         onDismiss = onDismiss,
         modifier = Modifier.testTag("vpn_exit_route_dialog"),
         actions = {
@@ -1324,6 +1439,7 @@ private fun ExitRouteDialog(
 @Composable
 private fun WireGuardDialog(
     state: VpnUiState,
+    editing: Boolean,
     onNameChange: (String) -> Unit,
     onConfigChange: (String) -> Unit,
     onPickFile: () -> Unit,
@@ -1332,7 +1448,7 @@ private fun WireGuardDialog(
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
-        title = "Add WireGuard route",
+        title = if (editing) "Edit WireGuard route" else "Add WireGuard route",
         onDismiss = onDismiss,
         modifier = Modifier.testTag("vpn_wireguard_dialog"),
         actions = {
@@ -1387,6 +1503,7 @@ private fun WireGuardDialog(
 @Composable
 private fun OpenVpnDialog(
     state: VpnUiState,
+    editing: Boolean,
     onNameChange: (String) -> Unit,
     onConfigChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
@@ -1397,7 +1514,7 @@ private fun OpenVpnDialog(
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
-        title = "Add OpenVPN route",
+        title = if (editing) "Edit OpenVPN route" else "Add OpenVPN route",
         onDismiss = onDismiss,
         modifier = Modifier.testTag("vpn_openvpn_dialog"),
         actions = {
@@ -1467,6 +1584,7 @@ private fun OpenVpnDialog(
 @Composable
 private fun ShadowsocksDialog(
     state: VpnUiState,
+    editing: Boolean,
     onModeChange: (Boolean) -> Unit,
     onNameChange: (String) -> Unit,
     onLinkChange: (String) -> Unit,
@@ -1481,7 +1599,7 @@ private fun ShadowsocksDialog(
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
-        title = "Add Shadowsocks route",
+        title = if (editing) "Edit Shadowsocks route" else "Add Shadowsocks route",
         onDismiss = onDismiss,
         modifier = Modifier.testTag("vpn_shadowsocks_dialog"),
         actions = {
@@ -1633,6 +1751,7 @@ private fun WeakConfirmDialog(
 @Composable
 private fun Socks5Dialog(
     state: VpnUiState,
+    editing: Boolean,
     onNameChange: (String) -> Unit,
     onPortChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
@@ -1644,7 +1763,7 @@ private fun Socks5Dialog(
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
-        title = "Add phone SOCKS5 proxy",
+        title = if (editing) "Edit phone SOCKS5 proxy" else "Add phone SOCKS5 proxy",
         onDismiss = onDismiss,
         modifier = Modifier.testTag("vpn_socks5_dialog"),
         actions = {
@@ -1920,15 +2039,6 @@ private fun statusLabel(phase: VpnPhase): String = when (phase) {
     VpnPhase.Paused -> "PAUSED"
     VpnPhase.Blocked -> "BLOCKED"
     VpnPhase.Error -> "ERROR"
-}
-
-private fun statusLine(state: VpnUiState): String = when (state.phase) {
-    VpnPhase.Off -> "VPN is off."
-    VpnPhase.Connecting -> "Connecting VPN…"
-    VpnPhase.On -> "VPN is on."
-    VpnPhase.Paused -> "VPN is paused. Traffic uses the normal connection."
-    VpnPhase.Blocked -> "Apps are blocked to prevent leaks."
-    VpnPhase.Error -> "VPN encountered an error."
 }
 
 private fun formatRemaining(ms: Long): String {

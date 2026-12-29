@@ -283,6 +283,49 @@ class OwnVpnControllerTest {
     }
 
     @Test
+    fun updateRoutesValidatesAndPersistsAllTypes() = runBlocking {
+        val h = harness()
+        assertEquals(VpnRouteResult.Success, h.controller.addWireGuardRoute("Home", wgConfig()))
+        assertEquals(VpnRouteResult.Success, h.controller.addOpenVpnRoute("Office", ovpnConfig(), "alice", "secret"))
+        assertEquals(VpnRouteResult.Success, h.controller.addTailnetRoute("Tailnet"))
+        val wg = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_WIREGUARD }
+        val ovpn = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_OPENVPN }
+        val tailnet = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_TAILNET }
+
+        assertInvalid(h.controller.updateTailnetRoute(tailnet.id, " "), "route name")
+        assertInvalid(h.controller.updateTailnetRoute("missing", "Name"), "not found")
+        assertInvalid(h.controller.updateExitRoute(tailnet.id, "Name"), "not found")
+        assertEquals(VpnRouteResult.Success, h.controller.updateTailnetRoute(tailnet.id, "My tailnet"))
+        assertEquals("My tailnet", h.store.readySetup()!!.route(tailnet.id)?.name)
+
+        assertEquals(VpnRouteResult.Success, h.controller.updateWireGuardRoute(wg.id, "Home 2", wgConfig()))
+        val updatedWg = h.store.readySetup()!!.route(wg.id)!!
+        assertEquals("Home 2", updatedWg.name)
+        assertEquals("Home 2", updatedWg.wg?.name)
+        assertInvalid(h.controller.updateWireGuardRoute(wg.id, "Home 3", "bogus"), "config")
+
+        assertEquals(VpnRouteResult.Success, h.controller.updateOpenVpnRoute(ovpn.id, "Office 2", ovpnConfig(), "bob", "pw2"))
+        val updatedOvpn = h.store.readySetup()!!.route(ovpn.id)!!
+        assertEquals("Office 2", updatedOvpn.name)
+        assertEquals("bob", updatedOvpn.ovpn?.username)
+        assertEquals("pw2", updatedOvpn.ovpn?.password)
+        assertInvalid(h.controller.updateOpenVpnRoute(ovpn.id, "Office 3", "not-a-config", "", ""))
+
+        assertEquals(VpnRouteResult.Success, h.controller.addSocks5Route("Phone", "com.example.proxy", 1080, "", "", false))
+        val socks = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_SOCKS5 }
+        assertEquals(VpnRouteResult.Success, h.controller.updateSocks5Route(socks.id, "Phone 2", "com.example.proxy", 1081, "u", "p", true))
+        val updatedSocks = h.store.readySetup()!!.route(socks.id)!!
+        assertEquals("Phone 2", updatedSocks.name)
+        assertEquals(1081, updatedSocks.socks5?.port)
+        assertTrue(updatedSocks.socks5?.allowUdp == true)
+        h.companion.installed = false
+        assertInvalid(h.controller.updateSocks5Route(socks.id, "Phone 3", "com.example.proxy", 1082, "", "", false), "isn't installed")
+        h.companion.installed = true
+        h.consent.lockdownValue = true
+        assertInvalid(h.controller.updateSocks5Route(socks.id, "Phone 3", "com.example.proxy", 1082, "", "", false), "Block connections without VPN")
+    }
+
+    @Test
     fun connectedAddDefaultRemoveReloadLiveAndCompanionRemovalFailsClosed() = runBlocking {
         val h = harness()
         assertNull(h.controller.requestConnect())

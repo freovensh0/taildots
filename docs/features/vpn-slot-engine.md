@@ -68,11 +68,11 @@ Out of scope:
   id and, from `per-app-routing`, app assignments; it never duplicates route secrets.
   Route ids and profile ids are stable opaque ids. Names are 1-24 characters after trim,
   reject control characters and are unique case-insensitively. Profiles are manual:
-  edits to the active profile write through and apply live, **Save as profile** copies the
-  active profile to a new named profile and makes it active, and Select, Rename and
-  Delete are explicit actions. The last profile cannot be deleted; the active profile
-  must be switched away from before it can be deleted. There is no network-based auto
-  switch.
+  edits to the active profile write through and apply live, **New profile** creates an
+  empty named profile with no default route, app assignments or signers and makes it
+  active (leaving existing profiles untouched, replacing the former copy-based **Save as
+  profile**), and Select, Rename and Delete are explicit actions. The last profile cannot be deleted; the active profile must be
+  switched away from before it can be deleted. There is no network-based auto switch.
 - Default route and connection semantics: a profile's default route starts unset. An
   explicit **Direct** default is allowed once `per-app-routing` adds Direct choices and
   means unassigned apps use the normal connection; the Routes section exposes **Use
@@ -132,10 +132,13 @@ Out of scope:
   to Devices.
 - VPN page foundation:
   - Header with Back pill and dot-matrix title **VPN**.
-  - Status block (quiet-instrument-ui card like the Devices status card) with one
-    dot-matrix moment, state text and the active profile row with its settings icon for
-    states: **Off**, **Connecting**, **On**, **Paused**, **Blocked**, **Error**, plus
-    Always-on and lockdown indicators when Android reports them.
+  - Status block (quiet-instrument-ui card like the Devices status card) with a large
+    VPN shield icon beside one dot-matrix state word (**OFF**, **ON**, **PAUSED**,
+    **BLOCKED**, **ERROR**; no explanatory state sentence), the active profile row with
+    its settings icon, the active default route row with a **Default route** pill that
+    opens the default-route chooser, and connection controls for states: **Off**,
+    **Connecting**, **On**, **Paused**, **Blocked**, **Error**, plus Always-on and
+    lockdown indicators when Android reports them.
   - Connection controls inside the status card: **Connect** when off; **Disconnect**
     while connecting/on/blocked; **Pause** choices 5 minutes, 15 minutes, 1 hour while
     on; when paused show deadline, remaining time, **Resume** and **Disconnect**. Pause
@@ -147,10 +150,16 @@ Out of scope:
     settings** action.
   - **Profiles** control: the active profile name sits in the status card with a settings
     icon button; pressing it opens a profile dialog that lists profiles with Select,
-    Rename and Delete plus **Save as profile**; create/rename dialogs validate name rules
-    and show inline errors; deleting the only profile is disabled, deleting the active
-    profile explains that another profile must be selected first. No Wi-Fi automatic
-    switch controls.
+    Rename and Delete plus **New profile**; create/rename dialogs validate name rules
+    and show inline errors; **New profile** creates an empty profile from scratch (no
+    route, default or app assignment); deleting the only profile is disabled, deleting
+    the active profile explains that another profile must be selected first. No Wi-Fi
+    automatic switch controls.
+  - **Default route chooser**: the status card shows the active default (**Not set**,
+    **Direct**, or the route name) with a **Default route** pill; pressing it opens a
+    dialog listing **Direct** and every configured route, marks the current choice and
+    saves the selected choice as the active profile's default with live apply and
+    rollback. Route rows do not carry **Use as default** buttons.
   - **Routes / Apps tabs** foundation: the page body below the status card uses two
     PillToggle segments, **Routes** and **Apps**, like the Inbox segments. Routes shows
     the active default, route controls and the route list, plus real empty state **No
@@ -242,8 +251,8 @@ Out of scope:
 
 - [x] JVM/Robolectric tests cover `VpnStore` round-trip, atomic write, corrupt data,
       newer format, missing Keystore key, failed write rollback and confirmed reset.
-- [x] Tests cover profile create/save-as/rename/delete/select rules, name validation,
-      limits, write-through persistence and absence of automatic switching.
+- [x] Tests cover profile create-from-scratch/rename/delete/select rules, name
+      validation, limits, write-through persistence and absence of automatic switching.
 - [x] Compiler/engine unit tests cover block-all config rejection of app traffic and DNS
       (taildots itself stays outside the TUN), config validation before start, live reload
       success, rollback on failed profile switch and block-all when rollback fails.

@@ -54,7 +54,7 @@ class VpnStoreTest {
         assertEquals(1, keys.createCalls)
 
         val updated = store.update { setup ->
-            VpnProfiles.saveAs(setup, "Work", "p-work")
+            VpnProfiles.newProfile(setup, "Work", "p-work")
         }
         assertTrue(updated is VpnStoreResult.Success)
         val reopened = newStore(dir, keys)
@@ -252,7 +252,7 @@ class VpnStoreTest {
         val keys = InMemoryVpnKeyProvider()
         val store = newStore(dir, keys)
         store.load()
-        store.update { VpnProfiles.saveAs(it, "Old", "p-old") }
+        store.update { VpnProfiles.newProfile(it, "Old", "p-old") }
         val file = File(dir, "setup.bin")
         file.writeBytes("corrupt".toByteArray())
         assertFalse(store.reload())

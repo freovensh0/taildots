@@ -158,7 +158,11 @@ Out of scope:
   **Shadowsocks** and **Phone SOCKS5 proxy** in quiet-instrument-ui pill/list style.
   Configured route rows show the type badge (`WG`, `OV`, `SS`, `S5`, `TS`), name,
   non-secret endpoint or Tailscale node, default marker, unavailable badge with a
-  one-line reason when applicable, and **Use as default** and **Remove** actions.
+  one-line reason when applicable, a settings icon that opens a popup dialog to edit the
+  route's name and type-specific settings (WireGuard config, OpenVPN config/login,
+  Shadowsocks link/manual fields, SOCKS5 app/port/credentials/UDP, Tailnet name, exit
+  route name) with live apply and rollback, and a **Remove** action. Default selection
+  lives in the status card's **Default route** chooser, not on route rows.
 - WireGuard flow: choose **WireGuard**; keep or edit the prefilled route name (from the
   file name when available); choose **Choose file** (Storage Access Framework
   `OpenDocument`, read once with the size cap) or **Paste config**; validate before
@@ -184,8 +188,8 @@ Out of scope:
   is stored.
 - Unavailable or stale states: a saved route whose companion app is uninstalled, updated
   with a different signer, not listening, or whose stored config no longer parses shows
-  an unavailable badge and reason. **Use as default** or Connect while such a route is
-  active shows the failure (live apply rollback or block-all); the route is never
+  an unavailable badge and reason. Choosing it as default or Connect while such a route
+  is active shows the failure (live apply rollback or block-all); the route is never
   silently deleted or replaced. Removing it is allowed only after references are
   cleared.
 - Connected behavior: adding, removing or defaulting a route persists through

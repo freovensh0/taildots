@@ -33,7 +33,7 @@ class VpnProfilesTest {
             VpnNameResult.Invalid("A profile with this name already exists."),
             VpnProfiles.validateName("default", setup),
         )
-        val withWork = VpnProfiles.saveAs(setup, "Work", "p-work")
+        val withWork = VpnProfiles.newProfile(setup, "Work", "p-work")
         assertEquals(
             VpnNameResult.Invalid("A profile with this name already exists."),
             VpnProfiles.validateName("WORK", withWork),
@@ -42,7 +42,7 @@ class VpnProfilesTest {
     }
 
     @Test
-    fun saveAsCopiesActiveAndMakesNewProfileActive() {
+    fun newProfileStartsEmptyAndMakesNewProfileActive() {
         val base = VpnSetup(
             routes = listOf(VpnRoute("route-a", "Route A", "test")),
             profiles = listOf(
@@ -51,19 +51,22 @@ class VpnProfilesTest {
                     name = "Default",
                     defaultRouteId = "route-a",
                     apps = mapOf("com.example" to "route-a"),
+                    appSigners = mapOf("com.example" to "pin"),
                 ),
             ),
             activeProfileId = INITIAL_PROFILE_ID,
         )
-        val next = VpnProfiles.saveAs(base, "Copy", "p-copy")
+        val next = VpnProfiles.newProfile(base, "Fresh", "p-fresh")
         assertEquals(2, next.profiles.size)
-        assertEquals("p-copy", next.activeProfileId)
-        val copy = next.profiles.first { it.id == "p-copy" }
-        assertEquals("Copy", copy.name)
-        assertEquals("route-a", copy.defaultRouteId)
-        assertEquals(mapOf("com.example" to "route-a"), copy.apps)
+        assertEquals("p-fresh", next.activeProfileId)
+        val fresh = next.profiles.first { it.id == "p-fresh" }
+        assertEquals("Fresh", fresh.name)
+        assertNull(fresh.defaultRouteId)
+        assertTrue(fresh.apps.isEmpty())
+        assertTrue(fresh.appSigners.isEmpty())
         val original = next.profiles.first { it.id == INITIAL_PROFILE_ID }
-        assertEquals("Default", original.name)
+        assertEquals("route-a", original.defaultRouteId)
+        assertEquals(mapOf("com.example" to "route-a"), original.apps)
     }
 
     @Test
@@ -73,7 +76,7 @@ class VpnProfilesTest {
             val id = "p-$index"
             val validation = VpnProfiles.validateName("Profile $index", setup)
             assertTrue(validation is VpnNameResult.Valid)
-            setup = VpnProfiles.saveAs(setup, (validation as VpnNameResult.Valid).name, id)
+            setup = VpnProfiles.newProfile(setup, (validation as VpnNameResult.Valid).name, id)
         }
         assertEquals(MAX_PROFILES, setup.profiles.size)
         assertEquals(MAX_PROFILES, setup.profiles.map { it.name.lowercase() }.distinct().size)
@@ -82,8 +85,8 @@ class VpnProfilesTest {
     @Test
     fun selectRenameDeleteRulesAndNoAutomaticSwitch() {
         val setup = VpnSetup.fresh()
-        val one = VpnProfiles.saveAs(setup, "One", "p-one")
-        val two = VpnProfiles.saveAs(one, "Two", "p-two")
+        val one = VpnProfiles.newProfile(setup, "One", "p-one")
+        val two = VpnProfiles.newProfile(one, "Two", "p-two")
         assertEquals("p-two", two.activeProfileId)
 
         val selected = VpnProfiles.select(two, "p-one")
@@ -107,7 +110,7 @@ class VpnProfilesTest {
             val store = VpnStore(dir, keys)
             store.load()
             val saved = store.update { setup ->
-                val withWork = VpnProfiles.saveAs(setup, "Work", "p-work")
+                val withWork = VpnProfiles.newProfile(setup, "Work", "p-work")
                 VpnProfiles.select(withWork, INITIAL_PROFILE_ID)
             }
             assertTrue(saved is VpnStoreResult.Success)

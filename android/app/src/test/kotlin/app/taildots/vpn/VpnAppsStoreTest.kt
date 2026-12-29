@@ -60,22 +60,23 @@ class VpnAppsStoreTest {
     }
 
     @Test
-    fun saveAsProfileCopiesAppsAndPinsWhileRenameAndDeletePreserveOrRemoveAssignments() {
+    fun newProfileStartsWithoutAppsOrPinsWhileRenameAndDeletePreserveOrRemoveAssignments() {
         val base = setup()
-        val saved = VpnProfiles.saveAs(base, "Copy", "p-copy")
-        val copy = saved.profiles.first { it.id == "p-copy" }
-        assertEquals(base.activeProfile!!.apps, copy.apps)
-        assertEquals(base.activeProfile!!.appSigners, copy.appSigners)
-        assertEquals("p-copy", saved.activeProfileId)
-        val original = saved.profiles.first { it.id == INITIAL_PROFILE_ID }
+        val created = VpnProfiles.newProfile(base, "Fresh", "p-fresh")
+        val fresh = created.profiles.first { it.id == "p-fresh" }
+        assertTrue(fresh.apps.isEmpty())
+        assertTrue(fresh.appSigners.isEmpty())
+        assertEquals("p-fresh", created.activeProfileId)
+        val original = created.profiles.first { it.id == INITIAL_PROFILE_ID }
         assertEquals(base.activeProfile!!.apps, original.apps)
+        assertEquals(base.activeProfile!!.appSigners, original.appSigners)
 
-        val renamed = VpnProfiles.rename(saved, "p-copy", "Renamed")
-        assertEquals(base.activeProfile!!.apps, renamed.profiles.first { it.id == "p-copy" }.apps)
-        assertEquals(base.activeProfile!!.appSigners, renamed.profiles.first { it.id == "p-copy" }.appSigners)
+        val renamed = VpnProfiles.rename(created, "p-fresh", "Renamed")
+        assertTrue(renamed.profiles.first { it.id == "p-fresh" }.apps.isEmpty())
+        assertTrue(renamed.profiles.first { it.id == "p-fresh" }.appSigners.isEmpty())
 
-        val deleted = VpnProfiles.delete(renamed, "p-copy")
-        assertFalse(deleted.profiles.any { it.id == "p-copy" })
+        val deleted = VpnProfiles.delete(renamed, "p-fresh")
+        assertFalse(deleted.profiles.any { it.id == "p-fresh" })
         assertEquals(base.activeProfile!!.apps, deleted.profiles.first { it.id == INITIAL_PROFILE_ID }.apps)
         assertEquals(base.activeProfile!!.appSigners, deleted.profiles.first { it.id == INITIAL_PROFILE_ID }.appSigners)
     }

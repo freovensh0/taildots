@@ -310,9 +310,19 @@ class OwnVpnViewModelTest {
         assertNull(route.unavailableReason)
 
         h.gateway.installed = false
-        h.vm.useAsDefault(route.id)
+        h.vm.refreshTailscale()
         mainRule.runCurrent()
-        assertTrue(h.vm.state.value.routes.single { it.id == route.id }.unavailableReason.orEmpty().contains("isn't installed"))
+        h.vm.openRouteEditor(route.id)
+        assertTrue(h.vm.state.value.socksDialogVisible)
+        h.vm.onSocksNameChange("Phone 2")
+        h.vm.confirmSocks5()
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.socksError.orEmpty().contains("isn't installed"))
+        h.vm.dismissSocks5()
+        h.vm.openDefaultPicker()
+        h.vm.chooseDefaultRoute(route.id)
+        mainRule.runCurrent()
+        assertEquals("Phone", h.vm.state.value.defaultRouteLabel)
     }
 
     @Test

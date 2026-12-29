@@ -270,14 +270,15 @@ class VpnControllerTest {
     @Test
     fun profileOperationsValidatePersistAndEnforceRules() = runBlocking {
         val h = harness(routeSetup())
-        assertTrue(h.controller.saveAsProfile("  ") is VpnProfileResult.Invalid)
-        assertTrue(h.controller.saveAsProfile("default") is VpnProfileResult.Invalid)
-        assertEquals(VpnProfileResult.Success, h.controller.saveAsProfile("  Work  "))
+        assertTrue(h.controller.newProfile("  ") is VpnProfileResult.Invalid)
+        assertTrue(h.controller.newProfile("default") is VpnProfileResult.Invalid)
+        assertEquals(VpnProfileResult.Success, h.controller.newProfile("  Work  "))
         var setup = h.store.readySetup()!!
         assertEquals(3, setup.profiles.size)
         val work = setup.profiles.first { it.name == "Work" }
         assertEquals("p-1", work.id)
-        assertEquals("a", work.defaultRouteId)
+        assertNull(work.defaultRouteId)
+        assertTrue(work.apps.isEmpty())
         assertEquals("p-1", setup.activeProfileId)
 
         assertTrue(h.controller.renameProfile("p-1", "Second") is VpnProfileResult.Invalid)
@@ -300,11 +301,11 @@ class VpnControllerTest {
         val h = harness()
         assertTrue(h.controller.deleteProfile(INITIAL_PROFILE_ID) is VpnProfileResult.Invalid)
         for (index in 1 until MAX_PROFILES) {
-            val result = h.controller.saveAsProfile("Profile $index")
+            val result = h.controller.newProfile("Profile $index")
             assertEquals(VpnProfileResult.Success, result)
         }
         assertEquals(MAX_PROFILES, h.store.readySetup()!!.profiles.size)
-        val over = h.controller.saveAsProfile("Too many")
+        val over = h.controller.newProfile("Too many")
         assertTrue(over is VpnProfileResult.Invalid)
         assertTrue((over as VpnProfileResult.Invalid).message.contains("20 profiles"))
 
@@ -346,7 +347,7 @@ class VpnControllerTest {
         failWrites = true
         assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
         val beforeProfiles = h.store.readySetup()!!.profiles.map { it.name }
-        val result = h.controller.saveAsProfile("Work")
+        val result = h.controller.newProfile("Work")
         assertTrue(result is VpnProfileResult.SaveFailed)
         assertEquals(beforeProfiles, h.store.readySetup()!!.profiles.map { it.name })
         assertNotNull(h.store.saveError.value)
@@ -355,7 +356,8 @@ class VpnControllerTest {
         val startedBefore = h.engine.started.size
         assertTrue(h.controller.retrySave())
         assertNull(h.store.saveError.value)
-        assertEquals("Work", h.store.readySetup()!!.activeProfile?.name)
+        assertTrue(h.store.readySetup()!!.profiles.any { it.name == "Work" })
+        assertEquals(INITIAL_PROFILE_ID, h.store.readySetup()!!.activeProfileId)
         assertTrue(h.engine.started.size >= startedBefore)
     }
 
