@@ -1,6 +1,6 @@
 #!/bin/bash
 # Writes android/app/src/main/assets/notices.txt with the licences of the code linked into
-# libbox plus taildots' own GPL-3.0 text. Run after scripts/build-libbox.sh.
+# libbox and the taildots Go bridge, plus taildots' own GPL-3.0 text. Run after scripts/build-libbox.sh.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,7 +11,13 @@ OUT="$ROOT/android/app/src/main/assets/notices.txt"
 mkdir -p "$(dirname "$OUT")"
 
 [ -d "$SB" ] || { echo "error: sing-box checkout not found at $SB; run scripts/build-libbox.sh first" >&2; exit 1; }
-export GOTOOLCHAIN=go1.26.11 GOFLAGS=-mod=mod
+workspace="${WORK:-$HOME/.cache/taildots-libbox}/bind-workspace"
+if [ ! -f "$workspace/go.work" ]; then
+  rm -rf "$workspace" && mkdir -p "$workspace"
+  (cd "$workspace" && GOWORK=off go work init "$ROOT" "$SB")
+fi
+export GOTOOLCHAIN=go1.26.11
+export GOWORK="$workspace/go.work"
 
 licence_file() {
   ls "$1" 2>/dev/null | grep -iE '^(LICEN[CS]E|COPYING)' | head -n 1 || true
@@ -26,7 +32,7 @@ show() {
 }
 
 deps() {
-  (cd "$SB" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 go list -tags "$TAGS" -deps -f "$1" ./experimental/libbox)
+  (cd "$SB" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 go list -tags "$TAGS" -deps -f "$1" ./experimental/libbox github.com/freovensh0/taildots/bridge)
 }
 
 {

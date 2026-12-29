@@ -40,8 +40,9 @@ Out of scope:
   `36c518d82febfc36a2ce65ab5557ab14948e9afa`) built for arm64 Android with Go 1.26.11
   and gomobile/gobind. Add a reproducible `scripts/build-libbox.sh` that fetches the
   pinned source, applies only the patches taildots needs under `tools/libbox/`, strips
-  non-runtime compiler comments for determinism, writes `android/app/libs/libbox.aar` and
-  a committed SHA-256 file. Gradle verifies the built AAR against the checksum before
+  non-runtime compiler comments for determinism, binds the taildots Go bridge in the same
+  gomobile invocation so the app has one Go runtime, writes `android/app/libs/libbox.aar`
+  and a committed SHA-256 file. Gradle verifies the built AAR against the checksum before
   assembly; CI builds the AAR before Gradle. Unbraid-derived source keeps GPL-3.0
   attribution and license notices, and a notices script writes the third-party license
   text bundled in the app.

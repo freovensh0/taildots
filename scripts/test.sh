@@ -19,12 +19,8 @@ if [ -z "${ANDROID_HOME:-}" ] && [ -d /home/deploy/opt/android-sdk ]; then
   export ANDROID_HOME
 fi
 
-if [ ! -f android/app/libs/taildots-core.aar ] ||
-  [ -n "$(find bridge internal -type f -newer android/app/libs/taildots-core.aar -print -quit)" ]; then
-  ./scripts/build-android-aar.sh
-fi
-
-if [ ! -f android/app/libs/libbox.aar ]; then
+if [ ! -f android/app/libs/libbox.aar ] ||
+  [ -n "$(find bridge internal -type f -newer android/app/libs/libbox.aar -print -quit)" ]; then
   ./scripts/build-libbox.sh
 fi
 

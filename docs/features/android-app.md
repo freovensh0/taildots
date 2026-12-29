@@ -28,8 +28,9 @@ module, desktop Compose, iOS, and any telemetry or update checks.
   tailnet/protocol state in its SQLite store. Room stores Android-local settings/drafts
   and cached device/inbox snapshots for offline-first reads; Koin provides repositories
   and ViewModels; UI reads `Flow` state.
-- Go core integration: `scripts/build-android-aar.sh` builds `taildots-core.aar` via
-  gomobile bind for `android/arm64`; Gradle consumes the AAR. `TaildotsService` is a
+- Go core integration: `scripts/build-libbox.sh` binds the taildots Go bridge together
+  with libbox in one `libbox.aar` for `android/arm64` (one Go runtime per process);
+  Gradle consumes the AAR. `TaildotsService` is a
   foreground service with a persistent low-priority notification that starts the core,
   keeps tsnet connected and receives sends/clipboard updates; on by default after login
   and can be turned off in Settings (connection then lives only while the app is open).

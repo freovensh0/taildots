@@ -8,12 +8,8 @@ VERSION=$(tr -d '[:space:]' < VERSION)
 mkdir -p bin
 go build -trimpath -ldflags "-X main.version=$VERSION" -o bin/taildots ./cmd/taildots
 
-if [ ! -f android/app/libs/taildots-core.aar ] ||
-  [ -n "$(find bridge internal -type f -newer android/app/libs/taildots-core.aar -print -quit)" ]; then
-  ./scripts/build-android-aar.sh
-fi
-
-if [ ! -f android/app/libs/libbox.aar ]; then
+if [ ! -f android/app/libs/libbox.aar ] ||
+  [ -n "$(find bridge internal -type f -newer android/app/libs/libbox.aar -print -quit)" ]; then
   ./scripts/build-libbox.sh
 fi
 

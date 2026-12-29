@@ -1,6 +1,7 @@
 #!/bin/bash
 # Reproducible build of android/app/libs/libbox.aar: sing-box v1.14.7 for arm64 Android,
 # with only the patches under tools/libbox applied. Writes libbox.aar and its SHA-256 file.
+# The AAR also binds the taildots Go bridge so the app contains a single Go runtime.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,26 +38,13 @@ export PATH="$BIN:$PATH"
 go install "github.com/sagernet/gomobile/cmd/gomobile@v0.1.13"
 go install "github.com/sagernet/gomobile/cmd/gobind@v0.1.13"
 
-# taildots-core.aar also uses gomobile's go.* Java runtime classes. Relocate
-# libbox's copy after generation so both AARs can be linked into the app.
-mv "$BIN/gobind" "$BIN/gobind.original"
-export TAILDOTS_ROOT="$ROOT"
-cat > "$BIN/gobind" <<'EOF'
-#!/bin/sh
-set -eu
-outdir=
-for arg in "$@"; do
-  case "$arg" in
-    -outdir=*) outdir=${arg#-outdir=} ;;
-  esac
-done
-dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-"$dir/gobind.original" "$@"
-if [ -n "$outdir" ]; then
-  python3 "$TAILDOTS_ROOT/tools/libbox/relocate-gobind.py" "$outdir"
-fi
-EOF
-chmod +x "$BIN/gobind"
+# libbox and the taildots bridge share one gomobile bind so the app loads one Go
+# runtime. Android Q+ keeps the current g in the single TLS_SLOT_APP slot, so two
+# independent Go shared libraries in one process corrupt each other's callbacks.
+workspace="$WORK/bind-workspace"
+rm -rf "$workspace" && mkdir -p "$workspace"
+(cd "$workspace" && GOWORK=off go work init "$ROOT" "$WORK/sing-box")
+export GOWORK="$workspace/go.work"
 
 ANDROID_HOME=${ANDROID_HOME:-/home/deploy/opt/android-sdk}
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
@@ -106,7 +94,7 @@ OUT="$ROOT/android/app/libs/libbox.new.aar"
 "$BIN/gomobile" bind -o "$OUT" -target android/arm64 -androidapi 33 -bootclasspath "$BOOTCLASSPATH" -javapkg=io.nekohasekai -libname=box -trimpath -buildvcs=false \
   -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.7 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1,madvdontneed=1 -checklinkname=0 -s -w -buildid=" \
   -tags "$TAGS" \
-  ./experimental/libbox
+  ./experimental/libbox github.com/freovensh0/taildots/bridge
 
 OBJCOPY=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-objcopy | head -n 1)
 python3 - "$OUT" "$OBJCOPY" <<'PY'
@@ -121,13 +109,6 @@ with tempfile.TemporaryDirectory() as d, zipfile.ZipFile(aar + ".tmp", "w") as o
             open(p, "wb").write(data)
             subprocess.run([objcopy, "--remove-section=.comment", p], check=True)
             data = open(p, "rb").read()
-            old = b"Java_go_Seq_setContext"
-            new = b"Java_lb_Seq_setContext"
-            if len(old) != len(new) or data.count(old) != 1:
-                raise SystemExit("libbox native setContext symbol mismatch")
-            data = data.replace(old, new)
-        elif info.filename == "proguard.txt":
-            data = data.replace(b"-keep class go.** { *; }", b"-keep class lb.** { *; }")
         info.compress_type = zipfile.ZIP_STORED
         out.writestr(info, data)
 os.replace(aar + ".tmp", aar)

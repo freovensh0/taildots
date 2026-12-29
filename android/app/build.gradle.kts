@@ -136,7 +136,6 @@ val verifyLibbox by tasks.registering {
 tasks.named("preBuild") { dependsOn(verifyLibbox) }
 
 dependencies {
-    implementation(files("libs/taildots-core.aar"))
     implementation(files("libs/libbox.aar"))
 
     implementation(libs.compose.runtime)

@@ -11,8 +11,10 @@ language they use.
 
 - Test: `./scripts/test.sh`
 - Build: `./scripts/build.sh`
-- libbox AAR: `./scripts/build-libbox.sh` (pinned sing-box v1.14.7 arm64; writes checksum and
-  `assets/notices.txt`); CI builds it before tests and APK assembly.
+- libbox AAR: `./scripts/build-libbox.sh` (pinned sing-box v1.14.7 arm64 plus the
+  taildots Go bridge in one gomobile bind; writes checksum and `assets/notices.txt`); CI
+  builds it before tests and APK assembly. The app loads this single AAR so only one Go
+  runtime exists in the process.
 - Gate check: `python3 scripts/check_plan.py`
 - Android debug APK: GitHub Actions `Android debug build` workflow; pushes to `master`,
   pull requests and manual dispatches run tests and build the debug APK. Non-pull-request
@@ -27,7 +29,8 @@ language they use.
   `ui/vpn/` hold the VPN page state and UI.
 - `android/app/libs/libbox.aar.sha256` — committed SHA-256 of the pinned libbox AAR built by
   `scripts/build-libbox.sh`; Gradle verifies it and `assets/notices.txt` before assembly.
-- `bridge/` — gomobile-bindable facade that exposes the Go core to the Android AAR.
+- `bridge/` — gomobile-bindable facade that exposes the Go core to the Android app; it
+  is bound into `libbox.aar` alongside libbox so both share one Go runtime.
 - `android/` — Kotlin and Jetpack Compose app (`app.taildots`) and its Gradle project.
 - `scripts/` — plan gate and test/build/AAR tooling.
 - `.github/workflows/` — GitHub Actions debug APK build and prerelease publishing.

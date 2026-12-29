@@ -44,13 +44,6 @@ jobs:
           "$sdkm" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865"
           echo "ANDROID_NDK_HOME=$sdk_root/ndk/29.0.14206865" >> "$GITHUB_ENV"
 
-      - name: Install gomobile
-        run: |
-          mobile_version=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
-          go install "golang.org/x/mobile/cmd/gomobile@${mobile_version}"
-          go install "golang.org/x/mobile/cmd/gobind@${mobile_version}"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
       - name: Cache libbox source
         uses: actions/cache@v4
         with:

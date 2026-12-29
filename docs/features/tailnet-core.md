@@ -113,7 +113,7 @@ coordination server and encryption at rest beyond OS disk encryption.
 - `internal/notify/**`
 - `scripts/test.sh`
 - `scripts/build.sh`
-- `scripts/build-android-aar.sh`
+- `scripts/build-libbox.sh`
 
 ## Done criteria
 

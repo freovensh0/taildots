@@ -1,8 +1,8 @@
 package app.taildots.core
 
-import app.taildots.bridge.Bridge
-import app.taildots.bridge.Bridge_
-import app.taildots.bridge.FileSink
+import io.nekohasekai.bridge.Bridge
+import io.nekohasekai.bridge.Bridge_
+import io.nekohasekai.bridge.FileSink
 import java.io.File
 
 interface CoreBridge {
