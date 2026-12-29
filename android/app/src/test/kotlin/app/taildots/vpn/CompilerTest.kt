@@ -169,7 +169,7 @@ class CompilerTest {
                     id = INITIAL_PROFILE_ID,
                     name = "Default",
                     defaultRouteId = "a",
-                    appAssignments = mapOf("com.example.app" to "b"),
+                    apps = mapOf("com.example.app" to "b"),
                 ),
             ),
             activeProfileId = INITIAL_PROFILE_ID,
@@ -303,7 +303,7 @@ class CompilerTest {
                     id = INITIAL_PROFILE_ID,
                     name = "Default",
                     defaultRouteId = "r-test",
-                    appAssignments = mapOf(
+                    apps = mapOf(
                         "com.example.direct" to DIRECT,
                         "com.example.tailnet" to "r-tailnet",
                     ),
@@ -347,7 +347,7 @@ class CompilerTest {
                     id = INITIAL_PROFILE_ID,
                     name = "Default",
                     defaultRouteId = "r-exit-a",
-                    appAssignments = mapOf("com.example.other" to "r-exit-b"),
+                    apps = mapOf("com.example.other" to "r-exit-b"),
                 ),
             ),
         )
@@ -396,7 +396,7 @@ class CompilerTest {
                     id = INITIAL_PROFILE_ID,
                     name = "Default",
                     defaultRouteId = "r-exit",
-                    appAssignments = mapOf("com.example.app" to "r-exit-other"),
+                    apps = mapOf("com.example.app" to "r-exit-other"),
                 ),
             ),
         )

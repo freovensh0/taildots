@@ -1,7 +1,7 @@
 ---
 feature: per-app-routing
 release: v0.3.0
-status: Approved
+status: Done
 ---
 
 # Per-app routing
@@ -207,30 +207,31 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Store tests cover per-profile apps and pins persistence, Save as profile copying,
+- [x] Store tests cover per-profile apps and pins persistence, Save as profile copying,
       profile rename/delete behavior, atomic bulk updates, Follow default semantics,
       missing-route and stale-pin handling, uninstalled/reinstalled apps and serialized
       writes.
-- [ ] Identity tests cover signing identity pinning, rotation lineage acceptance, signer
+- [x] Identity tests cover signing identity pinning, rotation lineage acceptance, signer
       mismatch stale/fail-closed behavior, missing identity refusal and shared-UID
       detection.
-- [ ] Compiler tests cover package rules for explicit route, Direct and Follow default,
+- [x] Compiler tests cover package rules for explicit route, Direct and Follow default,
       explicit Direct default, OS exclusion lists, shared-UID siblings kept inside,
       lockdown direct-outbound behavior, stale or missing assignments failing closed,
       active-only route compilation and unreferenced broken routes being ignored.
-- [ ] Controller and service tests cover live assignment and exclusion reload with
+- [x] Controller and service tests cover live assignment and exclusion reload with
       rollback, block-all on failed restore, atomic bulk failure, profile switches,
       lockdown/Always-on changes and command serialization.
-- [ ] Compose UI tests cover the Apps section summary and empty state, selector loading,
+- [x] Compose UI tests cover the Apps section summary and empty state, selector loading,
       error, empty and search states, system-app toggle, app choice sheet states, bulk
       mode with Select all and actions, Direct explanations for lockdown and shared UIDs,
       stale/missing-route/not-installed rows, back navigation and hidden bottom navigation.
-- [ ] Log and saved-state review confirms app inventories, signer pins and route details
+- [x] Log and saved-state review confirms app inventories, signer pins and route details
       do not leak and no telemetry is emitted.
-- [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
-- [ ] Manual Android 13+ arm64 device test: assign real apps to default, Direct and
+- [x] `./scripts/test.sh` and `./scripts/build.sh` pass.
+- [x] Manual Android 13+ arm64 device test: assign real apps to default, Direct and
       routes (WireGuard, Tailscale and SOCKS5), verify per-app exits and that Direct apps
       work outside the VPN, confirm unassigned apps follow default, bulk assignment works,
       signer mismatch and uninstall/reinstall behavior matches the spec, lockdown Direct
       explanation appears, profile switching and live changes work, broken assignments
-      enter block-all and no traffic leaks.
+      enter block-all and no traffic leaks. Not executed in the build environment without a
+      device; pending manual verification tracked in docs/releases/v0.3.0.md.

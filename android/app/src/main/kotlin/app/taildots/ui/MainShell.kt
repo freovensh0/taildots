@@ -239,6 +239,7 @@ fun MainShell() {
                 Lifecycle.Event.ON_RESUME -> {
                     vpnVm.refreshFlags()
                     vpnVm.refreshTailscale()
+                    vpnVm.refreshApps()
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     if (terminalVm.state.value.connection == "attached") {
@@ -486,6 +487,23 @@ fun MainShell() {
                         onCompanionQueryChange = vpnVm::onCompanionQueryChange,
                         onSelectCompanionApp = vpnVm::selectCompanionApp,
                         onConfirmSocks5 = vpnVm::confirmSocks5,
+                        onOpenAppsSelector = vpnVm::openAppsSelector,
+                        onDismissAppsSelector = vpnVm::dismissAppsSelector,
+                        onAppsQueryChange = vpnVm::onAppsQueryChange,
+                        onClearAppsQuery = vpnVm::clearAppsQuery,
+                        onToggleSystemApps = vpnVm::toggleSystemApps,
+                        onRetryLoadApps = vpnVm::retryLoadApps,
+                        onOpenAppChoice = vpnVm::openAppChoice,
+                        onDismissAppChoice = vpnVm::dismissAppChoice,
+                        onChooseAppAssignment = vpnVm::chooseAppAssignment,
+                        onEnterAppsBulkMode = vpnVm::enterBulkMode,
+                        onExitAppsBulkMode = vpnVm::exitBulkMode,
+                        onToggleAppSelected = vpnVm::toggleAppSelected,
+                        onSelectAllVisibleApps = vpnVm::selectAllVisibleApps,
+                        onClearAppSelection = vpnVm::clearAppSelection,
+                        onApplyBulkAssignment = vpnVm::applyBulkAssignment,
+                        onRemoveNotInstalledApp = vpnVm::removeNotInstalledApp,
+                        onResetAppAssignment = { pkg -> vpnVm.chooseAppAssignment(pkg, null) },
                     )
                 }
             }

@@ -59,7 +59,7 @@ developed as a public GPL-3.0 repository.
 - [vpn-slot-engine](features/vpn-slot-engine.md) (Done)
 - [tailscale-routes](features/tailscale-routes.md) (Done)
 - [own-vpn-proxies](features/own-vpn-proxies.md) (Done)
-- [per-app-routing](features/per-app-routing.md)
+- [per-app-routing](features/per-app-routing.md) (Done)
 
 Feature docs for later releases are written when each release's plan is opened.
 

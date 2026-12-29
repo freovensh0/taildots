@@ -135,7 +135,9 @@ class TaildotsVpnService : VpnService(), KoinComponent, VpnTunHost {
         }
         routes.forEach { (address, prefix) -> builder.addRoute(address, prefix) }
         val excluded = (request.excludedPackages + packageName).distinct()
-        excluded.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
+        if (!isLockdownEnabled) {
+            excluded.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
+        }
         request.allowedPackages.filter { it != packageName && it !in excluded }.forEach { pkg ->
             runCatching { builder.addAllowedApplication(pkg) }
         }

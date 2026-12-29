@@ -195,12 +195,25 @@ class MainShellUiTest {
                     loginTimeoutMs = 1_000_000L,
                 )
             }
+            single<app.taildots.vpn.VpnCompanionGateway> {
+                app.taildots.vpn.FakeAppGateway(
+                    installedPackages = mapOf("com.example.alpha" to 10101),
+                    appLabels = mapOf("com.example.alpha" to "Alpha"),
+                )
+            }
+            single<app.taildots.vpn.VpnAppSource> {
+                app.taildots.vpn.FakeVpnAppSource(
+                    apps = listOf(app.taildots.vpn.VpnInstalledApp("com.example.alpha", "Alpha")),
+                )
+            }
             viewModel {
                 VpnViewModel(
                     controller = get(),
                     store = vpnStore,
                     stateStore = vpnStateStore,
                     tickIntervalMs = 1_000_000L,
+                    companionGateway = get(),
+                    appSource = get(),
                 )
             }
         }
@@ -344,6 +357,30 @@ class MainShellUiTest {
         compose.onNodeWithTag("vpn_back").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("devices_screen").assertExists()
+    }
+
+    @Test
+    fun shellOpensAppSelectorFromVpnPageKeepsBottomNavHiddenAndBackReturnsToVpn() {
+        setShell()
+        compose.waitForIdle()
+        compose.onNodeWithTag("devices_vpn").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("vpn_screen").assertExists()
+        compose.onNodeWithTag("vpn_manage_apps").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("vpn_apps_selector").assertExists()
+        compose.onNodeWithTag("tab_devices").assertDoesNotExist()
+        compose.onNodeWithTag("tab_settings").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_app_row_com.example.alpha").assertExists()
+        compose.onNodeWithTag("vpn_apps_back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("vpn_apps_selector").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_screen").assertExists()
+        compose.onNodeWithTag("tab_devices").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_back").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("devices_screen").assertExists()
+        compose.onNodeWithTag("tab_devices").assertIsSelected()
     }
 
     @Test

@@ -16,6 +16,10 @@ import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.ROUTE_KIND_WIREGUARD
 import app.taildots.vpn.SsProfile
+import app.taildots.vpn.VpnAppSource
+import app.taildots.vpn.VpnAppPlan
+import app.taildots.vpn.VpnAppResult
+import app.taildots.vpn.VpnApps
 import app.taildots.vpn.VpnCompanionAppSource
 import app.taildots.vpn.VpnCompanionGateway
 import app.taildots.vpn.VpnController
@@ -88,11 +92,49 @@ data class VpnCompanionRow(
     val icon: Bitmap? = null,
 )
 
+data class VpnAppRow(
+    val packageName: String,
+    val label: String,
+    val icon: Bitmap? = null,
+    val system: Boolean = false,
+    val installed: Boolean = true,
+    val assignment: String? = null,
+    val assignmentText: String = "",
+    val badge: String = "",
+    val stale: Boolean = false,
+    val missingRoute: Boolean = false,
+    val missingIdentity: Boolean = false,
+    val reason: String? = null,
+    val sharedUidPackages: List<String> = emptyList(),
+    val sharedUidNote: String? = null,
+    val directInside: Boolean = false,
+    val assignable: Boolean = true,
+)
+
+data class VpnAppGroup(
+    val routeId: String,
+    val label: String,
+    val badge: String,
+    val packages: List<String>,
+)
+
+data class VpnAppChoice(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val badge: String? = null,
+    val detail: String? = null,
+    val unavailableReason: String? = null,
+    val current: Boolean = false,
+    val isDirect: Boolean = false,
+)
+
 data class VpnUiState(
     val loading: Boolean = true,
     val unreadableMessage: String? = null,
     val phase: VpnPhase = VpnPhase.Off,
     val error: String? = null,
+    val errorDetail: String? = null,
     val localError: String? = null,
     val saveError: String? = null,
     val alwaysOn: Boolean = false,
@@ -182,6 +224,32 @@ data class VpnUiState(
     val socksPickerError: String? = null,
     val socksPickerQuery: String = "",
     val socksPickerApps: List<VpnCompanionRow> = emptyList(),
+    val appGroups: List<VpnAppGroup> = emptyList(),
+    val followDefaultCount: Int = 0,
+    val appStaleCount: Int = 0,
+    val appMissingCount: Int = 0,
+    val appNotInstalledCount: Int = 0,
+    val appStaleLabels: List<String> = emptyList(),
+    val appNotInstalledLabels: List<String> = emptyList(),
+    val appSharedUidNote: String? = null,
+    val appsSelectorVisible: Boolean = false,
+    val appsLoading: Boolean = false,
+    val appsError: String? = null,
+    val appsQuery: String = "",
+    val appsShowSystem: Boolean = false,
+    val appsRows: List<VpnAppRow> = emptyList(),
+    val appsSystemCount: Int = 0,
+    val appsChoicePackage: String? = null,
+    val appsChoiceLabel: String = "",
+    val appsChoiceIcon: Bitmap? = null,
+    val appsChoiceUnavailableReason: String? = null,
+    val appsChoiceLockdownNote: String? = null,
+    val appsChoiceSharedUidNote: String? = null,
+    val appsChoiceError: String? = null,
+    val appsBulkMode: Boolean = false,
+    val appsSelected: Set<String> = emptySet(),
+    val appsApplying: Boolean = false,
+    val appsNotice: String? = null,
 ) {
     val bannerError: String?
         get() = error ?: localError
@@ -190,6 +258,8 @@ data class VpnUiState(
         get() = routeChooserVisible || tailnetDialogVisible || exitPickerVisible || exitRouteDialogVisible ||
             wgDialogVisible || ovpnDialogVisible || ssDialogVisible || socksDialogVisible ||
             socksPickerVisible || weakDialogVisible
+    val appChangeVisible: Boolean
+        get() = appsSelectorVisible || appsChoicePackage != null
 }
 
 class VpnViewModel(
@@ -202,11 +272,13 @@ class VpnViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val companionApps: VpnCompanionAppSource? = null,
     private val companionGateway: VpnCompanionGateway? = null,
+    private val appSource: VpnAppSource? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VpnUiState())
     val state: StateFlow<VpnUiState> = _state.asStateFlow()
     private var currentSetup: VpnSetup? = null
+    private var installedApps: List<app.taildots.vpn.VpnInstalledApp>? = null
 
     init {
         viewModelScope.launch {
@@ -1312,6 +1384,272 @@ class VpnViewModel(
         }
     }
 
+    fun openAppsSelector() {
+        _state.update {
+            it.copy(
+                appsSelectorVisible = true,
+                appsQuery = "",
+                appsShowSystem = false,
+                appsBulkMode = false,
+                appsSelected = emptySet(),
+                appsNotice = null,
+                appsError = null,
+            )
+        }
+        loadApps(force = true)
+    }
+
+    fun dismissAppsSelector() {
+        if (_state.value.appsApplying) return
+        _state.update {
+            it.copy(
+                appsSelectorVisible = false,
+                appsQuery = "",
+                appsShowSystem = false,
+                appsBulkMode = false,
+                appsSelected = emptySet(),
+                appsNotice = null,
+                appsError = null,
+                appsChoicePackage = null,
+                appsChoiceError = null,
+            )
+        }
+    }
+
+    fun onAppsQueryChange(value: String) {
+        _state.update { it.copy(appsQuery = value, appsNotice = null) }
+    }
+
+    fun clearAppsQuery() {
+        _state.update { it.copy(appsQuery = "", appsNotice = null) }
+    }
+
+    fun toggleSystemApps() {
+        _state.update { it.copy(appsShowSystem = !it.appsShowSystem, appsNotice = null) }
+    }
+
+    fun retryLoadApps() {
+        loadApps(force = true)
+    }
+
+    fun refreshApps() {
+        if (_state.value.appsSelectorVisible) {
+            if (!_state.value.appsApplying) loadApps(force = true)
+        } else {
+            installedApps = null
+            rebuildApps()
+            rebuildChoiceState()
+        }
+    }
+
+    private fun loadApps(force: Boolean) {
+        if (!force && installedApps != null) {
+            rebuildApps()
+            return
+        }
+        val source = appSource
+        if (source == null) {
+            _state.update {
+                it.copy(appsLoading = false, appsError = "Couldn't load installed apps. Try again.")
+            }
+            rebuildApps()
+            return
+        }
+        _state.update { it.copy(appsLoading = true, appsError = null) }
+        viewModelScope.launch {
+            val apps = runCatching { withContext(ioDispatcher) { source.load() } }.getOrNull()
+            if (apps == null) {
+                _state.update {
+                    it.copy(
+                        appsLoading = false,
+                        appsError = "Couldn't load installed apps. Try again.",
+                    )
+                }
+                return@launch
+            }
+            installedApps = apps
+            _state.update { it.copy(appsLoading = false, appsError = null) }
+            rebuildApps()
+        }
+    }
+
+    fun openAppChoice(packageName: String) {
+        if (_state.value.appsBulkMode) return
+        val row = _state.value.appsRows.firstOrNull { it.packageName == packageName }
+        val label = row?.label ?: packageName
+        val current = currentSetup
+        val active = current?.activeProfile
+        val plan = current?.let { setup -> active?.let { profile -> appPlan(setup, profile) } }
+        val storedChoice = active?.apps?.get(packageName)
+        val shared = buildList {
+            addAll(plan?.sharedUidBlocked?.get(packageName).orEmpty())
+            if (current != null && active != null) {
+                addAll(VpnApps.sharedUidSiblingsIfDirect(current, active, companionGateway, packageName, "app.taildots"))
+            }
+        }.distinct().sorted()
+        val sharedNote = if (shared.isNotEmpty()) {
+            val names = shared.joinToString(", ") { pkg ->
+                installedApps?.firstOrNull { it.packageName == pkg }?.label ?: pkg
+            }
+            "Shares a user ID with $names, which uses the VPN. This app stays inside the VPN and follows those apps instead of being excluded."
+        } else {
+            null
+        }
+        val lockdownNote = if (effectiveLockdown()) {
+            "Block connections without VPN is on. Direct apps can't bypass the VPN during lockdown; they stay inside the VPN and use the direct outbound."
+        } else {
+            null
+        }
+        _state.update {
+            it.copy(
+                appsChoicePackage = packageName,
+                appsChoiceLabel = label,
+                appsChoiceIcon = row?.icon,
+                appsChoiceError = null,
+                appsChoiceLockdownNote = lockdownNote,
+                appsChoiceSharedUidNote = sharedNote,
+                appsChoiceUnavailableReason = row?.takeIf { it.stale || it.missingRoute || it.missingIdentity }?.reason
+                    ?: if (storedChoice != null && storedChoice != DIRECT && current?.route(storedChoice) == null) {
+                        "Route missing"
+                    } else null,
+            )
+        }
+    }
+
+    fun dismissAppChoice() {
+        if (_state.value.appsApplying) return
+        _state.update {
+            it.copy(
+                appsChoicePackage = null,
+                appsChoiceLabel = "",
+                appsChoiceIcon = null,
+                appsChoiceError = null,
+                appsChoiceLockdownNote = null,
+                appsChoiceSharedUidNote = null,
+                appsChoiceUnavailableReason = null,
+            )
+        }
+    }
+
+    fun chooseAppAssignment(packageName: String, routeId: String?) {
+        if (_state.value.appsApplying) return
+        val choice = routeId?.trim()?.takeIf { it.isNotEmpty() }
+        _state.update { it.copy(appsApplying = true, appsChoiceError = null, appsNotice = null) }
+        viewModelScope.launch {
+            val result = controller.setAppAssignment(packageName, choice)
+            when (result) {
+                is VpnAppResult.Success -> {
+                    _state.update {
+                        it.copy(
+                            appsApplying = false,
+                            appsChoicePackage = null,
+                            appsChoiceLabel = "",
+                            appsChoiceIcon = null,
+                            appsChoiceError = null,
+                            appsNotice = null,
+                        )
+                    }
+                }
+                is VpnAppResult.Invalid -> _state.update {
+                    it.copy(appsApplying = false, appsChoiceError = result.message, appsNotice = result.message)
+                }
+                is VpnAppResult.SaveFailed -> _state.update {
+                    it.copy(appsApplying = false, localError = result.message, appsNotice = result.message)
+                }
+                is VpnAppResult.Unreadable -> _state.update {
+                    it.copy(appsApplying = false, localError = result.message, appsNotice = result.message)
+                }
+            }
+        }
+    }
+
+    fun enterBulkMode() {
+        _state.update { it.copy(appsBulkMode = true, appsSelected = emptySet(), appsNotice = null) }
+    }
+
+    fun exitBulkMode() {
+        if (_state.value.appsApplying) return
+        _state.update { it.copy(appsBulkMode = false, appsSelected = emptySet(), appsNotice = null) }
+    }
+
+    fun toggleAppSelected(packageName: String) {
+        _state.update { ui ->
+            val next = if (packageName in ui.appsSelected) ui.appsSelected - packageName else ui.appsSelected + packageName
+            ui.copy(appsSelected = next, appsNotice = null)
+        }
+    }
+
+    fun selectAllVisibleApps() {
+        val visible = visibleAppRows(_state.value)
+        _state.update { it.copy(appsSelected = visible.map { row -> row.packageName }.toSet(), appsNotice = null) }
+    }
+
+    fun clearAppSelection() {
+        _state.update { it.copy(appsSelected = emptySet(), appsNotice = null) }
+    }
+
+    fun applyBulkAssignment(routeId: String?) {
+        val current = _state.value
+        if (current.appsApplying) return
+        val selected = current.appsSelected
+        if (selected.isEmpty()) {
+            _state.update { it.copy(appsNotice = "Select at least one app.") }
+            return
+        }
+        val choice = routeId?.trim()?.takeIf { it.isNotEmpty() }
+        _state.update { it.copy(appsApplying = true, appsNotice = null, appsChoiceError = null) }
+        viewModelScope.launch {
+            val result = controller.applyAppAssignments(selected.associateWith { choice })
+            when (result) {
+                is VpnAppResult.Success -> _state.update {
+                    it.copy(
+                        appsApplying = false,
+                        appsBulkMode = false,
+                        appsSelected = emptySet(),
+                        appsNotice = null,
+                    )
+                }
+                is VpnAppResult.Invalid -> _state.update {
+                    it.copy(appsApplying = false, appsNotice = result.message, appsChoiceError = result.message)
+                }
+                is VpnAppResult.SaveFailed -> _state.update {
+                    it.copy(appsApplying = false, localError = result.message, appsNotice = result.message)
+                }
+                is VpnAppResult.Unreadable -> _state.update {
+                    it.copy(appsApplying = false, localError = result.message, appsNotice = result.message)
+                }
+            }
+        }
+    }
+
+    fun removeNotInstalledApp(packageName: String) {
+        if (_state.value.appsApplying) return
+        _state.update { it.copy(appsApplying = true, appsNotice = null) }
+        viewModelScope.launch {
+            when (val result = controller.removeAppAssignment(packageName)) {
+                is VpnAppResult.Success -> _state.update { it.copy(appsApplying = false, appsNotice = null) }
+                is VpnAppResult.Invalid -> _state.update { it.copy(appsApplying = false, appsNotice = result.message) }
+                is VpnAppResult.SaveFailed -> _state.update {
+                    it.copy(appsApplying = false, localError = result.message, appsNotice = result.message)
+                }
+                is VpnAppResult.Unreadable -> _state.update {
+                    it.copy(appsApplying = false, localError = result.message, appsNotice = result.message)
+                }
+            }
+        }
+    }
+
+    private fun visibleAppRows(state: VpnUiState): List<VpnAppRow> {
+        val query = state.appsQuery.trim()
+        return state.appsRows.filter { row ->
+            val visible = row.installed && (state.appsShowSystem || !row.system || row.assignment != null)
+            val matches = query.isEmpty() ||
+                row.label.contains(query, ignoreCase = true) ||
+                row.packageName.contains(query, ignoreCase = true)
+            visible && matches
+        }
+    }
+
     private fun updateTailscaleStatus(status: TailnetStatus?, unavailable: Boolean) {
         applyTailscaleToState(status, unavailable)
         val current = _state.value
@@ -1471,6 +1809,253 @@ class VpnViewModel(
         return message
     }
 
+    private fun effectiveLockdown(): Boolean = _state.value.lockdown || controller.lockdown()
+
+    private fun appPlan(setup: VpnSetup, profile: VpnProfile): VpnAppPlan =
+        VpnApps.plan(setup, profile, companionGateway, effectiveLockdown(), "app.taildots")
+
+    private fun rebuildApps() {
+        val setup = currentSetup
+        val ui = _state.value
+        if (setup == null) {
+            _state.update {
+                it.copy(
+                    appGroups = emptyList(),
+                    followDefaultCount = 0,
+                    appStaleCount = 0,
+                    appMissingCount = 0,
+                    appNotInstalledCount = 0,
+                    appStaleLabels = emptyList(),
+                    appNotInstalledLabels = emptyList(),
+                    appSharedUidNote = null,
+                    appsRows = emptyList(),
+                    appsSystemCount = 0,
+                )
+            }
+            return
+        }
+        val active = setup.activeProfile
+        if (active == null) {
+            _state.update {
+                it.copy(
+                    appGroups = emptyList(),
+                    followDefaultCount = 0,
+                    appStaleCount = 0,
+                    appMissingCount = 0,
+                    appNotInstalledCount = 0,
+                    appStaleLabels = emptyList(),
+                    appNotInstalledLabels = emptyList(),
+                    appSharedUidNote = null,
+                    appsRows = emptyList(),
+                    appsSystemCount = 0,
+                )
+            }
+            return
+        }
+        val plan = appPlan(setup, active)
+        val knownInstalled: Set<String> = installedApps?.map { it.packageName }?.toSet()
+            ?: plan.installed
+        val allPackages = LinkedHashSet<String>()
+        installedApps?.forEach { allPackages += it.packageName }
+        allPackages += active.apps.keys
+        allPackages += plan.installed
+        allPackages.remove("app.taildots")
+
+        val loadedApps = installedApps
+        val rows = allPackages.map { pkg ->
+            val installedEntry = loadedApps?.firstOrNull { it.packageName == pkg }
+            val installed = when {
+                loadedApps != null -> installedEntry != null
+                else -> pkg in plan.installed
+            }
+            val label = installedEntry?.label ?: VpnApps.appLabel(companionGateway, pkg)
+            val assignment = active.apps[pkg]
+            val stale = pkg in plan.stale
+            val missingRoute = pkg in plan.missingRoute
+            val missingIdentity = pkg in plan.missingIdentity
+            val gateway = companionGateway
+            val identity = if (installed && !stale && !missingIdentity && gateway != null) {
+                runCatching { gateway.identity(pkg) }.getOrNull()
+            } else {
+                null
+            }
+            val assignable = if (!installed) {
+                false
+            } else if (missingIdentity) {
+                false
+            } else if (identity != null) {
+                identity.current.isNotBlank()
+            } else if (companionGateway == null) {
+                true
+            } else {
+                assignment == null && !stale
+            }
+            val reason = plan.problems[pkg]
+                ?: when {
+                    missingRoute -> "Route missing"
+                    stale -> "Signing identity changed"
+                    missingIdentity -> "Signing identity unavailable"
+                    !installed && assignment != null -> "Not installed"
+                    !assignable && installed && assignment == null -> "No verifiable signing identity; can't be assigned"
+                    else -> null
+                }
+            val assignmentText = when {
+                !installed -> "Not installed"
+                stale || missingRoute || missingIdentity -> reason ?: "Review"
+                assignment == null -> {
+                    val defaultLabel = active.defaultRouteId?.let { id ->
+                        if (id == DIRECT) "Direct" else setup.route(id)?.name ?: "Missing route"
+                    }
+                    if (defaultLabel == null) "Follow default" else "Default: $defaultLabel"
+                }
+                assignment == DIRECT -> "Direct"
+                else -> setup.route(assignment)?.name ?: "Route missing"
+            }
+            val badge = when {
+                assignment == null -> ""
+                assignment == DIRECT -> "DIRECT"
+                stale || missingRoute || missingIdentity -> "REVIEW"
+                else -> routeBadge(setup.route(assignment)?.kind)
+            }
+            val sharedPackages = plan.sharedUidBlocked[pkg].orEmpty()
+            val sharedNote = if (sharedPackages.isNotEmpty()) {
+                val names = sharedPackages.joinToString(", ") { sibling ->
+                    loadedApps?.firstOrNull { it.packageName == sibling }?.label ?: sibling
+                }
+                "Shares a user ID with $names; stays inside the VPN and follows ${if (names.contains(",")) "them" else "it"}."
+            } else {
+                null
+            }
+            VpnAppRow(
+                packageName = pkg,
+                label = label,
+                icon = installedEntry?.icon,
+                system = installedEntry?.system == true,
+                installed = installed,
+                assignment = assignment,
+                assignmentText = assignmentText,
+                badge = badge,
+                stale = stale,
+                missingRoute = missingRoute,
+                missingIdentity = missingIdentity,
+                reason = reason,
+                sharedUidPackages = sharedPackages,
+                sharedUidNote = sharedNote,
+                directInside = assignment == DIRECT && (effectiveLockdown() || sharedPackages.isNotEmpty()),
+                assignable = assignable,
+            )
+        }.sortedWith(
+            compareBy<VpnAppRow>({ !it.installed }, { it.label.lowercase(Locale.US) }, { it.packageName }),
+        )
+
+        val explicitInstalled = active.apps.keys.filter { it in knownInstalled || installedApps == null }
+        val grouped = LinkedHashMap<String, MutableList<String>>()
+        val order = mutableListOf<String>()
+        explicitInstalled.forEach { pkg ->
+            val choice = active.apps.getValue(pkg)
+            if (choice !in grouped) {
+                grouped[choice] = mutableListOf()
+                order += choice
+            }
+            grouped.getValue(choice) += pkg
+        }
+        val groups = order.map { choice ->
+            val packages = grouped.getValue(choice)
+            VpnAppGroup(
+                routeId = choice,
+                label = if (choice == DIRECT) "Direct" else setup.route(choice)?.name ?: "Route missing",
+                badge = if (choice == DIRECT) "DIRECT" else routeBadge(setup.route(choice)?.kind),
+                packages = packages,
+            )
+        }
+        val followDefault = allPackages.count { pkg ->
+            val installed = when {
+                loadedApps != null -> loadedApps.any { it.packageName == pkg }
+                else -> pkg in plan.installed
+            }
+            installed && pkg !in active.apps
+        }
+        val staleLabels = plan.stale.map { pkg ->
+            installedApps?.firstOrNull { it.packageName == pkg }?.label ?: VpnApps.appLabel(companionGateway, pkg)
+        }.sorted()
+        val notInstalledLabels = plan.uninstalled.map { pkg ->
+            installedApps?.firstOrNull { it.packageName == pkg }?.label ?: VpnApps.appLabel(companionGateway, pkg)
+        }.sorted()
+        val sharedNote = plan.sharedUidBlocked.entries
+            .sortedBy { it.key }
+            .joinToString("\n") { (pkg, siblings) ->
+                val label = installedApps?.firstOrNull { it.packageName == pkg }?.label ?: VpnApps.appLabel(companionGateway, pkg)
+                val names = siblings.joinToString(", ") { sibling ->
+                    installedApps?.firstOrNull { it.packageName == sibling }?.label ?: sibling
+                }
+                "Direct app $label shares a user ID with $names, so it stays inside the VPN and follows ${if (names.contains(",")) "them" else "it"}."
+            }
+            .takeIf { it.isNotEmpty() }
+        _state.update {
+            it.copy(
+                appGroups = groups,
+                followDefaultCount = followDefault,
+                appStaleCount = plan.stale.size,
+                appMissingCount = plan.missingRoute.size,
+                appNotInstalledCount = plan.uninstalled.size,
+                appStaleLabels = staleLabels,
+                appNotInstalledLabels = notInstalledLabels,
+                appSharedUidNote = sharedNote,
+                appsRows = rows,
+                appsSystemCount = rows.count { row -> row.installed && row.system },
+            )
+        }
+    }
+
+    private fun routeBadge(kind: String?): String = when (kind) {
+        ROUTE_KIND_WIREGUARD -> "WG"
+        ROUTE_KIND_OPENVPN -> "OV"
+        ROUTE_KIND_SHADOWSOCKS -> "SS"
+        ROUTE_KIND_SOCKS5 -> "S5"
+        ROUTE_KIND_TAILNET, ROUTE_KIND_TAILSCALE_EXIT -> "TS"
+        null -> ""
+        else -> kind.uppercase(Locale.US)
+    }
+
+    private fun rebuildChoiceState() {
+        val pkg = _state.value.appsChoicePackage ?: return
+        val current = currentSetup
+        val active = current?.activeProfile
+        val plan = current?.let { setup -> active?.let { profile -> appPlan(setup, profile) } }
+        val storedChoice = active?.apps?.get(pkg)
+        val shared = buildList {
+            addAll(plan?.sharedUidBlocked?.get(pkg).orEmpty())
+            if (current != null && active != null) {
+                addAll(VpnApps.sharedUidSiblingsIfDirect(current, active, companionGateway, pkg, "app.taildots"))
+            }
+        }.distinct().sorted()
+        val sharedNote = if (shared.isNotEmpty()) {
+            val names = shared.joinToString(", ") { sibling ->
+                installedApps?.firstOrNull { it.packageName == sibling }?.label ?: sibling
+            }
+            "Shares a user ID with $names, which uses the VPN. This app stays inside the VPN and follows those apps instead of being excluded."
+        } else {
+            null
+        }
+        val lockdownNote = if (effectiveLockdown()) {
+            "Block connections without VPN is on. Direct apps can't bypass the VPN during lockdown; they stay inside the VPN and use the direct outbound."
+        } else {
+            null
+        }
+        val row = _state.value.appsRows.firstOrNull { it.packageName == pkg }
+        val unavailable = row?.takeIf { it.stale || it.missingRoute || it.missingIdentity }?.reason
+            ?: if (storedChoice != null && storedChoice != DIRECT && current?.route(storedChoice) == null) {
+                "Route missing"
+            } else null
+        _state.update {
+            it.copy(
+                appsChoiceLockdownNote = lockdownNote,
+                appsChoiceSharedUidNote = sharedNote,
+                appsChoiceUnavailableReason = unavailable,
+            )
+        }
+    }
+
     private fun applyStoreState(storeState: VpnStoreState) {
         currentSetup = when (storeState) {
             VpnStoreState.Loading -> null
@@ -1515,7 +2100,11 @@ class VpnViewModel(
                 }
             }
         }
-        if (storeState is VpnStoreState.Ready) rebuildRoutes()
+        if (storeState is VpnStoreState.Ready) {
+            rebuildRoutes()
+            rebuildApps()
+            rebuildChoiceState()
+        }
     }
 
     private fun applyRuntimeState(runtime: VpnState) {
@@ -1523,6 +2112,7 @@ class VpnViewModel(
             ui.copy(
                 phase = runtime.phase,
                 error = runtime.error,
+                errorDetail = runtime.detail,
                 alwaysOn = runtime.alwaysOn,
                 lockdown = runtime.lockdown,
                 pauseUntil = runtime.pauseUntil,
@@ -1535,6 +2125,9 @@ class VpnViewModel(
                 applying = runtime.applying,
             )
         }
+        rebuildRoutes()
+        rebuildApps()
+        rebuildChoiceState()
     }
 
     private fun tickPause() {

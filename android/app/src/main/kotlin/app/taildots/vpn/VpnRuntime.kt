@@ -9,6 +9,7 @@ const val VPN_TAKEN_MESSAGE =
     "Android turned off taildots VPN: another VPN app took over, or it was disconnected in Android settings."
 const val VPN_UNREADABLE_MESSAGE = "VPN settings can't be read. Reset VPN settings to continue."
 const val VPN_NO_CONSENT_MESSAGE = "VPN permission is missing. Allow taildots as your VPN, then reconnect."
+const val APP_ROUTING_BLOCKED_MESSAGE = "App routing needs review in VPN. Apps stay offline until it is fixed."
 
 enum class VpnAction {
     Connect,
@@ -91,6 +92,9 @@ class VpnRuntime(
     private var appliedConfig: String? = null
     private var appliedProfileId: String? = null
     private var appliedDefaultRouteId: String? = null
+    private var appliedApps: Map<String, String>? = null
+    private var appliedSigners: Map<String, String>? = null
+    private var appliedAppPlan: String? = null
     private var appliedBlockAll = false
     private var controllerCommand = 0L
     private var alwaysOn = false
@@ -135,9 +139,15 @@ class VpnRuntime(
             }
             VpnAction.Flags -> {
                 val previousLockdown = lockdown
+                val previousAlwaysOn = alwaysOn
                 refreshFlags()
                 val current = stateStore.state.value
-                if (current.phase == VpnPhase.On && previousLockdown != lockdown) {
+                val appsChanged = (current.phase == VpnPhase.On || current.phase == VpnPhase.Blocked) && appFingerprintChanged()
+                val alwaysOnChanged = previousAlwaysOn != alwaysOn
+                val behaviorChanged = previousLockdown != lockdown || alwaysOnChanged || appsChanged
+                if (current.phase == VpnPhase.On && behaviorChanged) {
+                    reloadInternal()
+                } else if (current.phase == VpnPhase.Blocked && behaviorChanged) {
                     reloadInternal()
                 } else {
                     publish(current.copy(alwaysOn = alwaysOn, lockdown = lockdown), notify = true)
@@ -193,8 +203,13 @@ class VpnRuntime(
             enterBlockAll("No VPN profile is selected. Save or select a profile in VPN.")
             return
         }
+        val appPlan = appPlan(setup, profile)
+        appPlan.problems.values.firstOrNull()?.let { message ->
+            enterBlockAll(APP_ROUTING_BLOCKED_MESSAGE, detail = message)
+            return
+        }
         val plan = try {
-            resolveTailscalePlan(setup, profile)
+            resolveTailscalePlan(setup, profile, appPlan)
         } catch (error: VpnCompileException) {
             enterBlockAll(safeCompileMessage(error))
             return
@@ -202,9 +217,14 @@ class VpnRuntime(
             enterBlockAll("Tailscale routes couldn't be prepared. Try again.")
             return
         }
-        val socks = prepareSocks(setup, profile)
+        val socks = prepareSocks(setup, appPlan)
         val config = try {
-            compiler.compile(CompileInput(setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems))
+            compiler.compile(
+                CompileInput(
+                    setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems,
+                    apps = companion, appPlan = appPlan, deviceApps = companion != null,
+                ),
+            )
         } catch (error: VpnCompileException) {
             closeSocks(socks.created.values)
             enterBlockAll(safeCompileMessage(error))
@@ -248,6 +268,9 @@ class VpnRuntime(
         appliedConfig = config
         appliedProfileId = profile.id
         appliedDefaultRouteId = profile.defaultRouteId
+        appliedApps = profile.apps
+        appliedSigners = profile.appSigners
+        appliedAppPlan = appFingerprint(appPlan)
         appliedBlockAll = false
         publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
     }
@@ -270,6 +293,9 @@ class VpnRuntime(
         val previousConfig = appliedConfig
         val previousProfileId = appliedProfileId
         val previousDefaultRouteId = appliedDefaultRouteId
+        val previousApps = appliedApps
+        val previousSigners = appliedSigners
+        val previousAppPlan = appliedAppPlan
         val previousBlockAll = appliedBlockAll
         val profileChanged = previousProfileId != null && previousProfileId != profile.id
         val prefix = if (profileChanged) "Couldn't switch profile." else "Couldn't apply VPN settings."
@@ -282,27 +308,54 @@ class VpnRuntime(
                 lockdown = lockdown,
             ),
         )
+        val appPlan = appPlan(setup, profile)
+        appPlan.problems.values.firstOrNull()?.let { message ->
+            rollbackWithError(
+                prefix,
+                message,
+                previousConfig,
+                previousProfileId,
+                previousBlockAll,
+                previousApps = previousApps,
+                previousSigners = previousSigners,
+                previousAppPlan = previousAppPlan,
+                socks = emptyList(),
+                keepBridges = true,
+                forceBlockAll = true,
+                appProblem = true,
+            )
+            return
+        }
         val plan = try {
-            resolveTailscalePlan(setup, profile)
+            resolveTailscalePlan(setup, profile, appPlan)
         } catch (error: VpnCompileException) {
             rollbackWithError(prefix, safeCompileMessage(error), previousConfig, previousProfileId, previousBlockAll,
+                previousApps = previousApps, previousSigners = previousSigners, previousAppPlan = previousAppPlan,
                 socks = emptyList(), keepBridges = true)
             return
         } catch (error: Exception) {
             rollbackWithError(prefix, "Tailscale routes couldn't be prepared.", previousConfig, previousProfileId, previousBlockAll,
+                previousApps = previousApps, previousSigners = previousSigners, previousAppPlan = previousAppPlan,
                 socks = emptyList(), keepBridges = true)
             return
         }
-        val socks = prepareSocks(setup, profile)
+        val socks = prepareSocks(setup, appPlan)
         val companionBroken = socks.problems.keys.any { it in localExits }
         val newConfig = try {
-            compiler.compile(CompileInput(setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems))
+            compiler.compile(
+                CompileInput(
+                    setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems,
+                    apps = companion, appPlan = appPlan, deviceApps = companion != null,
+                ),
+            )
         } catch (error: VpnCompileException) {
             rollbackWithError(prefix, safeCompileMessage(error), previousConfig, previousProfileId, previousBlockAll,
+                previousApps = previousApps, previousSigners = previousSigners, previousAppPlan = previousAppPlan,
                 socks = socks.created.values.toList(), keepBridges = true, forceBlockAll = companionBroken)
             return
         } catch (error: Exception) {
             rollbackWithError(prefix, "The VPN configuration couldn't be compiled.", previousConfig, previousProfileId, previousBlockAll,
+                previousApps = previousApps, previousSigners = previousSigners, previousAppPlan = previousAppPlan,
                 socks = socks.created.values.toList(), keepBridges = true, forceBlockAll = companionBroken)
             return
         }
@@ -315,6 +368,9 @@ class VpnRuntime(
                 previousProfileId,
                 previousBlockAll,
                 previousDefaultRouteId = previousDefaultRouteId,
+                previousApps = previousApps,
+                previousSigners = previousSigners,
+                previousAppPlan = previousAppPlan,
                 socks = socks.created.values.toList(),
                 keepBridges = true,
                 forceBlockAll = companionBroken,
@@ -330,6 +386,9 @@ class VpnRuntime(
                     previousConfig,
                     previousProfileId,
                     previousBlockAll,
+                    previousApps = previousApps,
+                    previousSigners = previousSigners,
+                    previousAppPlan = previousAppPlan,
                     prefRestoreFailed = true,
                     socks = socks.created.values.toList(),
                     keepBridges = true,
@@ -342,6 +401,9 @@ class VpnRuntime(
                     previousConfig,
                     previousProfileId,
                     previousBlockAll,
+                    previousApps = previousApps,
+                    previousSigners = previousSigners,
+                    previousAppPlan = previousAppPlan,
                     socks = socks.created.values.toList(),
                     keepBridges = true,
                     forceBlockAll = companionBroken,
@@ -350,12 +412,15 @@ class VpnRuntime(
             return
         }
         if (!companionBroken && !plan.changePref && !previousBlockAll && previousConfig != null && newConfig == previousConfig &&
-            !socksChanged(setup, profile, socks)
+            !socksChanged(setup, profile, socks) && previousApps == profile.apps && previousSigners == profile.appSigners
         ) {
             // The running config is unchanged and every active bridge is already verified and open.
             closeSocks(socks.created.values)
             appliedProfileId = profile.id
             appliedDefaultRouteId = profile.defaultRouteId
+            appliedApps = profile.apps
+            appliedSigners = profile.appSigners
+            appliedAppPlan = appFingerprint(appPlan)
             publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
             return
         }
@@ -367,6 +432,8 @@ class VpnRuntime(
                 previousConfig,
                 previousProfileId,
                 previousBlockAll,
+                previousApps = previousApps,
+                previousSigners = previousSigners,
                 plan = plan,
                 prefApplied = plan.changePref,
                 socks = socks.created.values.toList(),
@@ -380,6 +447,9 @@ class VpnRuntime(
         appliedConfig = newConfig
         appliedProfileId = profile.id
         appliedDefaultRouteId = profile.defaultRouteId
+        appliedApps = profile.apps
+        appliedSigners = profile.appSigners
+        appliedAppPlan = appFingerprint(appPlan)
         appliedBlockAll = false
         if (currentCommandChanged(ack)) return
         publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
@@ -405,14 +475,20 @@ class VpnRuntime(
         previousProfileId: String?,
         previousBlockAll: Boolean,
         previousDefaultRouteId: String? = appliedDefaultRouteId,
+        previousApps: Map<String, String>? = appliedApps,
+        previousSigners: Map<String, String>? = appliedSigners,
+        previousAppPlan: String? = appliedAppPlan,
         plan: TailscalePlan? = null,
         prefApplied: Boolean = false,
         prefRestoreFailed: Boolean = false,
         socks: List<LocalExit> = emptyList(),
         keepBridges: Boolean = false,
         forceBlockAll: Boolean = false,
+        appProblem: Boolean = false,
     ) {
         val failureMessage = "$prefix $detail".trim()
+        val publishedError = if (appProblem) APP_ROUTING_BLOCKED_MESSAGE else failureMessage
+        val publishedDetail = failureMessage
         var storeRollbackOk = true
         val setupNow = store.readySetup()
         if (setupNow != null && previousProfileId != null) {
@@ -422,6 +498,18 @@ class VpnRuntime(
             }
             if (previousDefaultRouteId != null && rolledBack.activeProfile?.defaultRouteId != previousDefaultRouteId) {
                 rolledBack = VpnRoutes.setDefault(rolledBack, previousDefaultRouteId)
+            }
+            if (previousApps != null || previousSigners != null) {
+                rolledBack = VpnApps.updateActiveProfile(rolledBack) { profile ->
+                    var updated = profile
+                    if (previousApps != null && updated.apps != previousApps) {
+                        updated = updated.copy(apps = previousApps)
+                    }
+                    if (previousSigners != null && updated.appSigners != previousSigners) {
+                        updated = updated.copy(appSigners = previousSigners)
+                    }
+                    updated
+                }
             }
             if (rolledBack != setupNow) {
                 val result = store.update { rolledBack }
@@ -455,11 +543,15 @@ class VpnRuntime(
             appliedConfig = previousConfig
             appliedProfileId = previousProfileId
             appliedDefaultRouteId = previousDefaultRouteId
+            appliedApps = previousApps
+            appliedSigners = previousSigners
+            appliedAppPlan = previousAppPlan
             appliedBlockAll = previousBlockAll
             publish(
                 VpnState(
                     phase = if (previousBlockAll) VpnPhase.Blocked else VpnPhase.On,
-                    error = failureMessage,
+                    error = publishedError,
+                    detail = publishedDetail,
                     applying = false,
                 ),
                 notify = true,
@@ -469,6 +561,9 @@ class VpnRuntime(
             appliedConfig = null
             appliedProfileId = previousProfileId
             appliedDefaultRouteId = previousDefaultRouteId
+            appliedApps = previousApps
+            appliedSigners = previousSigners
+            appliedAppPlan = previousAppPlan
             appliedBlockAll = true
             val restoreDetail = if (!prefRestoreOk) {
                 "Apps stay offline because the previous Tailscale exit node preference couldn't be restored."
@@ -476,12 +571,42 @@ class VpnRuntime(
                 "Apps stay offline because the previous configuration couldn't be restored."
             }
             closeSocks(socks)
-            enterBlockAll("$failureMessage $restoreDetail")
+            enterBlockAll(
+                if (appProblem) "$APP_ROUTING_BLOCKED_MESSAGE $restoreDetail" else "$failureMessage $restoreDetail",
+                detail = "$failureMessage $restoreDetail",
+            )
         }
     }
 
-    private suspend fun resolveTailscalePlan(setup: VpnSetup, profile: VpnProfile): TailscalePlan {
-        val activeRoutes = setup.activeRouteIds(profile).mapNotNull { setup.route(it) }
+    private fun appPlan(setup: VpnSetup, profile: VpnProfile): VpnAppPlan {
+        val gateway = companion
+        return if (gateway != null) {
+            VpnApps.plan(setup, profile, gateway, lockdown, selfPackage)
+        } else {
+            VpnApps.unchecked(setup, profile, lockdown, selfPackage)
+        }
+    }
+
+    private fun appFingerprint(plan: VpnAppPlan): String = buildString {
+        append(plan.lockdown)
+        append('|')
+        append(plan.assignments.toSortedMap())
+        append('|')
+        append(plan.exclusions.sorted())
+        append('|')
+        append(plan.problems.toSortedMap())
+        append('|')
+        append(plan.installed.sorted())
+    }
+
+    private fun appFingerprintChanged(): Boolean {
+        val setup = store.readySetup() ?: return false
+        val profile = setup.activeProfile ?: return false
+        return appFingerprint(appPlan(setup, profile)) != appliedAppPlan
+    }
+
+    private suspend fun resolveTailscalePlan(setup: VpnSetup, profile: VpnProfile, appPlan: VpnAppPlan): TailscalePlan {
+        val activeRoutes = appPlan.activeRouteIds.mapNotNull { setup.route(it) }
         val tsRoutes = activeRoutes.filter { it.isTailscale }
         val gateway = tailscale
         if (tsRoutes.isEmpty()) {
@@ -551,7 +676,7 @@ class VpnRuntime(
         }.isSuccess
     }
 
-    private suspend fun enterBlockAll(reason: String) {
+    private suspend fun enterBlockAll(reason: String, detail: String? = null) {
         closeSocks(emptyList())
         val blockJson = compiler.blockAll(selfPackage)
         val validated = runCatching { engine().validate(blockJson) }
@@ -572,8 +697,13 @@ class VpnRuntime(
         appliedConfig = blockJson
         appliedProfileId = store.readySetup()?.activeProfile?.id ?: appliedProfileId
         appliedDefaultRouteId = store.readySetup()?.activeProfile?.defaultRouteId
+        appliedApps = store.readySetup()?.activeProfile?.apps ?: appliedApps
+        appliedSigners = store.readySetup()?.activeProfile?.appSigners ?: appliedSigners
+        appliedAppPlan = store.readySetup()?.activeProfile?.let { profile ->
+            appFingerprint(appPlan(store.readySetup()!!, profile))
+        } ?: appliedAppPlan
         appliedBlockAll = true
-        publish(VpnState(phase = VpnPhase.Blocked, error = reason, applying = false), notify = true)
+        publish(VpnState(phase = VpnPhase.Blocked, error = reason, detail = detail, applying = false), notify = true)
     }
 
     private suspend fun pauseInternal(minutes: Int?) {
@@ -738,8 +868,8 @@ class VpnRuntime(
         Compiler.SocksBridge(exit.bridge.port, exit.bridge.username, exit.bridge.password, exit.profile.allowUdp)
     }
 
-    private fun prepareSocks(setup: VpnSetup, profile: VpnProfile): SocksPlan {
-        val active = setup.activeRouteIds(profile)
+    private fun prepareSocks(setup: VpnSetup, appPlan: VpnAppPlan): SocksPlan {
+        val active = appPlan.activeRouteIds
             .mapNotNull { id -> setup.route(id)?.takeIf { it.kind == ROUTE_KIND_SOCKS5 }?.let { id to it } }
         val problems = HashMap<String, String>()
         val created = LinkedHashMap<String, LocalExit>()
@@ -876,6 +1006,9 @@ class VpnRuntime(
         appliedConfig = null
         appliedProfileId = null
         appliedDefaultRouteId = null
+        appliedApps = null
+        appliedSigners = null
+        appliedAppPlan = null
         appliedBlockAll = false
     }
 

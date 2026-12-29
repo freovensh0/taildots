@@ -50,7 +50,7 @@ class VpnProfilesTest {
                     id = INITIAL_PROFILE_ID,
                     name = "Default",
                     defaultRouteId = "route-a",
-                    appAssignments = mapOf("com.example" to "route-a"),
+                    apps = mapOf("com.example" to "route-a"),
                 ),
             ),
             activeProfileId = INITIAL_PROFILE_ID,
@@ -61,7 +61,7 @@ class VpnProfilesTest {
         val copy = next.profiles.first { it.id == "p-copy" }
         assertEquals("Copy", copy.name)
         assertEquals("route-a", copy.defaultRouteId)
-        assertEquals(mapOf("com.example" to "route-a"), copy.appAssignments)
+        assertEquals(mapOf("com.example" to "route-a"), copy.apps)
         val original = next.profiles.first { it.id == INITIAL_PROFILE_ID }
         assertEquals("Default", original.name)
     }

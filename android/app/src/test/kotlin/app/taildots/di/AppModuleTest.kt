@@ -17,6 +17,8 @@ import app.taildots.platform.NotificationPermissionChecker
 import app.taildots.platform.SharePayloadStore
 import app.taildots.presentation.vpn.VpnViewModel
 import app.taildots.vpn.Compiler
+import app.taildots.vpn.VpnAppSource
+import app.taildots.vpn.VpnCompanionGateway
 import app.taildots.vpn.VpnConsentGateway
 import app.taildots.vpn.VpnController
 import app.taildots.vpn.VpnPauseMarkers
@@ -73,6 +75,8 @@ class AppModuleTest {
         assertNotNull(koin.get<VpnResumeScheduler>())
         assertNotNull(koin.get<VpnConsentGateway>())
         assertNotNull(koin.get<VpnServiceLauncher>())
+        assertNotNull(koin.get<VpnCompanionGateway>())
+        assertNotNull(koin.get<VpnAppSource>())
         assertNotNull(koin.get<VpnController>())
         val vpnViewModel = koin.get<VpnViewModel>()
         assertNotNull(vpnViewModel)

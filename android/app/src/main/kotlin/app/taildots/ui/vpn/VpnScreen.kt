@@ -8,26 +8,46 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.taildots.R
+import app.taildots.presentation.vpn.VpnAppChoice
+import app.taildots.presentation.vpn.VpnAppRow
 import app.taildots.presentation.vpn.VpnCompanionRow
 import app.taildots.presentation.vpn.VpnExitNodeRow
 import app.taildots.presentation.vpn.VpnProfileRow
 import app.taildots.presentation.vpn.VpnRouteRow
 import app.taildots.presentation.vpn.VpnUiState
+import app.taildots.vpn.DIRECT
+import app.taildots.vpn.ROUTE_KIND_OPENVPN
+import app.taildots.vpn.ROUTE_KIND_SHADOWSOCKS
+import app.taildots.vpn.ROUTE_KIND_SOCKS5
+import app.taildots.vpn.ROUTE_KIND_TAILNET
+import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
+import app.taildots.vpn.ROUTE_KIND_WIREGUARD
 import app.taildots.ui.components.DotMatrixDisplay
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
@@ -134,16 +154,97 @@ fun VpnScreen(
     onCompanionQueryChange: (String) -> Unit = {},
     onSelectCompanionApp: (String) -> Unit = {},
     onConfirmSocks5: () -> Unit = {},
+    onOpenAppsSelector: () -> Unit = {},
+    onDismissAppsSelector: () -> Unit = {},
+    onAppsQueryChange: (String) -> Unit = {},
+    onClearAppsQuery: () -> Unit = {},
+    onToggleSystemApps: () -> Unit = {},
+    onRetryLoadApps: () -> Unit = {},
+    onOpenAppChoice: (String) -> Unit = {},
+    onDismissAppChoice: () -> Unit = {},
+    onChooseAppAssignment: (String, String?) -> Unit = { _, _ -> },
+    onEnterAppsBulkMode: () -> Unit = {},
+    onExitAppsBulkMode: () -> Unit = {},
+    onToggleAppSelected: (String) -> Unit = {},
+    onSelectAllVisibleApps: () -> Unit = {},
+    onClearAppSelection: () -> Unit = {},
+    onApplyBulkAssignment: (String?) -> Unit = {},
+    onRemoveNotInstalledApp: (String) -> Unit = {},
+    onResetAppAssignment: (String) -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
-    BackHandler(enabled = state.socksPickerVisible) {
-        onDismissCompanionPicker()
-    }
-    BackHandler(enabled = state.weakDialogVisible) {
-        onDismissWeakConfirm()
-    }
-    BackHandler(enabled = state.routeDialogVisible && !state.socksPickerVisible && !state.weakDialogVisible) {
+    BackHandler(enabled = state.routeDialogVisible) {
         onDismissRouteDialogs()
+    }
+    val closeAppsModal: () -> Unit = {
+        when {
+            state.appsApplying -> Unit
+            state.appsChoicePackage != null -> onDismissAppChoice()
+            state.appsBulkMode -> onExitAppsBulkMode()
+            else -> onDismissAppsSelector()
+        }
+    }
+    BackHandler(enabled = state.appsSelectorVisible) {
+        closeAppsModal()
+    }
+    if (state.appsSelectorVisible) {
+        val closeModal = {
+            when {
+                state.appsApplying -> Unit
+                state.appsChoicePackage != null -> onDismissAppChoice()
+                state.appsBulkMode -> onExitAppsBulkMode()
+                else -> onDismissAppsSelector()
+            }
+        }
+        Dialog(
+            onDismissRequest = closeModal,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("vpn_apps_modal"),
+                color = LocalTaildotsColors.current.canvas,
+                contentColor = LocalTaildotsColors.current.text,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    if (state.appsChoicePackage != null) {
+                        AppChoiceSheet(
+                            state = state,
+                            onDismiss = onDismissAppChoice,
+                            onChoose = { routeId -> onChooseAppAssignment(state.appsChoicePackage.orEmpty(), routeId) },
+                        )
+                    } else {
+                        AppsSelectorModal(
+                            state = state,
+                            onDismiss = onDismissAppsSelector,
+                            onQueryChange = onAppsQueryChange,
+                            onClearQuery = onClearAppsQuery,
+                            onToggleSystem = onToggleSystemApps,
+                            onRetry = onRetryLoadApps,
+                            onOpenChoice = onOpenAppChoice,
+                            onRemoveNotInstalled = onRemoveNotInstalledApp,
+                            onResetApp = onResetAppAssignment,
+                            onEnterBulk = onEnterAppsBulkMode,
+                            onExitBulk = onExitAppsBulkMode,
+                            onToggleSelected = onToggleAppSelected,
+                            onSelectAllVisible = onSelectAllVisibleApps,
+                            onClearSelection = onClearAppSelection,
+                            onApplyBulk = onApplyBulkAssignment,
+                        )
+                    }
+                }
+            }
+        }
     }
     Column(
         modifier = modifier
@@ -233,6 +334,13 @@ fun VpnScreen(
                 message = bannerError,
                 testTag = "vpn_error",
             )
+            if (state.errorDetail != null && state.errorDetail != bannerError) {
+                Spacer(Modifier.height(6.dp))
+                ErrorBanner(
+                    message = state.errorDetail,
+                    testTag = "vpn_error_detail",
+                )
+            }
             Spacer(Modifier.height(12.dp))
         }
         if (state.saveError != null) {
@@ -282,6 +390,15 @@ fun VpnScreen(
             onOpenAddRoute = onOpenAddRoute,
             onUseAsDefault = onUseAsDefault,
             onRemoveRoute = onRemoveRoute,
+        )
+
+        Spacer(Modifier.height(24.dp))
+        Hairline()
+        Spacer(Modifier.height(20.dp))
+
+        AppsSection(
+            state = state,
+            onOpenAppsSelector = onOpenAppsSelector,
         )
     }
 
@@ -1833,4 +1950,803 @@ private fun formatRemaining(ms: Long): String {
     val minutes = seconds / 60L
     val rest = seconds % 60L
     return if (minutes > 0) "${minutes}m ${rest}s" else "${rest}s"
+}
+
+@Composable
+private fun AppsSection(
+    state: VpnUiState,
+    onOpenAppsSelector: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    SectionLabel("Apps")
+    Spacer(Modifier.height(8.dp))
+    if (state.appGroups.isEmpty() && state.appNotInstalledCount == 0) {
+        EmptyState(
+            title = "No apps assigned",
+            body = "Assign installed apps to Direct or a route, or leave them following the profile default.",
+            testTag = "vpn_apps_empty",
+        )
+    } else {
+        state.appGroups.forEach { group ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vpn_apps_group_${group.routeId}")
+                    .padding(vertical = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RouteBadge(group.badge, "vpn_apps_group_badge_${group.routeId}")
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        text = group.label,
+                        style = TaildotsStyles.body,
+                        color = colors.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${group.packages.size}",
+                        style = TaildotsStyles.meta,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_apps_group_count_${group.routeId}"),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = group.packages.joinToString(", "),
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_apps_group_packages_${group.routeId}"),
+                )
+            }
+            Hairline()
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "${state.followDefaultCount} apps follow default",
+        style = TaildotsStyles.bodySmall,
+        color = colors.muted,
+        modifier = Modifier.testTag("vpn_apps_follow_default"),
+    )
+    if (state.appStaleCount > 0 || state.appMissingCount > 0) {
+        Spacer(Modifier.height(8.dp))
+        ErrorBanner(
+            message = buildString {
+                append("${state.appStaleCount + state.appMissingCount} assigned app(s) need review")
+                if (state.appStaleLabels.isNotEmpty()) append(": ${state.appStaleLabels.joinToString(", ")}")
+                append(". The VPN fails closed until this is fixed.")
+            },
+            testTag = "vpn_apps_review_warning",
+        )
+        Spacer(Modifier.height(8.dp))
+        PillButton(
+            text = "Review apps",
+            onClick = onOpenAppsSelector,
+            testTag = "vpn_apps_review_action",
+        )
+    }
+    if (state.appNotInstalledCount > 0) {
+        Spacer(Modifier.height(8.dp))
+        InfoBanner(
+            message = "${state.appNotInstalledCount} assigned app(s) not installed: ${state.appNotInstalledLabels.joinToString(", ")}. They stay inactive until reinstalled.",
+            testTag = "vpn_apps_not_installed_warning",
+        )
+        Spacer(Modifier.height(8.dp))
+        PillButton(
+            text = "Review apps",
+            onClick = onOpenAppsSelector,
+            testTag = "vpn_apps_not_installed_action",
+        )
+    }
+    if (state.lockdown && state.appGroups.any { it.routeId == DIRECT }) {
+        Spacer(Modifier.height(8.dp))
+        InfoBanner(
+            message = "Block connections without VPN is on. Direct apps can't bypass the VPN during lockdown; they stay inside the VPN and use the direct outbound.",
+            testTag = "vpn_apps_lockdown_note",
+        )
+    }
+    if (state.appSharedUidNote != null) {
+        Spacer(Modifier.height(8.dp))
+        InfoBanner(
+            message = state.appSharedUidNote,
+            testTag = "vpn_apps_shared_uid_note",
+        )
+    }
+    if (state.appsNotice != null) {
+        Spacer(Modifier.height(8.dp))
+        ErrorBanner(message = state.appsNotice, testTag = "vpn_apps_notice")
+    }
+    Spacer(Modifier.height(12.dp))
+    PillButton(
+        text = "Manage apps",
+        onClick = onOpenAppsSelector,
+        testTag = "vpn_manage_apps",
+    )
+}
+
+@Composable
+private fun RouteBadge(text: String, testTag: String) {
+    val colors = LocalTaildotsColors.current
+    Box(
+        modifier = Modifier
+            .testTag(testTag)
+            .border(1.dp, colors.line, RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(text = text, style = TaildotsStyles.label, color = colors.text)
+    }
+}
+
+@Composable
+private fun AppsSelectorModal(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onToggleSystem: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenChoice: (String) -> Unit,
+    onRemoveNotInstalled: (String) -> Unit,
+    onResetApp: (String) -> Unit,
+    onEnterBulk: () -> Unit,
+    onExitBulk: () -> Unit,
+    onToggleSelected: (String) -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onApplyBulk: (String?) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val query = state.appsQuery.trim()
+    val visible = state.appsRows.filter { row ->
+        val shown = row.installed && (state.appsShowSystem || !row.system || row.assignment != null)
+        val matches = query.isEmpty() ||
+            row.label.contains(query, ignoreCase = true) ||
+            row.packageName.contains(query, ignoreCase = true)
+        shown && matches
+    }
+    val notInstalledRows = state.appsRows.filter { !it.installed }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_apps_selector"),
+    ) {
+        item(key = "header") {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    PillButton(
+                        text = "Back",
+                        onClick = onDismiss,
+                        icon = R.drawable.ic_back,
+                        testTag = "vpn_apps_back",
+                    )
+                    Text(
+                        text = "Apps",
+                        style = TaildotsStyles.title,
+                        color = colors.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!state.appsLoading && state.appsError == null && state.appsRows.any { it.installed }) {
+                        if (state.appsBulkMode) {
+                            PillButton(
+                                text = "Done",
+                                onClick = onExitBulk,
+                                enabled = !state.appsApplying,
+                                testTag = "vpn_apps_bulk_done",
+                            )
+                        } else {
+                            PillButton(
+                                text = "Select",
+                                onClick = onEnterBulk,
+                                testTag = "vpn_apps_select",
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        if (state.appsLoading) {
+            item(key = "loading") {
+                LoadingState(label = "Loading installed apps", testTag = "vpn_apps_loading")
+            }
+            return@LazyColumn
+        }
+        if (state.appsError != null) {
+            item(key = "error") {
+                Column {
+                    ErrorBanner(message = state.appsError, testTag = "vpn_apps_error")
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(text = "Try again", onClick = onRetry, testTag = "vpn_apps_retry")
+                }
+            }
+        }
+        if (state.appsRows.none { it.installed }) {
+            item(key = "empty_installed") {
+                EmptyState(
+                    title = "No installed apps",
+                    body = "Apps installed on this phone will appear here for routing.",
+                    testTag = "vpn_apps_installed_empty",
+                )
+            }
+        } else {
+            item(key = "controls") {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            QuietTextField(
+                                value = state.appsQuery,
+                                onValueChange = onQueryChange,
+                                placeholder = "Search apps",
+                                testTag = "vpn_apps_search",
+                            )
+                        }
+                        if (state.appsQuery.isNotEmpty()) {
+                            Spacer(Modifier.size(8.dp))
+                            PillButton(
+                                text = "Clear",
+                                onClick = onClearQuery,
+                                testTag = "vpn_apps_search_clear",
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PillButton(
+                            text = if (state.appsShowSystem) "Hide" else "Show system apps",
+                            onClick = onToggleSystem,
+                            testTag = "vpn_apps_system_toggle",
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            text = "${state.appsSystemCount} system apps",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("vpn_apps_system_count"),
+                        )
+                    }
+                    if (state.appsNotice != null) {
+                        Spacer(Modifier.height(8.dp))
+                        ErrorBanner(message = state.appsNotice, testTag = "vpn_apps_notice")
+                    }
+                    if (state.lockdown && state.appsRows.any { it.assignment == DIRECT && it.installed }) {
+                        Spacer(Modifier.height(8.dp))
+                        InfoBanner(
+                            message = "Block connections without VPN is on. Direct apps can't bypass the VPN during lockdown; they stay inside the VPN and use the direct outbound.",
+                            testTag = "vpn_apps_selector_lockdown_note",
+                        )
+                    }
+                    if (state.appSharedUidNote != null) {
+                        Spacer(Modifier.height(8.dp))
+                        InfoBanner(
+                            message = state.appSharedUidNote,
+                            testTag = "vpn_apps_selector_shared_note",
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (state.appsBulkMode) {
+                        BulkActionBar(
+                            state = state,
+                            onApply = onApplyBulk,
+                            onClearSelection = onClearSelection,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+            if (visible.isEmpty()) {
+                item(key = "no_match") {
+                    Column {
+                        EmptyState(
+                            title = "No apps match",
+                            body = if (query.isEmpty()) {
+                                "No installed apps are visible with the current filter."
+                            } else {
+                                "No app label or package matches \"$query\"."
+                            },
+                            testTag = "vpn_apps_no_match",
+                        )
+                        if (query.isNotEmpty()) {
+                            PillButton(
+                                text = "Clear search",
+                                onClick = onClearQuery,
+                                testTag = "vpn_apps_no_match_clear",
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (state.appsBulkMode) {
+                    item(key = "bulk_select_all") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillButton(
+                                text = "Select all",
+                                onClick = onSelectAllVisible,
+                                enabled = !state.appsApplying,
+                                testTag = "vpn_apps_select_all",
+                            )
+                            Text(
+                                text = "${state.appsSelected.size} selected",
+                                style = TaildotsStyles.bodySmall,
+                                color = colors.muted,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("vpn_apps_selected_count"),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                items(visible, key = { it.packageName }) { row ->
+                    Column {
+                        AppSelectorRow(
+                            row = row,
+                            bulkMode = state.appsBulkMode,
+                            selected = row.packageName in state.appsSelected,
+                            applying = state.appsApplying,
+                            onClick = { onOpenChoice(row.packageName) },
+                            onToggleSelected = { onToggleSelected(row.packageName) },
+                            onReset = { onResetApp(row.packageName) },
+                        )
+                        Hairline()
+                    }
+                }
+            }
+        }
+        if (notInstalledRows.isNotEmpty()) {
+            item(key = "not_installed_header") {
+                Column {
+                    Spacer(Modifier.height(16.dp))
+                    SectionLabel("Not installed")
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+            items(notInstalledRows, key = { "ni_" + it.packageName }) { row ->
+                Column {
+                    NotInstalledRow(
+                        row = row,
+                        applying = state.appsApplying,
+                        onRemove = { onRemoveNotInstalled(row.packageName) },
+                    )
+                    Hairline()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSelectorRow(
+    row: VpnAppRow,
+    bulkMode: Boolean,
+    selected: Boolean,
+    applying: Boolean,
+    onClick: () -> Unit,
+    onToggleSelected: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val interactive = if (bulkMode) {
+        Modifier.toggleable(
+            value = selected,
+            enabled = !applying,
+            role = Role.Checkbox,
+            onValueChange = { onToggleSelected() },
+        )
+    } else {
+        Modifier.selectable(
+            selected = false,
+            enabled = !applying,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_app_row_${row.packageName}")
+            .then(interactive)
+            .padding(vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (bulkMode) {
+                Text(
+                    text = if (selected) "[x]" else "[ ]",
+                    style = TaildotsStyles.mono,
+                    color = if (selected) colors.text else colors.muted,
+                    modifier = Modifier.testTag("vpn_app_check_${row.packageName}"),
+                )
+                Spacer(Modifier.size(10.dp))
+            }
+            if (row.icon != null) {
+                Image(
+                    bitmap = row.icon.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                )
+                Spacer(Modifier.size(10.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = row.label, style = TaildotsStyles.body, color = colors.text)
+                Text(text = row.packageName, style = TaildotsStyles.bodySmall, color = colors.muted)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = row.assignmentText,
+                    style = TaildotsStyles.bodySmall,
+                    color = if (row.stale || row.missingRoute || row.missingIdentity) colors.signal else colors.text,
+                    modifier = Modifier.testTag("vpn_app_assignment_${row.packageName}"),
+                )
+            }
+            if (row.badge.isNotEmpty()) {
+                RouteBadge(row.badge, "vpn_app_badge_${row.packageName}")
+            }
+        }
+        if (row.reason != null && (row.stale || row.missingRoute || row.missingIdentity)) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = row.reason,
+                style = TaildotsStyles.bodySmall,
+                color = colors.signal,
+                modifier = Modifier.testTag("vpn_app_review_${row.packageName}"),
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (row.assignable) {
+                    PillButton(
+                        text = "Review",
+                        onClick = onClick,
+                        enabled = !applying,
+                        testTag = "vpn_app_review_action_${row.packageName}",
+                    )
+                }
+                PillButton(
+                    text = "Follow default",
+                    onClick = onReset,
+                    enabled = !applying,
+                    testTag = "vpn_app_reset_${row.packageName}",
+                )
+            }
+        }
+        if (!row.assignable && row.installed && row.assignment == null && !row.missingIdentity) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = row.reason ?: "No verifiable signing identity; can't be assigned",
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_app_unassignable_${row.packageName}"),
+            )
+        }
+        if (row.sharedUidNote != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = row.sharedUidNote,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_app_shared_${row.packageName}"),
+            )
+        }
+        if (row.directInside && row.sharedUidNote == null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Direct app stays inside the VPN during lockdown and uses the direct outbound.",
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_app_lockdown_${row.packageName}"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotInstalledRow(
+    row: VpnAppRow,
+    applying: Boolean,
+    onRemove: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_app_not_installed_${row.packageName}")
+            .padding(vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = row.label, style = TaildotsStyles.body, color = colors.text)
+                Text(text = row.packageName, style = TaildotsStyles.bodySmall, color = colors.muted)
+                Text(
+                    text = "Not installed",
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_app_not_installed_state_${row.packageName}"),
+                )
+            }
+            PillButton(
+                text = "Remove",
+                onClick = onRemove,
+                enabled = !applying,
+                style = PillStyle.Signal,
+                testTag = "vpn_app_not_installed_remove_${row.packageName}",
+            )
+        }
+    }
+}
+
+@Composable
+private fun BulkActionBar(
+    state: VpnUiState,
+    onApply: (String?) -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.panel, RoundedCornerShape(8.dp))
+            .border(1.dp, colors.line, RoundedCornerShape(8.dp))
+            .padding(12.dp)
+            .testTag("vpn_apps_bulk_bar"),
+    ) {
+        if (state.appsApplying) {
+            InfoBanner(message = "Applying app assignments…", testTag = "vpn_apps_applying")
+            Spacer(Modifier.height(8.dp))
+        }
+        val unassignable = state.appsRows.filter { row ->
+            row.packageName in state.appsSelected && (!row.installed || !row.assignable)
+        }
+        if (unassignable.isNotEmpty()) {
+            ErrorBanner(
+                message = "These apps can't be assigned: ${unassignable.joinToString(", ") { it.label }}. Remove them from the selection first.",
+                testTag = "vpn_apps_bulk_unassignable",
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        val routeChoices = buildList {
+            add("Follow default" to null)
+            add("Direct" to DIRECT)
+            state.routes.forEach { route -> add(route.name to route.id) }
+        }
+        var rowItems = mutableListOf<Pair<String, String?>>()
+        for (item in routeChoices) {
+            rowItems += item
+            if (rowItems.size == 3) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowItems.forEach { (label, routeId) ->
+                        PillButton(
+                            text = label,
+                            onClick = { onApply(routeId) },
+                            enabled = !state.appsApplying && state.appsSelected.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                            testTag = "vpn_apps_bulk_${routeId ?: "follow"}",
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                rowItems = mutableListOf()
+            }
+        }
+        if (rowItems.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                rowItems.forEach { (label, routeId) ->
+                    PillButton(
+                        text = label,
+                        onClick = { onApply(routeId) },
+                        enabled = !state.appsApplying && state.appsSelected.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                        testTag = "vpn_apps_bulk_${routeId ?: "follow"}",
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = "Clear selection",
+                onClick = onClearSelection,
+                enabled = !state.appsApplying && state.appsSelected.isNotEmpty(),
+                testTag = "vpn_apps_bulk_clear",
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppChoiceSheet(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onChoose: (String?) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val choices = buildList {
+        add(
+            VpnAppChoice(
+                id = "follow",
+                title = "Follow default",
+                subtitle = when {
+                    state.defaultRouteLabel == "Not set" || state.defaultRouteLabel == "Missing route" ->
+                        "No default route is set. Set one in Routes to send unassigned apps through a route."
+                    else -> "Uses the profile default: ${state.defaultRouteLabel}"
+                },
+                current = state.appsChoicePackage?.let { pkg ->
+                    state.appsRows.firstOrNull { it.packageName == pkg }?.assignment == null
+                } == true,
+            ),
+        )
+        add(
+            VpnAppChoice(
+                id = DIRECT,
+                title = "Direct",
+                subtitle = "Uses the phone's normal connection outside the VPN.",
+                isDirect = true,
+                current = state.appsChoicePackage?.let { pkg ->
+                    state.appsRows.firstOrNull { it.packageName == pkg }?.assignment == DIRECT
+                } == true,
+            ),
+        )
+        state.routes.forEach { route ->
+            add(
+                VpnAppChoice(
+                    id = route.id,
+                    title = route.name,
+                    badge = route.badge,
+                    detail = route.detail ?: route.exitNodeName,
+                    unavailableReason = route.unavailableReason,
+                    current = state.appsChoicePackage?.let { pkg ->
+                        state.appsRows.firstOrNull { it.packageName == pkg }?.assignment == route.id
+                    } == true,
+                ),
+            )
+        }
+    }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_app_choice_sheet"),
+    ) {
+        item(key = "choice_header") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PillButton(
+                        text = "Back",
+                        onClick = onDismiss,
+                        icon = R.drawable.ic_back,
+                        testTag = "vpn_app_choice_back",
+                    )
+                    Spacer(Modifier.size(12.dp))
+                    if (state.appsChoiceIcon != null) {
+                        Image(
+                            bitmap = state.appsChoiceIcon.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = state.appsChoiceLabel, style = TaildotsStyles.heading, color = colors.text)
+                        state.appsChoicePackage?.let { pkg ->
+                            Text(text = pkg, style = TaildotsStyles.bodySmall, color = colors.muted)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (state.appsChoiceUnavailableReason != null) {
+                    ErrorBanner(
+                        message = "Current choice needs review: ${state.appsChoiceUnavailableReason}",
+                        testTag = "vpn_app_choice_stale_note",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.appsChoiceError != null) {
+                    ErrorBanner(message = state.appsChoiceError, testTag = "vpn_app_choice_error")
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.appsApplying) {
+                    InfoBanner(message = "Applying app assignment…", testTag = "vpn_app_choice_applying")
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.appsChoiceLockdownNote != null) {
+                    InfoBanner(
+                        message = state.appsChoiceLockdownNote,
+                        testTag = "vpn_app_choice_lockdown_note",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.appsChoiceSharedUidNote != null) {
+                    InfoBanner(
+                        message = state.appsChoiceSharedUidNote,
+                        testTag = "vpn_app_choice_shared_note",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+        items(choices, key = { it.id }) { choice ->
+            Column {
+                AppChoiceRow(
+                    choice = choice,
+                    enabled = !state.appsApplying,
+                    onClick = { onChoose(if (choice.id == "follow") null else choice.id) },
+                )
+                Hairline()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppChoiceRow(
+    choice: VpnAppChoice,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vpn_app_choice_${choice.id}")
+            .selectable(
+                selected = choice.current,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (choice.badge != null) {
+                RouteBadge(choice.badge, "vpn_app_choice_badge_${choice.id}")
+                Spacer(Modifier.size(8.dp))
+            }
+            Text(
+                text = choice.title,
+                style = TaildotsStyles.body,
+                color = colors.text,
+                modifier = Modifier.weight(1f),
+            )
+            if (choice.current) {
+                Text(
+                    text = "CURRENT",
+                    style = TaildotsStyles.label,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_app_choice_current_${choice.id}"),
+                )
+            }
+        }
+        if (choice.subtitle != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = choice.subtitle,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_app_choice_subtitle_${choice.id}"),
+            )
+        }
+        if (!choice.detail.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = choice.detail,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_app_choice_detail_${choice.id}"),
+            )
+        }
+        if (choice.unavailableReason != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Unavailable: ${choice.unavailableReason}",
+                style = TaildotsStyles.bodySmall,
+                color = colors.signal,
+                modifier = Modifier.testTag("vpn_app_choice_unavailable_${choice.id}"),
+            )
+        }
+    }
 }

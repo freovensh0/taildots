@@ -3,6 +3,7 @@ package app.taildots.vpn
 import android.content.Intent
 import android.net.VpnService
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,16 @@ sealed interface VpnRouteResult {
     data class SaveFailed(val message: String) : VpnRouteResult
     data class Unreadable(val message: String) : VpnRouteResult
 }
+
+sealed interface VpnAppResult {
+    data object Success : VpnAppResult
+    data class Invalid(val message: String) : VpnAppResult
+    data class SaveFailed(val message: String) : VpnAppResult
+    data class Unreadable(val message: String) : VpnAppResult
+}
+
+private const val APP_RELOAD_WAIT_MS = 5_000L
+private const val APP_RELOAD_POLL_MS = 5L
 
 class VpnController(
     private val store: VpnStore,
@@ -137,6 +148,9 @@ class VpnController(
         if (phase != VpnPhase.Paused) return@withLock
         dispatchLocked(VpnAction.Resume)
     }
+
+    fun lockdown(): Boolean =
+        runCatching { consent.lockdown() }.getOrDefault(false) || stateStore.state.value.lockdown
 
     suspend fun refreshFlags() = mutex.withLock {
         val phase = stateStore.state.value.phase
@@ -472,6 +486,104 @@ class VpnController(
         }
         val next = VpnRoutes.remove(setup, route.id)
         writeRouteChange(next, reload = true)
+    }
+
+    suspend fun applyAppAssignments(choices: Map<String, String?>): VpnAppResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableAppResult()
+        val active = setup.activeProfile ?: return@withLock VpnAppResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        if (choices.isEmpty()) return@withLock VpnAppResult.Success
+        var nextProfile = active
+        for ((rawPkg, rawChoice) in choices) {
+            val pkg = rawPkg.trim()
+            if (pkg.isEmpty()) return@withLock VpnAppResult.Invalid("Choose an installed app.")
+            if (pkg == selfPackage) {
+                return@withLock VpnAppResult.Invalid("taildots stays outside the VPN and can't be assigned.")
+            }
+            val choice = rawChoice?.trim().orEmpty()
+            if (choice.isEmpty()) {
+                nextProfile = VpnApps.removeAssignment(nextProfile, pkg)
+                continue
+            }
+            val gateway = companion
+                ?: return@withLock VpnAppResult.Invalid("Installed app checks are unavailable.")
+            val label = VpnApps.appLabel(gateway, pkg)
+            if (choice != DIRECT && setup.route(choice) == null) {
+                return@withLock VpnAppResult.Invalid("App '$label' uses a route that no longer exists. Choose another route in VPN.")
+            }
+            val installed = runCatching { gateway.isInstalled(pkg) }.getOrDefault(false)
+            if (!installed) {
+                return@withLock VpnAppResult.Invalid("App '$label' isn't installed. Assign it again after installing it.")
+            }
+            val identity = runCatching { gateway.identity(pkg) }.getOrNull()
+                ?: return@withLock VpnAppResult.Invalid(
+                    "App '$label' has no verifiable signing identity, so it can't be assigned. Choose Follow default instead.",
+                )
+            if (identity.current.isBlank()) {
+                return@withLock VpnAppResult.Invalid(
+                    "App '$label' has no verifiable signing identity, so it can't be assigned. Choose Follow default instead.",
+                )
+            }
+            nextProfile = VpnApps.setAssignment(nextProfile, pkg, choice, identity.current)
+        }
+        if (nextProfile == active) return@withLock VpnAppResult.Success
+        val next = setup.copy(
+            profiles = setup.profiles.map { profile ->
+                if (profile.id == active.id) nextProfile else profile
+            },
+        )
+        writeAppChange(next)
+    }
+
+    suspend fun setAppAssignment(packageName: String, routeId: String?): VpnAppResult =
+        applyAppAssignments(mapOf(packageName to routeId))
+
+    suspend fun removeAppAssignment(packageName: String): VpnAppResult =
+        applyAppAssignments(mapOf(packageName to null))
+
+    private suspend fun writeAppChange(next: VpnSetup): VpnAppResult {
+        val result = store.update { next }
+        return when (result) {
+            is VpnStoreResult.Success -> {
+                val applied = dispatchAppReloadLocked(next)
+                val failure = applied.liveFailure
+                if (failure != null) VpnAppResult.Invalid(failure) else VpnAppResult.Success
+            }
+            is VpnStoreResult.SaveFailed -> VpnAppResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnAppResult.Unreadable(result.message)
+        }
+    }
+
+    private class AppReloadOutcome(val liveFailure: String? = null)
+
+    private suspend fun dispatchAppReloadLocked(next: VpnSetup): AppReloadOutcome {
+        val phase = stateStore.state.value.phase
+        if (phase != VpnPhase.On && phase != VpnPhase.Blocked && phase != VpnPhase.Connecting) {
+            return AppReloadOutcome()
+        }
+        if (!dispatchLocked(VpnAction.Reload)) return AppReloadOutcome()
+        val deadline = System.currentTimeMillis() + APP_RELOAD_WAIT_MS
+        while (stateStore.state.value.applying && System.currentTimeMillis() < deadline) {
+            delay(APP_RELOAD_POLL_MS)
+        }
+        val state = stateStore.state.value
+        val activeNow = store.readySetup()?.activeProfile
+        val targetApps = next.profiles.firstOrNull { it.id == next.activeProfileId }?.apps
+        val rolledBack = activeNow != null && targetApps != null && activeNow.apps != targetApps
+        return when {
+            state.phase == VpnPhase.On && state.error == null -> AppReloadOutcome()
+            state.phase == VpnPhase.On && state.error != null -> {
+                AppReloadOutcome(if (rolledBack) state.error else (state.detail ?: state.error))
+            }
+            state.phase == VpnPhase.Blocked -> {
+                AppReloadOutcome(state.detail ?: state.error ?: "Couldn't apply VPN changes.")
+            }
+            else -> AppReloadOutcome()
+        }
+    }
+
+    private fun unreadableAppResult(): VpnAppResult.Unreadable {
+        val state = store.state.value as? VpnStoreState.Unreadable
+        return VpnAppResult.Unreadable(state?.message ?: VPN_UNREADABLE_MESSAGE)
     }
 
     private suspend fun requestResumeLocked(): Intent? {

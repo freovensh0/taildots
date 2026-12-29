@@ -17,10 +17,12 @@ pause/resume, notifications and the VPN page), `tailscale-routes` (Tailnet and
 Tailscale exit node routes through the existing signed-in embedded node, live apply and
 rollback) and `own-vpn-proxies` (WireGuard, OpenVPN, Shadowsocks and phone SOCKS5 proxy
 routes on the same shared route catalog, live apply and rollback, fail-closed block-all
-and companion-app isolation) are implemented and covered by automated tests; their manual
-device verification is pending, and the later v0.3.0 per-app routing feature is still to
-come. Go and Android automated tests pass through `./scripts/test.sh`, and
-`./scripts/build.sh` produces the Linux binary and Android debug APK.
+and companion-app isolation) and `per-app-routing` (per-app assignments to Direct or any
+route with signing-identity pins, shared-UID handling, lockdown explanations and bulk
+selection from the VPN page Apps section) are implemented and covered by automated tests;
+their manual device verification is pending. Go and Android automated tests pass through
+`./scripts/test.sh`, and `./scripts/build.sh` produces the Linux binary and Android debug
+APK.
 
 ## Usage
 
@@ -54,7 +56,11 @@ signed-in embedded node without a second login, plus **WireGuard** (single-peer 
 **Shadowsocks** (`ss://` link or manual server details with optional `obfs-local` or
 `v2ray-plugin`), and **Phone SOCKS5 proxy** (an installed loopback proxy app kept outside
 the VPN with a per-run authenticated local bridge).
-Each `debug-latest` release also includes a `.sha256` checksum file. The APK is signed
+The VPN page **Apps** section summarizes assignments and opens an in-flow app selector with
+icons, names, search, system-app toggle, bulk selection and per-app choices (**Follow
+default**, **Direct** or any route). Signing identities are pinned locally and stale or
+missing assignments fail closed. Each `debug-latest` release also includes a `.sha256`
+checksum file. The APK is signed
 with a stable debug key so later debug builds install over earlier ones. The prerelease
 is a test build from the latest master commit and is not a versioned v0.1.0 release.
 

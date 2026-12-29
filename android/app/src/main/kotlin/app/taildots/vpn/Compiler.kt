@@ -43,6 +43,9 @@ data class CompileInput(
     val tailscale: TailscaleCompileContext? = null,
     val socksBridges: Map<String, Compiler.SocksBridge> = emptyMap(),
     val socksProblems: Map<String, String> = emptyMap(),
+    val apps: VpnCompanionGateway? = null,
+    val appPlan: VpnAppPlan? = null,
+    val deviceApps: Boolean = false,
 )
 
 class Compiler(
@@ -76,9 +79,15 @@ class Compiler(
         }
         val defaultId = profile.defaultRouteId?.takeIf { it.isNotBlank() }
             ?: throw MissingDefault("No default route is selected for this profile. Choose a default route in VPN.")
+        val appPlan = input.appPlan ?: if (input.deviceApps || input.apps != null) {
+            VpnApps.plan(setup, profile, input.apps, input.lockdown, input.selfPackage)
+        } else {
+            VpnApps.unchecked(setup, profile, input.lockdown, input.selfPackage)
+        }
+        appPlan.problems.values.firstOrNull()?.let { throw VpnCompileException(it) }
         val activeIds = linkedSetOf<String>()
         if (defaultId != DIRECT) activeIds += defaultId
-        profile.appAssignments.values.forEach { id ->
+        appPlan.activeRouteIds.forEach { id ->
             if (id != DIRECT && id != defaultId) activeIds += id
         }
         val compiled = LinkedHashMap<String, CompiledRoute>()
@@ -122,7 +131,7 @@ class Compiler(
             compiled[id] = result
         }
         val defaultTag = if (defaultId == DIRECT) DIRECT else compiled.getValue(defaultId).tag
-        val assignments = profile.appAssignments.entries
+        val assignments = appPlan.assignments.entries
             .filter { (_, id) -> id != defaultId }
             .groupBy({ it.value }, { it.key })
             .toSortedMap()
@@ -241,7 +250,7 @@ class Compiler(
                 put("strategy", "ipv4_only")
             }
             putJsonArray("inbounds") {
-                add(tunInbound(input.selfPackage, companionPackages))
+                add(tunInbound(input.selfPackage, companionPackages + appPlan.exclusions))
             }
             val endpoints = compiled.values.flatMap { it.endpoints }
             if (endpoints.isNotEmpty()) {
@@ -432,7 +441,7 @@ class Compiler(
         val setup = input.setup
         val profile = input.profile ?: setup.activeProfile
             ?: throw MissingDefault("No VPN profile is selected. Save or select a profile in VPN.")
-        val activeIds = setup.activeRouteIds(profile)
+        val activeIds = input.appPlan?.activeRouteIds ?: setup.activeRouteIds(profile)
         val routes = activeIds.mapNotNull { setup.route(it) }
         val tsRoutes = routes.filter { it.kind == ROUTE_KIND_TAILNET || it.kind == ROUTE_KIND_TAILSCALE_EXIT }
         val context = input.tailscale ?: throw VpnCompileException(

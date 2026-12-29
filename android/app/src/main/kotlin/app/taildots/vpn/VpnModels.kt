@@ -44,7 +44,8 @@ data class VpnProfile(
     val id: String,
     val name: String,
     val defaultRouteId: String? = null,
-    val appAssignments: Map<String, String> = emptyMap(),
+    val apps: Map<String, String> = emptyMap(),
+    val appSigners: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -59,10 +60,11 @@ data class VpnSetup(
 
     fun route(id: String?): VpnRoute? = id?.let { target -> routes.firstOrNull { it.id == target } }
 
-    fun activeRouteIds(profile: VpnProfile): List<String> {
+    fun activeRouteIds(profile: VpnProfile, installedPackages: Set<String>? = null): List<String> {
         val ids = linkedSetOf<String>()
         profile.defaultRouteId?.takeIf { it.isNotBlank() && it != DIRECT }?.let { ids += it }
-        profile.appAssignments.values.forEach { id ->
+        profile.apps.forEach { (pkg, id) ->
+            if (installedPackages != null && pkg !in installedPackages) return@forEach
             if (id != DIRECT) ids += id
         }
         return ids.toList()
@@ -120,7 +122,12 @@ object VpnProfiles {
     fun saveAs(setup: VpnSetup, name: String, newId: String): VpnSetup {
         val active = setup.activeProfile ?: error("No active profile")
         require(setup.profiles.size < MAX_PROFILES) { "Profile limit reached" }
-        val copy = active.copy(id = newId, name = name, appAssignments = active.appAssignments.toMap())
+        val copy = active.copy(
+            id = newId,
+            name = name,
+            apps = active.apps.toMap(),
+            appSigners = active.appSigners.toMap(),
+        )
         return setup.copy(profiles = setup.profiles + copy, activeProfileId = newId)
     }
 
@@ -260,7 +267,8 @@ object VpnRoutes {
         setup.profiles.mapNotNull { profile ->
             val uses = mutableListOf<String>()
             if (profile.defaultRouteId == routeId) uses += "default"
-            if (profile.appAssignments.values.any { it == routeId }) uses += "apps"
+            val apps = profile.apps.filterValues { it == routeId }.keys.sorted()
+            if (apps.isNotEmpty()) uses += "apps: ${apps.joinToString(", ")}"
             if (uses.isEmpty()) null else "${profile.name} (${uses.joinToString(" and ")})"
         }
 }

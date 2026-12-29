@@ -161,8 +161,12 @@ class FakeVpnConsentChecker(var granted: Boolean = true) : VpnConsentChecker {
     override fun hasConsent(): Boolean = granted
 }
 
-class FakeVpnConsentGateway(var intent: Intent? = null) : VpnConsentGateway {
+class FakeVpnConsentGateway(
+    var intent: Intent? = null,
+    var lockdownValue: Boolean = false,
+) : VpnConsentGateway {
     override fun prepareIntent(): Intent? = intent
+    override fun lockdown(): Boolean = lockdownValue
 }
 
 class FakeVpnFlagsProvider(
@@ -268,6 +272,85 @@ class FakeTailscaleRouteGateway(
     }
 }
 
+class FakeAppGateway(
+    var installedPackages: Map<String, Int>? = mapOf(
+        "com.example.alpha" to 10101,
+        "com.example.beta" to 10102,
+    ),
+    var identities: Map<String, AppIdentity?> = installedPackages.orEmpty().keys.associateWith {
+        AppIdentity("a".repeat(64), emptySet())
+    },
+    var labels: Map<String, String> = installedPackages.orEmpty().keys.associateWith { pkg ->
+        pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    },
+    var uidOwners: Map<Int, List<String>> = emptyMap(),
+    var appLabels: Map<String, String> = emptyMap(),
+) : VpnCompanionGateway {
+    var failInstalledList = false
+    val identityRequests = mutableListOf<String>()
+
+    override fun isInstalled(packageName: String): Boolean {
+        val map = installedPackages
+        return if (map != null) packageName in map else packageName in identities
+    }
+
+    override fun identity(packageName: String): AppIdentity? {
+        identityRequests += packageName
+        return identities[packageName]
+    }
+
+    override fun uid(packageName: String): Int? = installedPackages?.get(packageName)
+
+    override fun packagesForUid(uid: Int): List<String> {
+        uidOwners[uid]?.let { return it }
+        val owner = installedPackages?.entries?.firstOrNull { it.value == uid }?.key
+        return listOfNotNull(owner)
+    }
+
+    override fun isListening(port: Int): Boolean = false
+
+    override fun socketOwnerUid(
+        protocol: Int,
+        local: java.net.InetSocketAddress,
+        remote: java.net.InetSocketAddress,
+    ): Int? = null
+
+    override fun installedPackages(): Map<String, Int>? {
+        if (failInstalledList) throw IllegalStateException("package manager unavailable")
+        return installedPackages
+    }
+
+    override fun label(packageName: String): String? = appLabels[packageName] ?: labels[packageName]
+
+    fun install(packageName: String, uid: Int, label: String = packageName.substringAfterLast('.')) {
+        val map = installedPackages.orEmpty().toMutableMap()
+        map[packageName] = uid
+        installedPackages = map
+        labels = labels + (packageName to label)
+        if (identities[packageName] == null) {
+            identities = identities + (packageName to AppIdentity("a".repeat(64), emptySet()))
+        }
+    }
+
+    fun uninstall(packageName: String) {
+        installedPackages = installedPackages.orEmpty() - packageName
+    }
+}
+
+class FakeVpnAppSource(
+    var apps: List<VpnInstalledApp>? = listOf(
+        VpnInstalledApp("com.example.alpha", "Alpha", null, system = false),
+        VpnInstalledApp("com.example.beta", "Beta", null, system = false),
+        VpnInstalledApp("com.android.settings", "Settings", null, system = true),
+    ),
+) : VpnAppSource {
+    var loads = 0
+    override suspend fun load(): List<VpnInstalledApp> {
+        loads++
+        return apps ?: error("load failed")
+    }
+}
+
 class RuntimeHarness(
     val store: VpnStore,
     val compiler: Compiler,
@@ -281,6 +364,7 @@ class RuntimeHarness(
     val consent: FakeVpnConsentChecker,
     val flags: FakeVpnFlagsProvider,
     val tailscale: FakeTailscaleRouteGateway? = null,
+    val apps: FakeAppGateway? = null,
 ) {
     var stopRequests = 0
     val runtime = VpnRuntime(
@@ -299,6 +383,7 @@ class RuntimeHarness(
         cacheFile = "",
         onStopRequested = { stopRequests++ },
         tailscale = tailscale,
+        companion = apps,
     )
 
     suspend fun handle(

@@ -43,6 +43,7 @@ import app.taildots.presentation.terminal.TerminalViewModel
 import app.taildots.presentation.vpn.VpnViewModel
 import app.taildots.vpn.AlarmVpnResumeScheduler
 import app.taildots.vpn.AndroidKeystoreVpnKeyProvider
+import app.taildots.vpn.AndroidVpnAppSource
 import app.taildots.vpn.AndroidVpnClock
 import app.taildots.vpn.AndroidVpnCompanionAppSource
 import app.taildots.vpn.AndroidVpnCompanionGateway
@@ -50,6 +51,7 @@ import app.taildots.vpn.AndroidVpnConsentGateway
 import app.taildots.vpn.AndroidVpnServiceLauncher
 import app.taildots.vpn.Compiler
 import app.taildots.vpn.SharedPrefsVpnPauseMarkers
+import app.taildots.vpn.VpnAppSource
 import app.taildots.vpn.VpnCompanionAppSource
 import app.taildots.vpn.VpnCompanionGateway
 import app.taildots.vpn.VpnConsentGateway
@@ -123,6 +125,7 @@ val appModule: Module = module {
     single<VpnServiceLauncher> { AndroidVpnServiceLauncher(androidContext()) }
     single<VpnCompanionGateway> { AndroidVpnCompanionGateway(androidContext()) }
     single<VpnCompanionAppSource> { AndroidVpnCompanionAppSource(androidContext()) }
+    single<VpnAppSource> { AndroidVpnAppSource(androidContext()) }
     single {
         VpnController(
             store = get(),
@@ -151,6 +154,7 @@ val appModule: Module = module {
             coreProvider = get(),
             companionApps = get(),
             companionGateway = get(),
+            appSource = get(),
         )
     }
 }

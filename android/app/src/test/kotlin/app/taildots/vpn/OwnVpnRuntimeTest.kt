@@ -329,7 +329,13 @@ class OwnVpnRuntimeTest {
         val setup = socksSetup().let { base ->
             base.copy(
                 profiles = listOf(
-                    VpnProfile(INITIAL_PROFILE_ID, "Default", defaultRouteId = "s5", appAssignments = mapOf("com.example.app" to "tail")),
+                    VpnProfile(
+                        INITIAL_PROFILE_ID,
+                        "Default",
+                        defaultRouteId = "s5",
+                        apps = mapOf("com.example.app" to "tail"),
+                        appSigners = mapOf("com.example.app" to "a".repeat(64)),
+                    ),
                 ),
                 routes = base.routes + VpnRoute("tail", "Tail", ROUTE_KIND_TAILNET),
             )

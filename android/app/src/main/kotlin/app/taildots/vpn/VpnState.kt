@@ -16,6 +16,7 @@ enum class VpnPhase {
 data class VpnState(
     val phase: VpnPhase = VpnPhase.Off,
     val error: String? = null,
+    val detail: String? = null,
     val alwaysOn: Boolean = false,
     val lockdown: Boolean = false,
     val pauseUntil: Long? = null,

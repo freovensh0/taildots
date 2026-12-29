@@ -21,6 +21,11 @@ interface VpnCompanionGateway {
     fun isListening(port: Int): Boolean
     fun socketOwnerUid(protocol: Int, local: InetSocketAddress, remote: InetSocketAddress): Int?
 
+    /** Installed package names mapped to their Android user id, when available. */
+    fun installedPackages(): Map<String, Int>? = null
+
+    fun label(packageName: String): String? = null
+
     /** Null when the companion satisfies its pin and loopback listener, otherwise a readable reason. */
     fun problem(profile: Socks5Profile, selfPackage: String = "app.taildots"): String? {
         if (profile.packageName == selfPackage) return "The proxy app can't be taildots itself."
@@ -90,6 +95,21 @@ class AndroidVpnCompanionGateway(context: Context) : VpnCompanionGateway {
 
     override fun packagesForUid(uid: Int): List<String> =
         runCatching { packageManager.getPackagesForUid(uid)?.toList().orEmpty() }.getOrDefault(emptyList())
+
+    override fun installedPackages(): Map<String, Int>? = runCatching {
+        packageManager.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
+            .mapNotNull { info ->
+                val pkg = info.packageName ?: return@mapNotNull null
+                val uid = info.applicationInfo?.uid ?: return@mapNotNull null
+                pkg to uid
+            }
+            .toMap()
+    }.getOrNull()
+
+    override fun label(packageName: String): String? = runCatching {
+        val info = packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        packageManager.getApplicationLabel(info).toString().trim().takeIf { it.isNotEmpty() }
+    }.getOrNull()
 
     override fun isListening(port: Int): Boolean {
         if (port !in 1..65535) return false

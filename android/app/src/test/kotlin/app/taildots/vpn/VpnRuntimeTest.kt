@@ -488,6 +488,52 @@ class VpnRuntimeTest {
     }
 
     @Test
+    fun appProblemAtConnectEntersBlockAllWithReadableDetailAndNoAppInPublicError() = runBlocking {
+        val setup = VpnSetup(
+            routes = listOf(VpnRoute("a", "Route A", "test")),
+            profiles = listOf(
+                VpnProfile(
+                    INITIAL_PROFILE_ID,
+                    "Default",
+                    defaultRouteId = "a",
+                    apps = mapOf("com.example.alpha" to DIRECT),
+                    appSigners = mapOf("com.example.alpha" to "a".repeat(64)),
+                ),
+            ),
+            activeProfileId = INITIAL_PROFILE_ID,
+        )
+        val gateway = FakeAppGateway(
+            installedPackages = mapOf("com.example.alpha" to 10101),
+            identities = mapOf("com.example.alpha" to AppIdentity("b".repeat(64), emptySet())),
+            appLabels = mapOf("com.example.alpha" to "Alpha"),
+        )
+        val h = RuntimeHarness(
+            store = VpnStore(tempDir(), InMemoryVpnKeyProvider()).also { store ->
+                store.load()
+                assertTrue(store.update { setup } is VpnStoreResult.Success)
+            },
+            compiler = Compiler(mapOf("test" to FakeRouteCompiler())),
+            engine = FakeVpnEngine(),
+            host = FakeTunHost(),
+            stateStore = VpnStateStore(),
+            notifier = FakeVpnNotifier(),
+            markers = FakeVpnMarkers(),
+            scheduler = FakeVpnScheduler(),
+            clock = FakeVpnClock(),
+            consent = FakeVpnConsentChecker(),
+            flags = FakeVpnFlagsProvider(),
+            apps = gateway,
+        )
+        h.handle(VpnAction.Connect, commandId = 1)
+        val state = h.stateStore.state.value
+        assertEquals(VpnPhase.Blocked, state.phase)
+        assertEquals(APP_ROUTING_BLOCKED_MESSAGE, state.error)
+        assertTrue(state.detail.orEmpty().contains("Alpha"))
+        assertTrue(state.detail.orEmpty().contains("signing identity changed"))
+        assertTrue(h.engine.started.single().contains("\"no_drop\":true"))
+    }
+
+    @Test
     fun flagsChangeUpdatesStateAndReloadsWhenLockdownChanges() = runBlocking {
         val h = harness(routeSetup())
         h.handle(VpnAction.Connect, commandId = 1)
@@ -531,7 +577,7 @@ class VpnRuntimeTest {
                     id = INITIAL_PROFILE_ID,
                     name = "Default",
                     defaultRouteId = defaultRouteId,
-                    appAssignments = assignments,
+                    apps = assignments,
                 ),
                 VpnProfile("p-second", "Second", defaultRouteId = "r-test"),
             ),
