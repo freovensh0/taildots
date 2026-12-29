@@ -67,8 +67,8 @@ import (
 	"net"
 	"syscall"
 
+	"github.com/sagernet/tailscale/net/netmon"
 	"golang.org/x/sys/unix"
-	"tailscale.com/net/netmon"
 )
 
 func init() {

@@ -46,6 +46,14 @@ rm -rf "$workspace" && mkdir -p "$workspace"
 (cd "$workspace" && GOWORK=off go work init "$ROOT" "$WORK/sing-box")
 export GOWORK="$workspace/go.work"
 
+# The core bridge and libbox must share one Tailscale module. Linking both
+# tailscale.com and github.com/sagernet/tailscale registers the same expvar in
+# tsweb/varz, which panics during Go runtime init and crashes the app at launch.
+if (cd "$WORK/sing-box" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 go list -tags "$TAGS" -deps ./experimental/libbox github.com/freovensh0/taildots/bridge | grep -q '^tailscale\.com/'); then
+  echo "error: tailscale.com and github.com/sagernet/tailscale are both linked; unify the Tailscale imports" >&2
+  exit 1
+fi
+
 ANDROID_HOME=${ANDROID_HOME:-/home/deploy/opt/android-sdk}
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
   if [ -d "$ANDROID_HOME/ndk" ]; then

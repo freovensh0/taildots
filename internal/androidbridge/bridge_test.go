@@ -16,7 +16,7 @@ import (
 	"github.com/freovensh0/taildots/internal/protocol"
 	"github.com/freovensh0/taildots/internal/store"
 	"github.com/freovensh0/taildots/internal/tailnet"
-	"tailscale.com/logpolicy"
+	"github.com/sagernet/tailscale/logpolicy"
 )
 
 type fakeSink struct {

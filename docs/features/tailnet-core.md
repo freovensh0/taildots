@@ -20,8 +20,10 @@ coordination server and encryption at rest beyond OS disk encryption.
 ## Technical decisions
 
 - Language and runtime: Go 1.24+; single Go module `github.com/freovensh0/taildots`.
-- Tailnet node: `tailscale.com/tsnet` embedded in every install, using the existing
-  tailnet. tsnet state lives under the data directory.
+- Tailnet node: `github.com/sagernet/tailscale/tsnet` embedded in every install, using
+  the existing tailnet. It is the same tailscale module/version that sing-box links into
+  libbox, so the combined AAR contains one Tailscale implementation and one Go runtime.
+  tsnet state lives under the data directory.
 - Login: browser AuthURL flow by default and optional Tailscale auth key
   (`--auth-key` / `--auth-key-stdin` on Linux, field in Android Settings). Auth keys and
   node state are stored in owner-only files (0600) under the config/state directory.
