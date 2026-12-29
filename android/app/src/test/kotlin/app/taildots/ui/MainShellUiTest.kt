@@ -379,6 +379,8 @@ class MainShellUiTest {
         compose.onNodeWithTag("devices_vpn").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("vpn_screen").assertExists()
+        compose.onNodeWithTag("vpn_tab_apps").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("vpn_manage_apps").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("vpn_apps_selector").assertExists()

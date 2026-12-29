@@ -24,6 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,6 +58,7 @@ import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
 import app.taildots.ui.components.Hairline
+import app.taildots.ui.components.IconPillButton
 import app.taildots.ui.components.InfoBanner
 import app.taildots.ui.components.KeyValueRow
 import app.taildots.ui.components.LoadingState
@@ -175,6 +181,11 @@ fun VpnScreen(
     onResetAppAssignment: (String) -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
+    var profilesDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(VpnTab.Routes) }
+    BackHandler(enabled = profilesDialogVisible) {
+        profilesDialogVisible = false
+    }
     BackHandler(enabled = state.routeDialogVisible) {
         onDismissRouteDialogs()
     }
@@ -278,8 +289,6 @@ fun VpnScreen(
 
         val statusLabel = statusLabel(state.phase)
         val statusLine = statusLine(state)
-        SectionLabel("Status")
-        Spacer(Modifier.height(8.dp))
         QuietCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
             Column {
                 DotMatrixDisplay(
@@ -294,13 +303,43 @@ fun VpnScreen(
                     color = colors.text,
                     modifier = Modifier.testTag("vpn_status_text"),
                 )
-            }
-        }
-        if (state.alwaysOn || state.lockdown) {
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.alwaysOn) FlagBadge("ALWAYS-ON", "vpn_always_on")
-                if (state.lockdown) FlagBadge("LOCKDOWN", "vpn_lockdown")
+                Spacer(Modifier.height(10.dp))
+                Hairline()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Active profile: ${state.activeProfileName}",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.text,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("vpn_active_profile"),
+                    )
+                    IconPillButton(
+                        icon = R.drawable.ic_settings,
+                        contentDescription = "Profiles",
+                        onClick = { profilesDialogVisible = true },
+                        testTag = "vpn_profile_settings",
+                    )
+                }
+                if (state.alwaysOn || state.lockdown) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.alwaysOn) FlagBadge("ALWAYS-ON", "vpn_always_on")
+                        if (state.lockdown) FlagBadge("LOCKDOWN", "vpn_lockdown")
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                ConnectionControls(
+                    state = state,
+                    onConnect = onConnect,
+                    onDisconnect = onDisconnect,
+                    onOpenPausePicker = onOpenPausePicker,
+                    onResume = onResume,
+                )
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -351,53 +390,60 @@ fun VpnScreen(
             )
             Spacer(Modifier.height(12.dp))
         }
-        if (state.profileNotice != null) {
-            InfoBanner(message = state.profileNotice, testTag = "vpn_profile_notice")
-            Spacer(Modifier.height(12.dp))
-        }
         if (state.applying) {
             InfoBanner(message = "Applying VPN changes…", testTag = "vpn_applying")
             Spacer(Modifier.height(12.dp))
         }
 
-        ConnectionControls(
-            state = state,
-            onConnect = onConnect,
-            onDisconnect = onDisconnect,
-            onOpenPausePicker = onOpenPausePicker,
-            onResume = onResume,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PillToggle(
+                label = "Routes",
+                checked = tab == VpnTab.Routes,
+                onCheckedChange = { if (it) tab = VpnTab.Routes },
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_tab_routes",
+            )
+            PillToggle(
+                label = "Apps",
+                checked = tab == VpnTab.Apps,
+                onCheckedChange = { if (it) tab = VpnTab.Apps },
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_tab_apps",
+            )
+        }
+        Spacer(Modifier.height(16.dp))
 
-        Spacer(Modifier.height(24.dp))
-        Hairline()
-        Spacer(Modifier.height(20.dp))
+        when (tab) {
+            VpnTab.Routes -> RoutesSection(
+                state = state,
+                onOpenAddRoute = onOpenAddRoute,
+                onUseAsDefault = onUseAsDefault,
+                onRemoveRoute = onRemoveRoute,
+            )
+            VpnTab.Apps -> AppsSection(
+                state = state,
+                onOpenAppsSelector = onOpenAppsSelector,
+            )
+        }
+    }
 
-        ProfilesSection(
+    if (profilesDialogVisible) {
+        ProfilesDialog(
             state = state,
-            onOpenSaveProfile = onOpenSaveProfile,
+            onDismiss = { profilesDialogVisible = false },
+            onOpenSaveProfile = {
+                profilesDialogVisible = false
+                onOpenSaveProfile()
+            },
             onSelectProfile = onSelectProfile,
-            onOpenRename = onOpenRename,
+            onOpenRename = { profileId ->
+                profilesDialogVisible = false
+                onOpenRename(profileId)
+            },
             onDeleteProfile = onDeleteProfile,
-        )
-
-        Spacer(Modifier.height(24.dp))
-        Hairline()
-        Spacer(Modifier.height(20.dp))
-
-        RoutesSection(
-            state = state,
-            onOpenAddRoute = onOpenAddRoute,
-            onUseAsDefault = onUseAsDefault,
-            onRemoveRoute = onRemoveRoute,
-        )
-
-        Spacer(Modifier.height(24.dp))
-        Hairline()
-        Spacer(Modifier.height(20.dp))
-
-        AppsSection(
-            state = state,
-            onOpenAppsSelector = onOpenAppsSelector,
         )
     }
 
@@ -689,48 +735,75 @@ private fun ConnectionControls(
     }
 }
 
+private enum class VpnTab {
+    Routes,
+    Apps,
+}
+
 @Composable
-private fun ProfilesSection(
+private fun ProfilesDialog(
     state: VpnUiState,
+    onDismiss: () -> Unit,
     onOpenSaveProfile: () -> Unit,
     onSelectProfile: (String) -> Unit,
     onOpenRename: (String) -> Unit,
     onDeleteProfile: (String) -> Unit,
 ) {
     val colors = LocalTaildotsColors.current
-    SectionLabel("Profiles")
-    Spacer(Modifier.height(8.dp))
-    Text(
-        text = "Active profile: ${state.activeProfileName}",
-        style = TaildotsStyles.body,
-        color = colors.text,
-        modifier = Modifier.testTag("vpn_active_profile"),
-    )
-    Spacer(Modifier.height(8.dp))
-    if (state.profiles.isEmpty()) {
-        EmptyState(
-            title = "No profiles yet",
-            body = "Save a profile to keep this VPN setup.",
-            testTag = "vpn_profiles_empty",
-        )
-    } else {
-        state.profiles.forEach { profile ->
-            ProfileRow(
-                profile = profile,
-                canDelete = state.profiles.size > 1,
-                onSelect = { onSelectProfile(profile.id) },
-                onRename = { onOpenRename(profile.id) },
-                onDelete = { onDeleteProfile(profile.id) },
+    BackHandler(onBack = onDismiss)
+    QuietDialog(
+        title = "Profiles",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_profiles_dialog"),
+        actions = {
+            PillButton(
+                text = "Close",
+                onClick = onDismiss,
+                testTag = "vpn_profiles_close",
             )
-            Hairline()
+        },
+    ) {
+        if (state.profileNotice != null) {
+            InfoBanner(message = state.profileNotice, testTag = "vpn_profile_notice")
+            Spacer(Modifier.height(8.dp))
+        }
+        if (state.profiles.isEmpty()) {
+            EmptyState(
+                title = "No profiles yet",
+                body = "Save a profile to keep this VPN setup.",
+                testTag = "vpn_profiles_empty",
+            )
+        } else {
+            state.profiles.forEach { profile ->
+                ProfileRow(
+                    profile = profile,
+                    canDelete = state.profiles.size > 1,
+                    onSelect = { onSelectProfile(profile.id) },
+                    onRename = { onOpenRename(profile.id) },
+                    onDelete = { onDeleteProfile(profile.id) },
+                )
+                Hairline()
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Save the current setup under a new name.",
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.weight(1f),
+            )
+            PillButton(
+                text = "Save as profile",
+                onClick = onOpenSaveProfile,
+                testTag = "vpn_save_profile",
+            )
         }
     }
-    Spacer(Modifier.height(12.dp))
-    PillButton(
-        text = "Save as profile",
-        onClick = onOpenSaveProfile,
-        testTag = "vpn_save_profile",
-    )
 }
 
 @Composable

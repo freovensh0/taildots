@@ -104,7 +104,8 @@ Out of scope:
 - Routes section on the existing VPN page: lists configured routes with a route-type
   badge, name and for exit routes the node display name and Tailscale address. The active
   profile's default route is marked. Each row offers **Use as default** (writes to the
-  active profile and applies live when connected) and **Remove**. Remove is refused
+  active profile and applies live when connected) and **Remove**; the Routes tab also
+  offers **Use Direct as default**. Remove is refused
   while any profile's default or app assignment refers to the route, with an explanation
   naming the profiles; otherwise it deletes the route and reloads live.
 - **Add route** opens the route-type chooser with **Tailnet** and **Tailscale exit node**

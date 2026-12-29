@@ -132,25 +132,32 @@ Out of scope:
   to Devices.
 - VPN page foundation:
   - Header with Back pill and dot-matrix title **VPN**.
-  - Status block with one dot-matrix moment and text for states: **Off**, **Connecting**,
-    **On**, **Paused**, **Blocked**, **Error**, plus Always-on and lockdown indicators
-    when Android reports them.
-  - Connection controls: **Connect** when off; **Disconnect** while connecting/on/
-    blocked; **Pause** choices 5 minutes, 15 minutes, 1 hour while on; when paused show
-    deadline, remaining time, **Resume** and **Disconnect**. Pause is also available
-    while blocked so the user can explicitly leave the fail-closed hold.
+  - Status block (quiet-instrument-ui card like the Devices status card) with one
+    dot-matrix moment, state text and the active profile row with its settings icon for
+    states: **Off**, **Connecting**, **On**, **Paused**, **Blocked**, **Error**, plus
+    Always-on and lockdown indicators when Android reports them.
+  - Connection controls inside the status card: **Connect** when off; **Disconnect**
+    while connecting/on/blocked; **Pause** choices 5 minutes, 15 minutes, 1 hour while
+    on; when paused show deadline, remaining time, **Resume** and **Disconnect**. Pause
+    is also available while blocked so the user can explicitly leave the fail-closed
+    hold.
   - Error banner for permission denial, start/build failure, unreadable settings or
     rollback failure; block-all shows its error without hiding the Disconnect/Pause
     controls. Unreadable settings show **Try again** and the confirmed **Reset VPN
     settings** action.
-  - **Profiles** section: active profile name, profile list with Select, Rename, Delete,
-    and **Save as profile**; create/rename dialogs validate name rules and show inline
-    errors; deleting the only profile is disabled, deleting the active profile explains
-    that another profile must be selected first. No Wi-Fi automatic switch controls.
-  - **Routes** section foundation: summary of configured routes and the active profile's
-    default route, plus real empty state **No routes configured** until route features
-    add routes. Later v0.3.0 features add route types and launch their pickers from this
-    section without adding another bottom tab or Tailscale settings screen.
+  - **Profiles** control: the active profile name sits in the status card with a settings
+    icon button; pressing it opens a profile dialog that lists profiles with Select,
+    Rename and Delete plus **Save as profile**; create/rename dialogs validate name rules
+    and show inline errors; deleting the only profile is disabled, deleting the active
+    profile explains that another profile must be selected first. No Wi-Fi automatic
+    switch controls.
+  - **Routes / Apps tabs** foundation: the page body below the status card uses two
+    PillToggle segments, **Routes** and **Apps**, like the Inbox segments. Routes shows
+    the active default, route controls and the route list, plus real empty state **No
+    routes configured** until route features add routes. Apps shows the assignment
+    summary and **Manage apps**. Later v0.3.0 features add route types and launch their
+    pickers from the Routes tab without adding another bottom tab or Tailscale settings
+    screen.
   - Profile switch while On shows a brief applying state; success keeps the VPN on with
     the new profile; failure restores the previous profile and shows an error.
 - Foreground notification states: Connecting, On, Blocked (with error summary), Paused

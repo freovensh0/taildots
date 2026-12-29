@@ -12,8 +12,8 @@ Add per-app route assignments to the VPN page created by `vpn-slot-engine`: choo
 installed apps and send each one through **Direct** or any route in the shared catalog
 (Tailscale, WireGuard, OpenVPN, Shadowsocks or on-phone SOCKS5), while unassigned apps
 follow the active profile's default route. The existing VPN page gains an **Apps**
-section that summarizes assignments and opens an in-flow app selector with icons,
-names, search and bulk selection.
+tab that summarizes assignments and opens an in-flow app selector with icons, names,
+search and bulk selection.
 
 Out of scope:
 
@@ -51,7 +51,7 @@ Out of scope:
   System apps are hidden by default and shown with **Show system apps** / **Hide**, while
   any system app with a saved assignment stays visible. Search matches label and package
   name case-insensitively; a missing label falls back to the package name.
-- Selector structure: the VPN page **Apps** section shows explicit assignments grouped
+- Selector structure: the VPN page **Apps** tab shows explicit assignments grouped
   by route and Direct, a count of apps following default and stale or not-installed
   warnings; **Manage apps** opens a full-screen modal selector inside the VPN page flow
   (not a new navigation destination or bottom tab). Rows show icon, label, package name,
@@ -81,7 +81,7 @@ Out of scope:
   every installed package of the UID is Direct, the UID is excluded normally. The saved
   Direct choice remains stored and its own exclusion resumes when the sibling no longer
   needs the VPN. Under lockdown no UID is excluded.
-- Default route choices: the VPN page Routes section offers **Use Direct as default**
+- Default route choices: the VPN page **Routes** tab offers **Use Direct as default**
   beside each route's **Use as default**, stores `DIRECT` on the active profile, shows
   **Direct** as the active default, and applies live with the same rollback policy. A
   missing default still fails closed.
@@ -117,7 +117,7 @@ Out of scope:
 
 ## Surfaces, flows and states
 
-- VPN page **Apps** section: active profile assignment summary showing explicit
+- VPN page **Apps** tab: active profile assignment summary showing explicit
   assignments by route/Direct and **N apps follow default**, plus **Manage apps**. With no
   explicit assignments it shows **No apps assigned** and the action. Stale or
   not-installed warnings link to the selector for review.
@@ -225,7 +225,7 @@ Out of scope:
 - [x] Controller and service tests cover live assignment and exclusion reload with
       rollback, block-all on failed restore, atomic bulk failure, profile switches,
       lockdown/Always-on changes and command serialization.
-- [x] Compose UI tests cover the Apps section summary and empty state, selector loading,
+- [x] Compose UI tests cover the Apps tab summary and empty state, selector loading,
       error, empty and search states, system-app toggle, app choice sheet states, bulk
       mode with Select all and actions, Direct explanations for lockdown and shared UIDs,
       stale/missing-route/not-installed rows, back navigation and hidden bottom navigation.

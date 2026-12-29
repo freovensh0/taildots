@@ -210,10 +210,16 @@ class PerAppScreenUiTest {
         compose.waitForIdle()
     }
 
+    private fun openAppsTab() {
+        compose.onNodeWithTag("vpn_tab_apps").performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
     @Test
     fun appsSectionShowsEmptyStateAndManageAction() {
         val callbacks = Callbacks()
         setScreen(baseState(), callbacks)
+        openAppsTab()
         compose.onNodeWithTag("vpn_apps_empty").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No apps assigned").assertExists()
         compose.onNodeWithTag("vpn_apps_follow_default").performScrollTo().assertIsDisplayed()
@@ -238,9 +244,10 @@ class PerAppScreenUiTest {
                 appSharedUidNote = "Direct app Gamma shares a user ID with Beta, so it stays inside the VPN and follows it.",
             ),
         )
+        openAppsTab()
         compose.onNodeWithTag("vpn_apps_group_route-a").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("vpn_apps_group_badge_route-a").assertExists()
-        compose.onAllNodesWithText("Route A").assertCountEquals(3)
+        compose.onAllNodesWithText("Route A").assertCountEquals(1)
         compose.onNodeWithTag("vpn_apps_group_packages_route-a").assertExists()
         compose.onNodeWithTag("vpn_apps_group_direct").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("4 apps follow default").performScrollTo().assertIsDisplayed()
@@ -264,6 +271,7 @@ class PerAppScreenUiTest {
             ),
             callbacks,
         )
+        openAppsTab()
         compose.onNodeWithTag("vpn_apps_not_installed_action").performScrollTo().performClick()
         assertEquals(1, callbacks.openSelector)
         compose.onNodeWithTag("vpn_apps_review_action").performScrollTo().performClick()
@@ -548,6 +556,7 @@ class PerAppScreenUiTest {
         setScreen(baseState(), scrollable = true)
         compose.onNodeWithTag("vpn_apps_modal").assertDoesNotExist()
         compose.onNodeWithTag("vpn_screen").assertExists()
+        openAppsTab()
         compose.onNodeWithTag("vpn_manage_apps").performScrollTo().assertIsDisplayed()
     }
 }
