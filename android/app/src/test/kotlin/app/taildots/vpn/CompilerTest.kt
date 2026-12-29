@@ -291,6 +291,64 @@ class CompilerTest {
     }
 
     @Test
+    fun directDefaultWithTailnetRouteKeepsTailnetReachableAndSendsRestDirect() {
+        val setup = tailnetSetup(defaultRouteId = DIRECT)
+        val root = parse(compileTailscale(setup))
+        val rules = root["route"]!!.jsonObject["rules"]!!.jsonArray.map { it.jsonObject }
+        val cidrRule = rules.first { it["ip_cidr"] != null }
+        assertEquals(TS_TAG, cidrRule["outbound"]!!.jsonPrimitive.content)
+        val domainRule = rules.first { it["domain_suffix"] != null && it["outbound"] != null }
+        assertEquals(listOf("example.ts.net"), domainRule["domain_suffix"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(TS_TAG, domainRule["outbound"]!!.jsonPrimitive.content)
+        assertFalse(rules.any { it["action"]?.jsonPrimitive?.content == "reject" })
+        assertEquals("direct", root["route"]!!.jsonObject["final"]!!.jsonPrimitive.content)
+
+        val dns = root["dns"]!!.jsonObject
+        assertEquals("local", dns["final"]!!.jsonPrimitive.content)
+        val dnsRules = dns["rules"]!!.jsonArray.map { it.jsonObject }
+        val suffixRule = dnsRules.first { it["domain_suffix"] != null }
+        assertEquals(listOf("example.ts.net"), suffixRule["domain_suffix"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(Compiler.TS_TAILNET_DNS_TAG, suffixRule["server"]!!.jsonPrimitive.content)
+        assertFalse(dnsRules.any { it["action"]?.jsonPrimitive?.content == "reject" })
+    }
+
+    @Test
+    fun directDefaultWithTailnetAndAssignedRouteKeepsAssignedRouteAndDirectTraffic() {
+        val setup = VpnSetup(
+            routes = listOf(
+                VpnRoute("r-tailnet", "Tailnet", ROUTE_KIND_TAILNET),
+                VpnRoute("r-test", "Test", "test"),
+                VpnRoute("r-tailnet-2", "Tailnet 2", ROUTE_KIND_TAILNET),
+            ),
+            profiles = listOf(
+                VpnProfile(
+                    id = INITIAL_PROFILE_ID,
+                    name = "Default",
+                    defaultRouteId = DIRECT,
+                    apps = mapOf("com.example.reddit" to "r-test"),
+                ),
+            ),
+            activeProfileId = INITIAL_PROFILE_ID,
+        )
+        val root = parse(
+            Compiler(mapOf("test" to FakeRouteCompiler())).compile(
+                CompileInput(
+                    setup = setup,
+                    selfPackage = "app.taildots",
+                    tailscale = TailscaleCompileContext(loopback, runningStatus),
+                ),
+            ),
+        )
+        val rules = root["route"]!!.jsonObject["rules"]!!.jsonArray.map { it.jsonObject }
+        val appRule = rules.first { it["outbound"]?.jsonPrimitive?.content == "r-r-test" }
+        assertEquals(listOf("com.example.reddit"), appRule["package_name"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertFalse(rules.any { it["action"]?.jsonPrimitive?.content == "reject" })
+        assertEquals("direct", root["route"]!!.jsonObject["final"]!!.jsonPrimitive.content)
+        val tun = root["inbounds"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("app.taildots"), tun["exclude_package"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
     fun tailnetAssignedToAppLeavesDirectAppsAloneAndRejectsOtherDns() {
         val setup = VpnSetup(
             routes = listOf(

@@ -131,6 +131,7 @@ class Compiler(
             compiled[id] = result
         }
         val defaultTag = if (defaultId == DIRECT) DIRECT else compiled.getValue(defaultId).tag
+        val globalTailnetId = if (defaultId == DIRECT) setup.globalTailnetRouteId(profile) else null
         val assignments = appPlan.assignments.entries
             .filter { (_, id) -> id != defaultId }
             .groupBy({ it.value }, { it.key })
@@ -176,6 +177,9 @@ class Compiler(
                     add(obj("domain_suffix" to arr(tailscale.suffix), "outbound" to TS_TAG))
                     add(obj("action" to "reject", "no_drop" to true))
                 }
+            } else if (globalTailnetId != null && tailscale != null) {
+                add(obj("ip_cidr" to strings(tailscale.ranges), "outbound" to TS_TAG))
+                add(obj("domain_suffix" to arr(tailscale.suffix), "outbound" to TS_TAG))
             }
         }
 
@@ -230,6 +234,8 @@ class Compiler(
                         }
                     }
                     dnsFinal = TS_EXIT_DNS_TAG
+                } else if (globalTailnetId != null) {
+                    add(obj("domain_suffix" to arr(tailscale.suffix), "server" to TS_TAILNET_DNS_TAG))
                 }
             }
         }

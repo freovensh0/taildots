@@ -446,6 +446,22 @@ class VpnControllerTest {
     }
 
     @Test
+    fun directDefaultCanBeSelectedAndRemovedTailnetRouteStopsGlobalUse() = runBlocking {
+        val h = harness(routeSetup())
+        assertEquals(VpnRouteResult.Success, h.controller.addTailnetRoute("Tailnet"))
+        val tailnet = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_TAILNET }
+
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute(DIRECT))
+        assertEquals(DIRECT, h.store.readySetup()!!.activeProfile?.defaultRouteId)
+        assertEquals(VpnRouteResult.Success, h.controller.setDefaultRoute(DIRECT))
+        assertEquals(listOf(tailnet.id), h.store.readySetup()!!.activeRouteIds(h.store.readySetup()!!.activeProfile!!))
+
+        assertEquals(VpnRouteResult.Success, h.controller.removeRoute(tailnet.id))
+        assertNull(h.store.readySetup()!!.route(tailnet.id))
+        assertTrue(h.store.readySetup()!!.activeRouteIds(h.store.readySetup()!!.activeProfile!!).isEmpty())
+    }
+
+    @Test
     fun exitRoutesShareSameNodeRejectDistinctAndAllowNewNodeAfterRemoval() = runBlocking {
         val h = harness(routeSetup())
         assertEquals(VpnRouteResult.Success, h.controller.addExitRoute("Office", "exit-1", "exit-one"))

@@ -31,6 +31,7 @@ import app.taildots.testing.status
 import app.taildots.ui.devices.DevicesScreen
 import app.taildots.ui.theme.TaildotsTheme
 import app.taildots.ui.vpn.VpnScreen
+import app.taildots.vpn.DIRECT
 import app.taildots.vpn.PAUSE_MINUTES_15
 import app.taildots.vpn.PAUSE_MINUTES_5
 import app.taildots.vpn.PAUSE_MINUTES_60
@@ -519,6 +520,35 @@ class VpnScreenUiTest {
         compose.onNodeWithTag("vpn_route_remove_r-exit").performScrollTo().performClick()
         assertEquals("r-exit", defaulted)
         assertEquals("r-exit", removed)
+    }
+
+    @Test
+    fun routesSectionAllowsDirectDefaultAndHidesActionWhenAlreadyDirect() {
+        var defaulted = ""
+        setVpn(
+            baseState().copy(
+                routes = listOf(VpnRouteRow("r-wg", "Reddit", "wireguard")),
+                routeCount = 1,
+                defaultRouteLabel = "Not set",
+            ),
+            onUseAsDefault = { defaulted = it },
+        )
+        compose.onNodeWithTag("vpn_route_use_direct_default").performScrollTo().performClick()
+        assertEquals(DIRECT, defaulted)
+    }
+
+    @Test
+    fun routesSectionHidesDirectDefaultActionWhenAlreadyDirect() {
+        setVpn(
+            baseState().copy(
+                routes = listOf(VpnRouteRow("r-wg", "Reddit", "wireguard")),
+                routeCount = 1,
+                defaultRouteLabel = "Direct",
+            ),
+        )
+        compose.onNodeWithTag("vpn_default_route").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Direct").assertExists()
+        compose.onNodeWithTag("vpn_route_use_direct_default").assertDoesNotExist()
     }
 
     @Test

@@ -81,6 +81,10 @@ Out of scope:
   every installed package of the UID is Direct, the UID is excluded normally. The saved
   Direct choice remains stored and its own exclusion resumes when the sibling no longer
   needs the VPN. Under lockdown no UID is excluded.
+- Default route choices: the VPN page Routes section offers **Use Direct as default**
+  beside each route's **Use as default**, stores `DIRECT` on the active profile, shows
+  **Direct** as the active default, and applies live with the same rollback policy. A
+  missing default still fails closed.
 - Effective config and fail-closed rules: the compiler resolves each installed app with
   an explicit valid assignment to that route or Direct; unassigned apps use the profile
   default; an explicit Direct default is allowed once this feature exists. An

@@ -78,7 +78,14 @@ Out of scope:
   every other destination and DNS lookup for that route is rejected. An exit-node route
   sends all destinations and DNS for that route through the same loopback bridge after
   the node's exit preference is set, so it exits through the chosen node. All Tailscale
-  routes use one shared engine tag/tunnel. The compiler rejects conflicting distinct exit
+  routes use one shared engine tag/tunnel.
+- Tailnet with a Direct default: when the active profile's default is **Direct** and the
+  route catalog contains a Tailnet route, that Tailnet route is kept active as a global
+  split-tunnel route: tailnet IPv4 ranges and MagicDNS names go through the shared
+  Tailscale node, while all other destinations and public DNS use the normal connection
+  (direct outbound and local DNS). No final reject rule is emitted in this mode. Apps
+  assigned to another route still use that route; a Tailnet default keeps its existing
+  allow-tailnet-only and reject-the-rest behavior. The compiler rejects conflicting distinct exit
   IDs and emits a fail-closed error that the controller turns into block-all or a rolled
   back profile switch.
 - Live reload: adding, removing, defaulting or switching to a profile with Tailscale

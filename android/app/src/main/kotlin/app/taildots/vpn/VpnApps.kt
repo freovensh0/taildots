@@ -174,6 +174,7 @@ object VpnApps {
 
         val activeIds = linkedSetOf<String>()
         if (defaultRouteId != null && defaultRouteId != DIRECT) activeIds += defaultRouteId
+        setup.globalTailnetRouteId(profile)?.let { activeIds += it }
         assignments.values.forEach { id -> if (id != DIRECT) activeIds += id }
 
         return VpnAppPlan(
@@ -204,6 +205,7 @@ object VpnApps {
         val defaultRouteId = profile.defaultRouteId?.takeIf { it.isNotBlank() }
         val activeIds = linkedSetOf<String>()
         if (defaultRouteId != null && defaultRouteId != DIRECT) activeIds += defaultRouteId
+        setup.globalTailnetRouteId(profile)?.let { activeIds += it }
         valid.values.forEach { id -> if (id != DIRECT) activeIds += id }
         return VpnAppPlan(
             installed = valid.keys,

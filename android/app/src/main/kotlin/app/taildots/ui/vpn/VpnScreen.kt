@@ -798,6 +798,14 @@ private fun RoutesSection(
     Box(modifier = Modifier.testTag("vpn_default_route")) {
         KeyValueRow(label = "Default route", value = state.defaultRouteLabel)
     }
+    if (state.defaultRouteLabel != "Direct") {
+        Spacer(Modifier.height(4.dp))
+        PillButton(
+            text = "Use Direct as default",
+            onClick = { onUseAsDefault(DIRECT) },
+            testTag = "vpn_route_use_direct_default",
+        )
+    }
     Spacer(Modifier.height(4.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),

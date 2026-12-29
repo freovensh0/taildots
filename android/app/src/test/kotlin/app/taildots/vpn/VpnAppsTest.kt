@@ -206,6 +206,29 @@ class VpnAppsTest {
     }
 
     @Test
+    fun directDefaultKeepsGlobalTailnetRouteActive() {
+        val gateway = FakeAppGateway(installedPackages = mapOf("com.example.alpha" to 10101))
+        val tailnetSetup = setup(
+            defaultRouteId = DIRECT,
+            apps = mapOf("com.example.alpha" to "route-b"),
+            signers = mapOf("com.example.alpha" to pinA),
+            routes = listOf(
+                VpnRoute("r-tailnet", "Tailnet", ROUTE_KIND_TAILNET),
+                VpnRoute("route-a", "Route A", "test"),
+                VpnRoute("route-b", "Route B", "test"),
+            ),
+        )
+        val plan = VpnApps.plan(tailnetSetup, tailnetSetup.activeProfile!!, gateway, lockdown = false, selfPackage = "app.taildots")
+        assertEquals(listOf("r-tailnet", "route-b"), plan.activeRouteIds)
+        val noTailnet = setup(
+            defaultRouteId = DIRECT,
+            routes = listOf(VpnRoute("route-a", "Route A", "test")),
+        )
+        val plan2 = VpnApps.plan(noTailnet, noTailnet.activeProfile!!, FakeAppGateway(), lockdown = false, selfPackage = "app.taildots")
+        assertTrue(plan2.activeRouteIds.isEmpty())
+    }
+
+    @Test
     fun lockdownNeverExcludesAppsButDirectChoicesStayStored() {
         val gateway = FakeAppGateway(installedPackages = mapOf("com.example.alpha" to 10101))
         val setup = setup(

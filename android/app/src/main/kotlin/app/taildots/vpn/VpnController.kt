@@ -463,8 +463,13 @@ class VpnController(
 
     suspend fun setDefaultRoute(routeId: String): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
-        val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
         val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        if (routeId == DIRECT) {
+            if (active.defaultRouteId == DIRECT) return@withLock VpnRouteResult.Success
+            val next = VpnRoutes.setDefault(setup, DIRECT)
+            return@withLock writeRouteChange(next, reload = true)
+        }
+        val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
         if (active.defaultRouteId == route.id) return@withLock VpnRouteResult.Success
         if (route.kind == ROUTE_KIND_SOCKS5 && (consent.lockdown() || stateStore.state.value.lockdown)) {
             return@withLock VpnRouteResult.Invalid(

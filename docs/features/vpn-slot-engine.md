@@ -75,7 +75,9 @@ Out of scope:
   switch.
 - Default route and connection semantics: a profile's default route starts unset. An
   explicit **Direct** default is allowed once `per-app-routing` adds Direct choices and
-  means unassigned apps use the normal connection; a missing default, a route that no
+  means unassigned apps use the normal connection; the Routes section exposes **Use
+  Direct as default** from that feature, and a Direct default also keeps an added
+  Tailnet route reachable per `tailscale-routes`. A missing default, a route that no
   longer exists or a config that cannot compile triggers fail-closed block-all. Connect
   requests Android VPN consent with `VpnService.prepare`; denial keeps the VPN off and
   reports the error. The VPN service is an unexported service with `BIND_VPN_SERVICE`,

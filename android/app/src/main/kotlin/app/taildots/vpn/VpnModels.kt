@@ -60,9 +60,15 @@ data class VpnSetup(
 
     fun route(id: String?): VpnRoute? = id?.let { target -> routes.firstOrNull { it.id == target } }
 
+    fun globalTailnetRouteId(profile: VpnProfile?): String? {
+        if (profile?.defaultRouteId != DIRECT) return null
+        return routes.firstOrNull { it.kind == ROUTE_KIND_TAILNET }?.id
+    }
+
     fun activeRouteIds(profile: VpnProfile, installedPackages: Set<String>? = null): List<String> {
         val ids = linkedSetOf<String>()
         profile.defaultRouteId?.takeIf { it.isNotBlank() && it != DIRECT }?.let { ids += it }
+        globalTailnetRouteId(profile)?.let { ids += it }
         profile.apps.forEach { (pkg, id) ->
             if (installedPackages != null && pkg !in installedPackages) return@forEach
             if (id != DIRECT) ids += id
