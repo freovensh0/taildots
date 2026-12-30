@@ -43,6 +43,7 @@ import app.taildots.vpn.FilterDns
 import app.taildots.vpn.VpnFilter
 import app.taildots.vpn.DnsRule
 import app.taildots.vpn.DnsRules
+import app.taildots.vpn.Via
 import app.taildots.vpn.TailnetDns
 import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.config.ConfigImport
@@ -110,6 +111,14 @@ data class VpnSubscriptionEntryRow(
     val insecure: Boolean,
     val selected: Boolean,
     val pending: Boolean,
+)
+
+data class ViaChoiceRow(
+    val routeId: String?,
+    val label: String,
+    val subtitle: String? = null,
+    val oneTunnel: Boolean = false,
+    val selected: Boolean = false,
 )
 
 data class LocalNameRuleRow(
@@ -517,6 +526,10 @@ data class VpnUiState(
     val tailnetRows: List<TailnetDnsRow> = emptyList(),
     val tailnetDnsNotice: String? = null,
     val tailnetAvailable: Boolean = true,
+    val viaDialogRouteId: String? = null,
+    val viaChoices: List<ViaChoiceRow> = emptyList(),
+    val viaProblem: String? = null,
+    val viaLabel: String = "Straight to the server",
 ) {
     val bannerError: String?
         get() = error ?: localError
@@ -2302,6 +2315,69 @@ class VpnViewModel(
         }
     }
 
+    fun openRouteVia(routeId: String) {
+        val setup = currentSetup ?: return
+        val route = setup.route(routeId) ?: return
+        val problem = if (route.via != null) Via.viaProblem(setup, route) else null
+        val eligible = Via.eligibleEntries(setup, route)
+        val choices = buildList {
+            add(ViaChoiceRow(null, "Straight to the server", selected = route.via == null))
+            if (eligible.isNotEmpty()) {
+                eligible.forEach { entry ->
+                    val native = Via.isNativeCapable(route) && Via.isNativeCapable(entry) && route.provider == entry.provider && route.provider != null
+                    add(
+                        ViaChoiceRow(
+                            routeId = entry.id,
+                            label = entry.name,
+                            subtitle = if (native) "Connect through another route first" else null,
+                            oneTunnel = false,
+                            selected = route.via == entry.id && !route.viaNative,
+                        ),
+                    )
+                    if (native) {
+                        add(
+                            ViaChoiceRow(
+                                routeId = entry.id,
+                                label = "${entry.name}, one tunnel",
+                                subtitle = "Faster; your network can see the exit server",
+                                oneTunnel = true,
+                                selected = route.via == entry.id && route.viaNative,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        _state.update {
+            it.copy(
+                viaDialogRouteId = routeId,
+                viaChoices = choices,
+                viaProblem = problem ?: if (eligible.isEmpty() && !Via.isWireGuardExit(route)) {
+                    "Only WireGuard routes can use Via"
+                } else null,
+                viaLabel = Via.label(setup, route),
+            )
+        }
+    }
+
+    fun dismissRouteVia() {
+        _state.update { it.copy(viaDialogRouteId = null, viaChoices = emptyList(), viaProblem = null) }
+    }
+
+    fun chooseRouteVia(routeId: String, entryId: String?, oneTunnel: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, routeNotice = null) }
+            val result = withContext(ioDispatcher) { controller.setRouteVia(routeId, entryId, oneTunnel) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update { it.copy(providerBusy = false, viaDialogRouteId = null, viaChoices = emptyList(), viaProblem = null) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(providerBusy = false, viaProblem = result.message, routeNotice = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                else -> _state.update { it.copy(providerBusy = false) }
+            }
+        }
+    }
+
     fun openResetConfirm() {
         _state.update { it.copy(resetConfirmVisible = true) }
     }
@@ -3999,6 +4075,12 @@ class VpnViewModel(
                 }
             }
         }
+        val viaProblem = if (route.via != null) Via.viaProblem(currentSetup ?: VpnSetup.fresh(), route) else null
+        if (viaProblem != null) unavailable = viaProblem
+        val viaNote = route.via?.let { currentSetup?.let { setup -> Via.label(setup, route) }.let { label ->
+            if (route.viaNative) "via $label (one tunnel)" else "via ${label ?: "entry"}"
+        } }
+        if (viaNote != null) detail = listOfNotNull(detail, viaNote).joinToString(" · ")
         val exitName = route.exitNodeName?.takeIf { it.isNotBlank() } ?: peer?.name ?: "Exit node"
         return VpnRouteRow(
             id = route.id,

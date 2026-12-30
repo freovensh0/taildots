@@ -98,6 +98,9 @@ data class VpnFlowActions(
     val onSaveLocalName: () -> Unit = {},
     val onRemoveLocalName: () -> Unit = {},
     val onSetTailnetDns: (Boolean) -> Unit = {},
+    val onOpenRouteVia: (String) -> Unit = {},
+    val onDismissRouteVia: () -> Unit = {},
+    val onChooseRouteVia: (String, String?, Boolean) -> Unit = { _, _, _ -> },
 ) {
     companion object {
         fun from(vm: VpnViewModel): VpnFlowActions = VpnFlowActions(
@@ -194,6 +197,9 @@ data class VpnFlowActions(
             onSaveLocalName = vm::saveLocalName,
             onRemoveLocalName = vm::removeLocalName,
             onSetTailnetDns = vm::setTailnetDns,
+            onOpenRouteVia = vm::openRouteVia,
+            onDismissRouteVia = vm::dismissRouteVia,
+            onChooseRouteVia = vm::chooseRouteVia,
         )
     }
 }

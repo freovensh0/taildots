@@ -128,9 +128,16 @@ class Compiler(
         localRules.forEach { rule ->
             if (rule.viaRouteId.isNotBlank() && rule.viaRouteId != "tailnet" && setup.route(rule.viaRouteId) != null) activeIds += rule.viaRouteId
         }
+        val withEntries = linkedSetOf<String>()
+        for (id in activeIds) {
+            val route = setup.route(id)
+            val via = route?.via
+            if (via != null && route.viaNative.not() && setup.route(via) != null) withEntries += via
+            withEntries += id
+        }
         val compiled = LinkedHashMap<String, CompiledRoute>()
         val tailscaleRoutes = LinkedHashMap<String, VpnRoute>()
-        for (id in activeIds) {
+        for (id in withEntries) {
             val route = setup.route(id)
             if (route == null) {
                 if (id == defaultId) {
@@ -183,7 +190,29 @@ class Compiler(
             if (result.tag.isBlank()) {
                 throw VpnCompileException("Route '${safeRouteName(route)}' can't be used. Check its settings.")
             }
-            compiled[id] = result
+            val viaAdjusted = if (route.via != null) {
+                Via.viaProblem(setup, route)?.let { throw VpnCompileException(it) }
+                if (route.viaNative) {
+                    val hop = route.providerPin?.ip?.takeIf { it.isNotBlank() }
+                        ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: no multi-hop forwarding port")
+                    result
+                } else {
+                    val entryTag = compiled[route.via]?.tag
+                        ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: waits for its entry route")
+                    result.copy(
+                        endpoints = result.endpoints.map { endpoint ->
+                            val mtu = (endpoint["mtu"] as? JsonPrimitive)?.content?.toIntOrNull()
+                            JsonObject(
+                                endpoint + mapOf(
+                                    "detour" to JsonPrimitive(entryTag),
+                                    "mtu" to JsonPrimitive(minOf(mtu ?: Via.VIA_MTU, Via.VIA_MTU)),
+                                ),
+                            )
+                        },
+                    )
+                }
+            } else result
+            compiled[id] = viaAdjusted
         }
         val defaultTag = if (defaultId == DIRECT) DIRECT else compiled.getValue(defaultId).tag
         val globalTailnetId = if (defaultId == DIRECT) setup.globalTailnetRouteId(profile) else null

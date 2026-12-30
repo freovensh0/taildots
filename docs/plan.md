@@ -69,7 +69,7 @@ developed as a public GPL-3.0 repository.
 - [app-blocking](features/app-blocking.md) (In progress)
 - [dns-filters](features/dns-filters.md) (In progress)
 - [local-names](features/local-names.md) (In progress)
-- [proxy-chains](features/proxy-chains.md) (Approved)
+- [proxy-chains](features/proxy-chains.md) (In progress)
 - [network-profiles](features/network-profiles.md) (Approved)
 - [backup-restore](features/backup-restore.md) (Approved)
 - [widgets-tiles](features/widgets-tiles.md) (Approved)

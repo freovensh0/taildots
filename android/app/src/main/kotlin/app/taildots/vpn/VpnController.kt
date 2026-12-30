@@ -1243,6 +1243,19 @@ class VpnController(
         writeRouteChange(setup.copy(tailnetDnsCopy = null), reload = true)
     }
 
+    suspend fun setRouteVia(routeId: String, viaId: String?, viaNative: Boolean = false): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        if (viaId != null) {
+            val referencing = setup.routes.filter { it.id != route.id && it.via == route.id }
+            if (referencing.isNotEmpty()) return@withLock VpnRouteResult.Invalid("Other routes use ${route.name} as their Via entry.")
+        }
+        val updated = route.copy(via = viaId, viaNative = viaId != null && viaNative)
+        val problem = Via.viaProblem(setup, updated)
+        if (problem != null) return@withLock VpnRouteResult.Invalid(problem)
+        writeRouteChange(VpnRoutes.update(setup, updated), reload = true)
+    }
+
     private fun safeMessage(error: Throwable): String {
         val message = error.message?.trim().orEmpty()
         if (message.isEmpty() || message.length > 240) return "Check its settings."
@@ -1457,6 +1470,12 @@ class VpnController(
     suspend fun removeRoute(routeId: String): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
         val route = setup.route(routeId) ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        val viaRefs = VpnRoutes.referencingVia(setup, route.id)
+        if (viaRefs.isNotEmpty()) {
+            return@withLock VpnRouteResult.Invalid(
+                "This route is used as a Via entry by ${viaRefs.joinToString(", ")}. Change those routes first.",
+            )
+        }
         val dnsRefs = DnsRules.referencingRoutes(setup, route.id)
         if (dnsRefs.isNotEmpty()) {
             return@withLock VpnRouteResult.Invalid(

@@ -65,6 +65,8 @@ import app.taildots.vpn.Sites
 import app.taildots.vpn.Filters
 import app.taildots.presentation.vpn.FilterOptionRow
 import app.taildots.presentation.vpn.LocalNameRuleRow
+import app.taildots.presentation.vpn.ViaChoiceRow
+import app.taildots.vpn.Via
 import app.taildots.presentation.vpn.TailnetDnsRow
 import app.taildots.vpn.DnsRules
 import app.taildots.vpn.DIRECT
@@ -344,6 +346,56 @@ fun VpnScreen(
 
 
 
+
+    if (state.viaDialogRouteId != null) {
+        QuietDialog(
+            title = "Via",
+            onDismiss = flow.onDismissRouteVia,
+            modifier = Modifier.testTag("vpn_via_dialog"),
+            actions = {
+                PillButton(text = "Cancel", onClick = flow.onDismissRouteVia, testTag = "vpn_via_cancel")
+            },
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().testTag("vpn_via_picker")) {
+                Text(
+                    text = "Setting a Via makes this route go through the entry route first.",
+                    style = TaildotsStyles.bodySmall,
+                    color = LocalTaildotsColors.current.muted,
+                )
+                if (state.viaProblem != null) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = state.viaProblem, testTag = "vpn_via_problem")
+                }
+                Spacer(Modifier.height(8.dp))
+                state.viaChoices.forEach { choice ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                flow.onChooseRouteVia(state.viaDialogRouteId.orEmpty(), choice.routeId, choice.oneTunnel)
+                            }
+                            .padding(vertical = 8.dp)
+                            .testTag("vpn_via_choice_${choice.routeId ?: "straight"}${if (choice.oneTunnel) "_one" else ""}"),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = choice.label,
+                                style = TaildotsStyles.body,
+                                color = LocalTaildotsColors.current.text,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (choice.selected) {
+                                Text(text = "SELECTED", style = TaildotsStyles.label, color = LocalTaildotsColors.current.muted)
+                            }
+                        }
+                        if (choice.subtitle != null) {
+                            Text(text = choice.subtitle, style = TaildotsStyles.bodySmall, color = LocalTaildotsColors.current.muted)
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (state.localNamesVisible || state.localNameDialogVisible) {
         Dialog(
             onDismissRequest = flow.onLocalNamesBack,
@@ -1313,6 +1365,7 @@ private fun RoutesSection(
     onRemoveRoute: (String) -> Unit,
     onOpenProviders: () -> Unit = {},
     onOpenSubscriptions: () -> Unit = {},
+    onOpenRouteVia: (String) -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Routes")
@@ -1392,6 +1445,7 @@ private fun RoutesSection(
                 route = route,
                 onEdit = { onOpenRouteEditor(route.id) },
                 onRemove = { onRemoveRoute(route.id) },
+                onVia = { onOpenRouteVia(route.id) },
             )
             Hairline()
         }
@@ -1403,6 +1457,7 @@ private fun RouteRow(
     route: VpnRouteRow,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
+    onVia: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     Column(
@@ -1437,6 +1492,13 @@ private fun RouteRow(
                         .testTag("vpn_route_is_default_${route.id}"),
                 )
             }
+            PillButton(
+                text = "Via",
+                onClick = onVia,
+                enabled = route.kind in setOf(app.taildots.vpn.ROUTE_KIND_WIREGUARD, app.taildots.vpn.ROUTE_KIND_PROVIDER, app.taildots.vpn.ROUTE_KIND_CONFIG) || route.detail?.contains("via ", true) == true,
+                testTag = "vpn_route_via_${route.id}",
+            )
+            Spacer(Modifier.size(6.dp))
             IconPillButton(
                 icon = R.drawable.ic_settings,
                 contentDescription = "Edit ${route.name}",

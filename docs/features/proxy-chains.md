@@ -1,7 +1,7 @@
 ---
 feature: proxy-chains
 release: v0.4.0
-status: Approved
+status: In progress
 ---
 
 # Proxy chains (Via)

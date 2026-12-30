@@ -48,6 +48,8 @@ data class VpnRoute(
     val config: ImportedConfig? = null,
     val configUnavailable: String? = null,
     val subscriptionId: String? = null,
+    val via: String? = null,
+    val viaNative: Boolean = false,
 ) {
     override fun toString(): String = "VpnRoute(id=$id, name=$name, kind=$kind)"
 }
@@ -105,7 +107,7 @@ data class VpnSetup(
     }
 
     companion object {
-        const val FORMAT_VERSION = 1
+        const val FORMAT_VERSION = 2
 
         fun defaultProfile(): VpnProfile = VpnProfile(
             id = INITIAL_PROFILE_ID,
@@ -347,6 +349,9 @@ object VpnRoutes {
 
     fun referencingSites(setup: VpnSetup, routeId: String): List<String> =
         setup.profiles.flatMap { profile -> profile.sites.entries.filter { it.value == routeId }.map { it.key } }
+
+    fun referencingVia(setup: VpnSetup, routeId: String): List<String> =
+        setup.routes.filter { it.via == routeId }.map { it.name }
 
     fun referencingRoutes(setup: VpnSetup, provider: String): List<String> =
         setup.routes.filter { it.kind == ROUTE_KIND_PROVIDER && it.provider == provider }.map { it.name }
