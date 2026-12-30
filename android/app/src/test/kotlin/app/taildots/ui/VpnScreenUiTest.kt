@@ -765,3 +765,143 @@ class VpnScreenUiTest {
         assertEquals(0, backed)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
+class VpnProviderScreenUiTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun base(): VpnUiState = VpnUiState(
+        loading = false,
+        phase = VpnPhase.Off,
+        profiles = listOf(VpnProfileRow("default", "Default", active = true)),
+        activeProfileName = "Default",
+        defaultRouteLabel = "Not set",
+    )
+
+    private fun setScreen(state: VpnUiState, onBack: () -> Unit = {}, onInput: (String, String) -> Unit = { _, _ -> }, onSubmit: () -> Unit = {}) {
+        compose.setContent {
+            TaildotsTheme(darkTheme = true) {
+                VpnScreen(
+                    state = state,
+                    onBack = {},
+                    onConnect = {},
+                    onDisconnect = {},
+                    onOpenPausePicker = {},
+                    onDismissPausePicker = {},
+                    onPause = {},
+                    onResume = {},
+                    onTryAgain = {},
+                    onRetrySave = {},
+                    onOpenReset = {},
+                    onDismissReset = {},
+                    onConfirmReset = {},
+                    onOpenRename = {},
+                    onDismissRename = {},
+                    onRenameNameChange = {},
+                    onConfirmRename = {},
+                    onSelectProfile = {},
+                    onDeleteProfile = {},
+                    onOpenAddRoute = {},
+                    onDismissRouteChooser = {},
+                    onChooseTailnet = {},
+                    onChooseExit = {},
+                    onDismissTailnet = {},
+                    onTailnetNameChange = {},
+                    onConfirmTailnet = {},
+                    onDismissExitPicker = {},
+                    onRefreshExitNodes = {},
+                    onSelectExitNode = {},
+                    onDismissExitRoute = {},
+                    onExitRouteNameChange = {},
+                    onConfirmExitRoute = {},
+                    onDismissRouteDialogs = {},
+                    onProviderBack = onBack,
+                    onProviderInputChange = onInput,
+                    onSubmitProviderSignIn = onSubmit,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun routesTabShowsProvidersAndServersEntry() {
+        setScreen(base())
+        compose.onNodeWithTag("vpn_providers_entry").assertExists()
+        compose.onNodeWithText("Providers & servers").assertExists()
+    }
+
+    @Test
+    fun providerListShowsSignedInRowsAndChooserEntries() {
+        setScreen(
+            base().copy(
+                providersVisible = true,
+                providerRows = listOf(
+                    app.taildots.presentation.vpn.VpnProviderRow(
+                        id = "nord", name = "NordVPN", accountLabel = "Account saved",
+                        status = "Signed in", routeCount = 2, signedIn = true,
+                    ),
+                ),
+            ),
+        )
+        compose.onNodeWithTag("vpn_providers_list").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_row_nord").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_status_nord", useUnmergedTree = true).assertTextEquals("Signed in")
+        compose.onNodeWithTag("vpn_provider_add").assertIsDisplayed()
+    }
+
+    @Test
+    fun signInFormMasksSecretFieldAndShowsChallengeAndSlots() {
+        setScreen(
+            base().copy(
+                providersVisible = true,
+                providerSignInId = "nord",
+                providerInputs = mapOf("username" to "me@example.com", "password" to "secret-pass"),
+                providerChallenge = app.taildots.presentation.vpn.VpnProviderChallengeUi(
+                    provider = "nord",
+                    message = "Enter the code",
+                    field = app.taildots.vpn.provider.ProviderField("confirmation", "Two-factor code", secret = false),
+                    value = "",
+                ),
+            ),
+        )
+        compose.onNodeWithTag("vpn_provider_signin_nord").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_challenge").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_challenge_field").assertIsDisplayed()
+    }
+
+    @Test
+    fun providerPageShowsSummaryAndOptions() {
+        setScreen(
+            base().copy(
+                providersVisible = true,
+                providerPageId = "mullvad",
+                providerFacts = app.taildots.vpn.VpnProviderFacts(
+                    provider = "mullvad",
+                    plan = "Paid until Jan 1, 2027",
+                    device = "Named phone",
+                    limitLine = "Mullvad allows 5 devices. taildots is using 1.",
+                    options = emptyList(),
+                ),
+                providerOptions = listOf(
+                    app.taildots.presentation.vpn.VpnProviderOptionUi(
+                        key = "protect",
+                        label = "DNS content blocking",
+                        sub = "Ads, trackers and malware",
+                        choices = listOf(
+                            app.taildots.vpn.provider.ProviderChoice("on", "On"),
+                            app.taildots.vpn.provider.ProviderChoice("off", "Off"),
+                        ),
+                        selected = "off",
+                    ),
+                ),
+            ),
+        )
+        compose.onNodeWithTag("vpn_provider_page_mullvad").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_plan").assertTextEquals("Paid until Jan 1, 2027")
+        compose.onNodeWithTag("vpn_provider_limit").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_option_protect").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_page_add_route").assertIsDisplayed()
+    }
+}

@@ -2,6 +2,18 @@ package app.taildots.vpn
 
 import android.content.Intent
 import android.net.VpnService
+import app.taildots.vpn.provider.HttpClient
+import app.taildots.vpn.provider.PROTON_CATALOGUE
+import app.taildots.vpn.provider.ProviderChallenge
+import app.taildots.vpn.provider.ProviderField
+import app.taildots.vpn.provider.ProviderLocation
+import app.taildots.vpn.provider.ProviderOpt
+import app.taildots.vpn.provider.ProviderServer
+import app.taildots.vpn.provider.ProviderSlotsFull
+import app.taildots.vpn.provider.ProviderStore
+import app.taildots.vpn.provider.Providers
+import app.taildots.vpn.provider.THIRD_PARTY_OPT
+import app.taildots.vpn.provider.Proton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +56,51 @@ sealed interface VpnAppResult {
     data class Unreadable(val message: String) : VpnAppResult
 }
 
+sealed interface VpnProviderResult {
+    data object Success : VpnProviderResult
+    data class SuccessWithReleaseWarning(val message: String) : VpnProviderResult
+    data class Invalid(val message: String, val url: String? = null) : VpnProviderResult
+    data class Challenge(
+        val provider: String,
+        val message: String,
+        val field: ProviderField,
+        val image: ByteArray? = null,
+        val challengeId: String? = null,
+    ) : VpnProviderResult
+    data class SlotsFull(
+        val provider: String,
+        val message: String,
+        val url: String? = null,
+        val confirmation: String,
+    ) : VpnProviderResult
+    data class SaveFailed(val message: String) : VpnProviderResult
+    data class Unreadable(val message: String) : VpnProviderResult
+}
+
+data class VpnProviderFacts(
+    val provider: String,
+    val plan: String? = null,
+    val device: String? = null,
+    val deviceUrl: String? = null,
+    val inUse: Int? = null,
+    val limitLine: String? = null,
+    val keySetup: Boolean = false,
+    val quantumSafe: Boolean? = null,
+    val configFacts: String? = null,
+    val options: List<ProviderOpt> = emptyList(),
+    val error: String? = null,
+)
+
+private data class PendingChallenge(
+    val input: Map<String, String>,
+    val keep: Map<String, String>,
+)
+
+private data class PendingSlots(
+    val input: Map<String, String>,
+    val retry: Map<String, String>,
+)
+
 private const val APP_RELOAD_WAIT_MS = 5_000L
 private const val APP_RELOAD_POLL_MS = 5L
 
@@ -68,6 +125,9 @@ class VpnController(
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var commandCounter = 0L
     private var pendingConsent: PendingConsent? = null
+    private val pendingChallenges = mutableMapOf<String, PendingChallenge>()
+    private val pendingSlots = mutableMapOf<String, PendingSlots>()
+    private val providerHttp = HttpClient()
 
     init {
         scope.launch {
@@ -452,6 +512,344 @@ class VpnController(
         if (problem != null) return@withLock VpnRouteResult.Invalid(problem)
         val next = VpnRoutes.addSocks5(setup, name, idGenerator(), profile)
         writeRouteChange(next, reload = true)
+    }
+
+    suspend fun signInProvider(providerId: String, input: Map<String, String>, force: Boolean = false): VpnProviderResult =
+        mutex.withLock {
+            val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
+            val provider = Providers.get(providerId)
+                ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
+            pendingChallenges.remove(providerId)
+            pendingSlots.remove(providerId)
+            val allInput = if (force) input + mapOf("force" to providerId) else input
+            signInLocked(setup, provider, allInput, input)
+        }
+
+    private suspend fun signInLocked(
+        setup: VpnSetup,
+        provider: app.taildots.vpn.provider.Provider,
+        allInput: Map<String, String>,
+        baseInput: Map<String, String>,
+    ): VpnProviderResult {
+        val blob = try {
+            Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.signIn(allInput, providerHttp, System.currentTimeMillis())
+            }
+        } catch (e: ProviderChallenge) {
+            pendingChallenges[provider.id] = PendingChallenge(baseInput, e.keep)
+            val challengeId = e.keep.entries.firstOrNull { it.key == "captcha_id" }?.value
+            return VpnProviderResult.Challenge(provider.id, e.message ?: "More details are needed.", e.field, e.image, challengeId)
+        } catch (e: ProviderSlotsFull) {
+            pendingSlots[provider.id] = PendingSlots(baseInput, e.retry)
+            return VpnProviderResult.SlotsFull(provider.id, e.message ?: "All slots are full.", e.url, e.confirm)
+        } catch (e: Throwable) {
+            val message = providerHttp.explain(e, provider.name)
+            val url = (e as? app.taildots.vpn.provider.ProviderAuthException)?.url
+            return VpnProviderResult.Invalid(message, url)
+        }
+        val next = setup.copy(
+            providerAccounts = setup.providerAccounts + (provider.id to blob),
+            providerSignedOut = setup.providerSignedOut - provider.id,
+        )
+        val saved = store.update { next }
+        when (saved) {
+            is VpnStoreResult.SaveFailed -> return VpnProviderResult.SaveFailed(saved.message)
+            is VpnStoreResult.Unreadable -> return VpnProviderResult.Unreadable(saved.message)
+            is VpnStoreResult.Success -> Unit
+        }
+        Providers.signedInAt[provider.id] = System.currentTimeMillis()
+        clearProviderUnavailable(store.readySetup() ?: next, provider.id)
+        dispatchReloadLocked()
+        return VpnProviderResult.Success
+    }
+
+    suspend fun answerProviderChallenge(providerId: String, value: String): VpnProviderResult = mutex.withLock {
+        val pending = pendingChallenges.remove(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("Sign in again to continue.")
+        val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
+        val field = pendingChallengeField(providerId, pending, value)
+        val allInput = pending.input + pending.keep + if (field != null) mapOf(field.key to value) else emptyMap()
+        signInLocked(setup, provider, allInput, pending.input)
+    }
+
+    private fun pendingChallengeField(providerId: String, pending: PendingChallenge, value: String): ProviderField? {
+        val field = when {
+            "captcha_id" in pending.keep -> ProviderField("captcha", "Characters in the picture")
+            else -> ProviderField("confirmation", "Two-factor code", secret = false)
+        }
+        return field.takeIf { value.isNotEmpty() }
+    }
+
+    suspend fun confirmProviderSlotsFull(providerId: String): VpnProviderResult = mutex.withLock {
+        val pending = pendingSlots.remove(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("Sign in again to continue.")
+        val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
+        signInLocked(setup, provider, pending.input + pending.retry, pending.input)
+    }
+
+    fun cancelProviderSignIn(providerId: String) {
+        pendingChallenges.remove(providerId)
+        pendingSlots.remove(providerId)
+    }
+
+    private fun clearProviderUnavailable(setup: VpnSetup, providerId: String) {
+        val updated = setup.copy(
+            routes = setup.routes.map { route ->
+                if (route.kind == ROUTE_KIND_PROVIDER && route.provider == providerId && route.providerUnavailable != null) {
+                    route.copy(providerUnavailable = null)
+                } else route
+            },
+        )
+        if (updated != setup) store.update { current -> if (current.providerAccounts[providerId] == setup.providerAccounts[providerId]) updated else current }
+    }
+
+    suspend fun refreshProvider(providerId: String): VpnProviderResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
+        val account = setup.providerAccounts[providerId]
+            ?: return@withLock VpnProviderResult.Invalid("Sign in to ${provider.name} first.")
+        val countries = try {
+            Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.countries(account, providerHttp)
+            }
+        } catch (e: Throwable) {
+            return@withLock VpnProviderResult.Invalid(providerHttp.explainList(e, provider.name))
+        }
+        val next = ProviderStore.cacheCatalog(setup, providerId, countries)
+        when (val saved = store.update { current ->
+            if (current.providerAccounts[providerId] != account) current
+            else ProviderStore.cacheCatalog(current, providerId, countries)
+        }) {
+            is VpnStoreResult.SaveFailed -> return@withLock VpnProviderResult.SaveFailed(saved.message)
+            is VpnStoreResult.Unreadable -> return@withLock VpnProviderResult.Unreadable(saved.message)
+            is VpnStoreResult.Success -> Unit
+        }
+        clearProviderUnavailable(store.readySetup() ?: next, providerId)
+        dispatchReloadLocked()
+        VpnProviderResult.Success
+    }
+
+    suspend fun providerFacts(providerId: String): VpnProviderFacts = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock VpnProviderFacts(providerId, error = VPN_UNREADABLE_MESSAGE)
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnProviderFacts(providerId, error = "This provider isn't supported.")
+        val account = setup.providerAccounts[providerId]
+            ?: return@withLock VpnProviderFacts(providerId, error = "Sign in to ${provider.name} first.")
+        val now = System.currentTimeMillis()
+        val options = runCatching {
+            Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.options(account, providerHttp)
+            }
+        }.getOrNull().orEmpty()
+        var error: String? = null
+        val plan = runCatching {
+            Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.plan(account, providerHttp, now)
+            }
+        }.onFailure { error = providerHttp.explainList(it, provider.name) }.getOrNull()
+        val device = runCatching { provider.device(account, providerHttp) }.getOrNull()
+        val inUse = runCatching { provider.inUse(account, providerHttp) }.getOrNull()
+        val own = ProviderStore.tunnels(setup, providerId)
+        val limitLine = if (inUse != null) {
+            val p = runCatching { provider.limit(account) }.getOrNull()
+            if (p != null) {
+                val level = app.taildots.vpn.provider.Limits.effective(p, ProviderStore.option(setup, providerId, "limit"))
+                app.taildots.vpn.provider.Limits.line(provider.name, level, p.unit, own, inUse)
+            } else null
+        } else null
+        VpnProviderFacts(
+            provider = providerId,
+            plan = plan,
+            device = device?.line ?: provider.deviceName(account),
+            deviceUrl = device?.url,
+            inUse = inUse,
+            limitLine = limitLine,
+            keySetup = ProviderStore.settingUp(providerId, now),
+            quantumSafe = runCatching { provider.quantumSafe(account) }.getOrNull(),
+            configFacts = runCatching { provider.facts(account) }.getOrNull(),
+            options = options,
+            error = error,
+        )
+    }
+
+    suspend fun setProviderOption(
+        providerId: String,
+        key: String,
+        value: String,
+        confirmed: Boolean = false,
+    ): VpnProviderResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
+        if (factoryLockCheck(providerId, key, value, confirmed)) {
+            return@withLock VpnProviderResult.Invalid(
+                "The third-party Proton server list uses a public community list not run by Proton. Turn it on only if you accept that.",
+            )
+        }
+        var next = ProviderStore.setOption(setup, providerId, key, value)
+        if (providerId == "proton" && key == THIRD_PARTY_OPT) {
+            val account = next.providerAccounts[providerId] ?: return@withLock VpnProviderResult.Invalid("Sign in to ${provider.name} first.")
+            val updated = runCatching { Proton.withCatalogue(account, value == "on") }.getOrNull()
+                ?: return@withLock VpnProviderResult.Invalid("Sign in to ${provider.name} again.")
+            next = next.copy(providerAccounts = next.providerAccounts + (providerId to updated))
+        }
+        val limit = ProviderStore.over(setup, next, setup.providerAccounts)
+        if (limit != null) {
+            val name = Providers.get(limit.provider)?.name ?: limit.provider
+            return@withLock VpnProviderResult.Invalid(
+                app.taildots.vpn.provider.Limits.line(name, limit.limit, limit.unit, limit.n - limit.others, limit.n) +
+                    " Your other devices aren't counted.",
+            )
+        }
+        return@withLock writeProviderChange(next)
+    }
+
+    private fun factoryLockCheck(providerId: String, key: String, value: String, confirmed: Boolean): Boolean =
+        providerId == "proton" && key == THIRD_PARTY_OPT && value == "on" && !confirmed
+
+    suspend fun addProviderRoute(
+        rawName: String,
+        providerId: String,
+        location: ProviderLocation,
+        protocol: String?,
+        pin: ProviderServer?,
+        protect: Boolean? = null,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnRouteResult.Invalid("This provider isn't supported.")
+        if (setup.providerAccounts[providerId] == null) {
+            return@withLock VpnRouteResult.Invalid("Sign in to ${provider.name} first.")
+        }
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val next = ProviderStore.addRoute(setup, name, idGenerator(), providerId, location, protocol, pin, protect)
+        val limit = ProviderStore.over(setup, next, setup.providerAccounts)
+        if (limit != null) {
+            val pname = Providers.get(limit.provider)?.name ?: limit.provider
+            return@withLock VpnRouteResult.Invalid(
+                "$pname allows ${app.taildots.vpn.provider.Limits.units(limit.limit, limit.unit)}. " +
+                    "${limit.n}${if (limit.others > 0) " including ${limit.others} from your other apps" else ""} would be in use.",
+            )
+        }
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun updateProviderRoute(
+        routeId: String,
+        rawName: String,
+        location: ProviderLocation,
+        protocol: String?,
+        pin: ProviderServer?,
+        protect: Boolean? = null,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val route = setup.route(routeId)?.takeIf { it.kind == ROUTE_KIND_PROVIDER }
+            ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        val validation = VpnRoutes.validateName(rawName, setup, exceptRouteId = routeId)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val next = VpnRoutes.update(
+            setup,
+            route.copy(
+                name = name,
+                providerLocation = location,
+                providerProtocol = protocol,
+                providerPin = pin,
+                providerProtect = protect,
+                providerUnavailable = null,
+            ),
+        )
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun signOutProvider(providerId: String): VpnProviderResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
+        val provider = Providers.get(providerId)
+            ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
+        val refs = ProviderStore.references(setup, providerId)
+        if (refs.isNotEmpty()) {
+            return@withLock VpnProviderResult.Invalid(
+                "These profiles still use ${provider.name} routes: ${refs.joinToString(", ")}. Change them first.",
+            )
+        }
+        val account = setup.providerAccounts[providerId]
+        val released = if (account == null) true else runCatching {
+            Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.signOut(account, providerHttp)
+            }
+        }.getOrDefault(false)
+        val next = ProviderStore.removeProvider(setup, providerId)
+        pendingChallenges.remove(providerId)
+        pendingSlots.remove(providerId)
+        Providers.signedInAt.remove(providerId)
+        val result = store.update { current ->
+            if (current.providerAccounts[providerId] != account) current
+            else ProviderStore.removeProvider(current, providerId)
+        }
+        return@withLock when (result) {
+            is VpnStoreResult.SaveFailed -> VpnProviderResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnProviderResult.Unreadable(result.message)
+            is VpnStoreResult.Success -> {
+                dispatchReloadLocked()
+                if (account == providerId + ":none") VpnProviderResult.Success
+                else if (!released && account != null) {
+                    VpnProviderResult.SuccessWithReleaseWarning(
+                        "Signed out of ${provider.name} on this phone, but ${provider.name} couldn't be reached to release this phone's device slot. If you sign in again, check your ${provider.name} devices.",
+                    )
+                } else VpnProviderResult.Success
+            }
+        }
+    }
+
+    suspend fun checkProviderRevoked(providerId: String): Boolean = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock false
+        val provider = Providers.get(providerId) ?: return@withLock false
+        val account = setup.providerAccounts[providerId] ?: return@withLock false
+        val revoked = runCatching {
+            Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.revoked(account, providerHttp)
+            }
+        }.getOrDefault(false)
+        if (!revoked) return@withLock false
+        val message = "${provider.name} no longer has this phone. Sign in again."
+        val next = setup.copy(
+            providerAccounts = setup.providerAccounts - providerId,
+            providerSignedOut = setup.providerSignedOut + (providerId to System.currentTimeMillis()),
+            routes = setup.routes.map { route ->
+                if (route.kind == ROUTE_KIND_PROVIDER && route.provider == providerId) {
+                    route.copy(providerUnavailable = message)
+                } else {
+                    route
+                }
+            },
+        )
+        store.update { current -> if (current.providerAccounts[providerId] == account) next else current }
+        dispatchReloadLocked()
+        true
+    }
+
+    private suspend fun writeProviderChange(next: VpnSetup): VpnProviderResult {
+        val result = store.update { next }
+        return when (result) {
+            is VpnStoreResult.SaveFailed -> VpnProviderResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnProviderResult.Unreadable(result.message)
+            is VpnStoreResult.Success -> {
+                dispatchReloadLocked()
+                VpnProviderResult.Success
+            }
+        }
+    }
+
+    private fun unreadableProviderResult(): VpnProviderResult.Unreadable {
+        val state = store.state.value as? VpnStoreState.Unreadable
+        return VpnProviderResult.Unreadable(state?.message ?: VPN_UNREADABLE_MESSAGE)
     }
 
     private fun safeMessage(error: Throwable): String {

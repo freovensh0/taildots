@@ -1,5 +1,10 @@
 package app.taildots.vpn
 
+import app.taildots.vpn.provider.HttpClient
+import app.taildots.vpn.provider.ProviderAuthException
+import app.taildots.vpn.provider.ProviderPlan
+import app.taildots.vpn.provider.ProviderStore
+import app.taildots.vpn.provider.Providers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -162,6 +167,7 @@ class VpnRuntime(
 
     suspend fun shutdown() = mutex.withLock {
         stopEngine()
+        app.taildots.vpn.provider.AutoProtocol.reset()
         closeSocks(emptyList())
         val current = stateStore.state.value
         if (current.phase != VpnPhase.Off) {
@@ -218,11 +224,13 @@ class VpnRuntime(
             return
         }
         val socks = prepareSocks(setup, appPlan)
+        val providerPlan = prepareProviders(setup, profile, appPlan)
         val config = try {
             compiler.compile(
                 CompileInput(
                     setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems,
                     apps = companion, appPlan = appPlan, deviceApps = companion != null,
+                    providerLinks = providerPlan.links, providerUnavailable = providerPlan.unavailable,
                 ),
             )
         } catch (error: VpnCompileException) {
@@ -340,12 +348,14 @@ class VpnRuntime(
             return
         }
         val socks = prepareSocks(setup, appPlan)
+        val providerPlan = prepareProviders(setup, profile, appPlan)
         val companionBroken = socks.problems.keys.any { it in localExits }
         val newConfig = try {
             compiler.compile(
                 CompileInput(
                     setup, selfPackage, lockdown, cacheFile, profile, plan.context, socks.bridges, socks.problems,
                     apps = companion, appPlan = appPlan, deviceApps = companion != null,
+                    providerLinks = providerPlan.links, providerUnavailable = providerPlan.unavailable,
                 ),
             )
         } catch (error: VpnCompileException) {
@@ -605,6 +615,61 @@ class VpnRuntime(
         return appFingerprint(appPlan(setup, profile)) != appliedAppPlan
     }
 
+    private suspend fun prepareProviders(setup: VpnSetup, profile: VpnProfile, appPlan: VpnAppPlan): ProviderPlan {
+        val activeIds = appPlan.activeRouteIds
+        val activeRoutes = activeIds.mapNotNull { id -> setup.route(id)?.takeIf { it.kind == ROUTE_KIND_PROVIDER }?.let { id to it } }
+        if (activeRoutes.isEmpty()) return ProviderPlan()
+        val usedProviders = activeRoutes.mapNotNull { it.second.provider }.distinct()
+        val http = HttpClient()
+        var current = setup
+        val now = clock.nowMs()
+        for (providerId in usedProviders) {
+            val provider = Providers.get(providerId) ?: continue
+            val account = current.providerAccounts[providerId] ?: continue
+            val routeDates = activeRoutes.filter { it.second.provider == providerId }.map { it.second }
+            if (!ProviderStore.catalogueFresh(current, providerId, now)) {
+                val fetched = runCatching {
+                    Providers.withOptions({ p, k -> ProviderStore.option(current, p, k) }) {
+                        provider.countries(account, http)
+                    }
+                }.getOrNull()
+                if (fetched != null) {
+                    val updated = ProviderStore.cacheCatalog(current, providerId, fetched, now)
+                    if (updated != current) {
+                        val saved = store.update { existing ->
+                            if (existing.providerAccounts[providerId] != account) existing
+                            else ProviderStore.cacheCatalog(existing, providerId, fetched, now)
+                        }
+                        if (saved is VpnStoreResult.Success) current = saved.setup
+                    }
+                }
+            }
+            if (routeDates.any { it.providerProtocol == "auto" }) continue
+            runCatching {
+                ProviderStore.rotateDue(
+                    current, providerId, current.providerAccounts[providerId] ?: account, http, now, false,
+                ) { id, expected, blob ->
+                    var ok = false
+                    val saved = store.update { existing ->
+                        if (existing.providerAccounts[id] != expected) existing
+                        else existing.copy(providerAccounts = existing.providerAccounts + (id to blob)).also { ok = true }
+                    }
+                    saved is VpnStoreResult.Success && ok
+                }
+            }
+            current = store.readySetup() ?: current
+        }
+        val options = { p: String, k: String -> ProviderStore.option(current, p, k) }
+        return ProviderStore.resolve(
+            setup = current,
+            activeIds = activeIds,
+            accounts = current.providerAccounts,
+            http = http,
+            options = options,
+            now = now,
+        )
+    }
+
     private suspend fun resolveTailscalePlan(setup: VpnSetup, profile: VpnProfile, appPlan: VpnAppPlan): TailscalePlan {
         val activeRoutes = appPlan.activeRouteIds.mapNotNull { setup.route(it) }
         val tsRoutes = activeRoutes.filter { it.isTailscale }
@@ -820,6 +885,7 @@ class VpnRuntime(
     }
 
     private suspend fun disconnectInternal() {
+        app.taildots.vpn.provider.AutoProtocol.reset()
         scheduler.cancel()
         markers.clear()
         stopEngine()

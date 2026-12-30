@@ -1,6 +1,8 @@
 package app.taildots.vpn
 
 import java.text.BreakIterator
+import app.taildots.vpn.provider.ProviderLocation
+import app.taildots.vpn.provider.ProviderServer
 import java.util.UUID
 import kotlinx.serialization.Serializable
 
@@ -14,6 +16,7 @@ const val ROUTE_KIND_WIREGUARD = "wireguard"
 const val ROUTE_KIND_OPENVPN = "openvpn"
 const val ROUTE_KIND_SHADOWSOCKS = "shadowsocks"
 const val ROUTE_KIND_SOCKS5 = "socks5"
+const val ROUTE_KIND_PROVIDER = "provider"
 const val MAX_PROFILES = 20
 const val PROFILE_NAME_MAX = 24
 const val INITIAL_PROFILE_ID = "default"
@@ -32,6 +35,12 @@ data class VpnRoute(
     val ovpn: OvpnProfile? = null,
     val ss: SsProfile? = null,
     val socks5: Socks5Profile? = null,
+    val provider: String? = null,
+    val providerLocation: ProviderLocation? = null,
+    val providerProtocol: String? = null,
+    val providerPin: ProviderServer? = null,
+    val providerProtect: Boolean? = null,
+    val providerUnavailable: String? = null,
 ) {
     override fun toString(): String = "VpnRoute(id=$id, name=$name, kind=$kind)"
 }
@@ -54,6 +63,10 @@ data class VpnSetup(
     val routes: List<VpnRoute> = emptyList(),
     val profiles: List<VpnProfile> = listOf(defaultProfile()),
     val activeProfileId: String = INITIAL_PROFILE_ID,
+    val providerAccounts: Map<String, String> = emptyMap(),
+    val providerOptions: Map<String, Map<String, String>> = emptyMap(),
+    val providerCatalogs: Map<String, app.taildots.vpn.provider.ProviderCatalog> = emptyMap(),
+    val providerSignedOut: Map<String, Long> = emptyMap(),
 ) {
     val activeProfile: VpnProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -251,6 +264,29 @@ object VpnRoutes {
             ),
         )
 
+    fun addProvider(
+        setup: VpnSetup,
+        name: String,
+        id: String,
+        provider: String,
+        location: ProviderLocation,
+        protocol: String?,
+        pin: ProviderServer?,
+        protect: Boolean? = null,
+    ): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_PROVIDER,
+                provider = provider,
+                providerLocation = location,
+                providerProtocol = protocol,
+                providerPin = pin,
+                providerProtect = protect,
+            ),
+        )
+
     fun setDefault(setup: VpnSetup, routeId: String): VpnSetup {
         val active = setup.activeProfile ?: return setup
         return setup.copy(
@@ -274,4 +310,7 @@ object VpnRoutes {
             if (apps.isNotEmpty()) uses += "apps: ${apps.joinToString(", ")}"
             if (uses.isEmpty()) null else "${profile.name} (${uses.joinToString(" and ")})"
         }
+
+    fun referencingRoutes(setup: VpnSetup, provider: String): List<String> =
+        setup.routes.filter { it.kind == ROUTE_KIND_PROVIDER && it.provider == provider }.map { it.name }
 }

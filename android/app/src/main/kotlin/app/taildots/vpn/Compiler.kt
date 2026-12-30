@@ -2,6 +2,16 @@ package app.taildots.vpn
 
 import app.taildots.core.TailnetStatus
 import app.taildots.core.TailscaleLoopback
+import app.taildots.vpn.provider.Disguise
+import app.taildots.vpn.provider.OvpnProviderLink
+import app.taildots.vpn.provider.ProviderLocation
+import app.taildots.vpn.provider.ProviderServer
+import app.taildots.vpn.provider.ProviderStore
+import app.taildots.vpn.provider.ResolvedProvider
+import app.taildots.vpn.provider.Providers
+import app.taildots.vpn.provider.SsHop
+import app.taildots.vpn.provider.WgProviderLink
+import app.taildots.vpn.provider.mtuValue
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -46,6 +56,8 @@ data class CompileInput(
     val apps: VpnCompanionGateway? = null,
     val appPlan: VpnAppPlan? = null,
     val deviceApps: Boolean = false,
+    val providerLinks: Map<String, ResolvedProvider> = emptyMap(),
+    val providerUnavailable: Map<String, String> = emptyMap(),
 )
 
 class Compiler(
@@ -106,6 +118,13 @@ class Compiler(
                 continue
             }
             val result = when {
+                route.kind == ROUTE_KIND_PROVIDER -> try {
+                    compileProvider(route, id, input)
+                } catch (error: VpnCompileException) {
+                    throw error
+                } catch (error: Exception) {
+                    throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: ${safeReason(error)}")
+                }
                 isBuiltIn(route.kind) -> try {
                     compileBuiltIn(route, id, input)
                 } catch (error: VpnCompileException) {
@@ -184,10 +203,15 @@ class Compiler(
         }
 
         var dnsFinal = "local"
-        val builtInDnsIds = activeIds.filter { id -> setup.route(id)?.kind?.let(::isBuiltIn) == true }
+        val builtInDnsIds = activeIds.filter { id ->
+            val kind = setup.route(id)?.kind
+            kind?.let(::isBuiltIn) == true || kind == ROUTE_KIND_PROVIDER
+        }
         val dnsTagFor = { id: String ->
             val route = setup.route(id)
-            if (route?.kind == ROUTE_KIND_OPENVPN) "dns-ovpn-r-$id" else "dns-r-$id"
+            if (route?.kind == ROUTE_KIND_OPENVPN || input.providerLinks[id]?.link is OvpnProviderLink) {
+                "dns-ovpn-r-$id"
+            } else "dns-r-$id"
         }
         val dnsRules = buildJsonArray {
             compiled.values.forEach { route -> route.dnsRules.forEach { add(it) } }
@@ -427,6 +451,149 @@ class Compiler(
                 obj("type" to "tcp", "tag" to dnsTag, "server" to "9.9.9.9", "detour" to tag),
             ),
         )
+    }
+
+
+    private fun compileProvider(route: VpnRoute, id: String, input: CompileInput): CompiledRoute {
+        val tag = "r-$id"
+        val resolved = input.providerLinks[id]
+            ?: throw VpnCompileException(
+                "Provider route '${safeRouteName(route)}' can't be used: ${input.providerUnavailable[id] ?: route.providerUnavailable ?: "its provider account or server isn't available."}",
+            )
+        val provider = route.provider
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no provider.")
+        val enabled = Providers.get(provider)?.let { p ->
+            if (route.providerProtect == false) false else if (route.providerProtect == true) true else
+                ProviderStore.option(input.setup, provider, app.taildots.vpn.provider.PROTECT) != "off"
+        } == true
+        val blocking = if (enabled) {
+            Providers.get(provider)?.blockingDns { key -> ProviderStore.option(input.setup, provider, key) }
+        } else null
+        val link = resolved.link
+        val compiled = when (link) {
+            is WgProviderLink -> compileProviderWg(route, id, tag, link, resolved, blocking)
+            is OvpnProviderLink -> {
+                val endpoint = openVpnPullFilters(Manual.ovpnEndpoint(tag, link.profile))
+                CompiledRoute(
+                    tag = tag,
+                    endpoints = listOf(endpoint),
+                    dnsServers = listOf(
+                        obj(
+                            "type" to "openvpn",
+                            "tag" to "dns-ovpn-r-$id",
+                            "endpoint" to tag,
+                            "accept_default_resolvers" to true,
+                            "fallback_server" to (blocking ?: "9.9.9.9"),
+                        ),
+                    ),
+                )
+            }
+            else -> throw VpnCompileException("Route '${safeRouteName(route)}' has an unsupported provider connection.")
+        }
+        return compiled
+    }
+
+    private fun compileProviderWg(
+        route: VpnRoute,
+        id: String,
+        tag: String,
+        link: WgProviderLink,
+        resolved: ResolvedProvider,
+        blocking: String?,
+    ): CompiledRoute {
+        val p = link.peer
+        require(validWgKey(p.privateKey)) { "Invalid provider WireGuard key" }
+        require(validWgKey(p.publicKey)) { "Invalid provider WireGuard key" }
+        require(p.presharedKey?.let(::validWgKey) != false) { "Invalid provider WireGuard key" }
+        require(p.address.isNotEmpty()) { "WireGuard config has no IPv4 address" }
+        require(p.address.all { Compiler.ipv4(it) != null }) { "Invalid WireGuard address" }
+        p.allowedIps.forEach { require(Compiler.ipv4(it) != null) { "Invalid provider AllowedIPs" } }
+        WgConf.requireFullTunnel(p)
+        require(p.dns.all { Compiler.ipv4(it)?.second == 32 }) { "Invalid provider WireGuard DNS address" }
+        val mtu = if (resolved.mtu in 1280..1420) resolved.mtu else p.mtu.coerceIn(1280, 1500)
+        val endpoint = buildJsonObject {
+            put("type", "wireguard")
+            put("tag", tag)
+            put("mtu", mtu)
+            put("address", JsonArray(p.address.map(::JsonPrimitive)))
+            put("private_key", p.privateKey)
+            putJsonArray("peers") {
+                add(buildJsonObject {
+                    val ss = link.ss
+                    val host = if (ss != null) "127.0.0.1" else p.endpoint.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
+                    val port = p.endpoint.substringAfterLast(':').toIntOrNull()
+                    if (ss != null) require(port != null && port in 1..65535) { "Invalid WireGuard port for its Shadowsocks hop" }
+                    put("address", host)
+                    put("port", port ?: 51820)
+                    put("public_key", p.publicKey)
+                    p.presharedKey?.let { put("pre_shared_key", it) }
+                    put("allowed_ips", arr("0.0.0.0/0"))
+                    put("persistent_keepalive_interval", (p.keepalive ?: 25).coerceIn(0, 65535))
+                })
+            }
+            when {
+                link.ss != null -> put("detour", "ss-$tag")
+                link.disguise != null -> put("detour", "v2-$tag")
+            }
+            if (resolved.junk > 0) put("junk", minOf(resolved.junk, 16))
+        }
+        val outbounds = mutableListOf<JsonObject>()
+        link.disguise?.let { d ->
+            outbounds += vmessOutbound("v2-$tag", d.vmess)
+        }
+        link.ss?.let { s ->
+            outbounds += ssHopOutbound("ss-$tag", s)
+        }
+        val dnsTag = "dns-r-$id"
+        val dnsServer = blocking ?: p.dns.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: "9.9.9.9"
+        return CompiledRoute(
+            tag = tag,
+            endpoints = listOf(endpoint),
+            outbounds = outbounds,
+            dnsServers = listOf(obj("type" to "udp", "tag" to dnsTag, "server" to dnsServer, "detour" to tag)),
+        )
+    }
+
+    private val VMESS_ID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+    private fun vmessOutbound(tag: String, v: app.taildots.vpn.provider.Vmess): JsonObject {
+        require(app.taildots.vpn.provider.Addr.server(v.server) && v.port in 1..65535 && VMESS_ID.matches(v.uuid)) {
+            "Invalid V2Ray server"
+        }
+        return buildJsonObject {
+            put("type", "vmess")
+            put("tag", tag)
+            put("server", v.server)
+            put("server_port", v.port)
+            put("uuid", v.uuid)
+            put("security", "none")
+            put("alter_id", 0)
+            putJsonObject("transport") {
+                put("type", "http")
+                put("method", "GET")
+                put("path", "/")
+                put("host", arr("www.inet-telecom.com"))
+                putJsonObject("headers") {
+                    put("Accept-Encoding", "gzip, deflate")
+                    put("Connection", "keep-alive")
+                    put("Pragma", "no-cache")
+                    put("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/53.0.2785.143 Safari/537.36")
+                }
+            }
+        }
+    }
+
+    private fun ssHopOutbound(tag: String, s: SsHop): JsonObject {
+        require(s.valid()) { "Invalid Shadowsocks hop" }
+        return buildJsonObject {
+            put("type", "shadowsocks")
+            put("tag", tag)
+            put("server", s.server)
+            put("server_port", s.port)
+            put("method", s.method)
+            put("password", s.password)
+            put("network", "udp")
+        }
     }
 
     private data class CompiledTailscale(

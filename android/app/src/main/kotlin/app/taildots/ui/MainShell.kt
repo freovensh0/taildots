@@ -413,7 +413,9 @@ fun MainShell() {
                     VpnScreen(
                         state = vpnState,
                         onBack = {
-                            if (vpnState.routeDialogVisible) {
+                            if (vpnState.providerFlowVisible) {
+                                vpnVm.providerBack()
+                            } else if (vpnState.routeDialogVisible) {
                                 vpnVm.dismissRouteDialogs()
                             } else {
                                 navController.popBackStack()
@@ -526,6 +528,34 @@ fun MainShell() {
                         onApplyBulkAssignment = vpnVm::applyBulkAssignment,
                         onRemoveNotInstalledApp = vpnVm::removeNotInstalledApp,
                         onResetAppAssignment = { pkg -> vpnVm.chooseAppAssignment(pkg, null) },
+                        onOpenProviders = vpnVm::openProviders,
+                        onCloseProviders = vpnVm::closeProviders,
+                        onProviderBack = vpnVm::providerBack,
+                        onOpenProviderChooser = vpnVm::openProviderChooser,
+                        onOpenProviderSignIn = vpnVm::openProviderSignIn,
+                        onProviderInputChange = vpnVm::onProviderInputChange,
+                        onSubmitProviderSignIn = vpnVm::submitProviderSignIn,
+                        onProviderChallengeChange = vpnVm::onProviderChallengeChange,
+                        onSubmitProviderChallenge = vpnVm::submitProviderChallenge,
+                        onConfirmProviderSlots = vpnVm::confirmProviderSlots,
+                        onCancelProviderChallenge = vpnVm::cancelProviderChallenge,
+                        onOpenProviderPage = vpnVm::openProviderPage,
+                        onSetProviderOption = vpnVm::setProviderOption,
+                        onConfirmThirdParty = vpnVm::confirmThirdPartyWarning,
+                        onDismissThirdParty = vpnVm::dismissThirdPartyWarning,
+                        onRefreshProvider = vpnVm::refreshProvider,
+                        onSignOutProvider = vpnVm::signOutProvider,
+                        onOpenAddProviderRoute = vpnVm::openAddProviderRoute,
+                        onDismissProviderRouteDialog = vpnVm::dismissProviderRouteDialog,
+                        onProviderRouteNameChange = vpnVm::onProviderRouteNameChange,
+                        onSelectProviderRouteProtocol = vpnVm::selectProviderRouteProtocol,
+                        onSelectProviderRouteProtect = vpnVm::selectProviderRouteProtect,
+                        onOpenProviderPicker = vpnVm::openProviderPicker,
+                        onProviderPickerQueryChange = vpnVm::onProviderPickerQueryChange,
+                        onSelectProviderCountry = vpnVm::selectProviderCountry,
+                        onSelectProviderServer = vpnVm::selectProviderServer,
+                        onChooseProviderAutomatic = vpnVm::chooseProviderAutomatic,
+                        onSaveProviderRoute = vpnVm::saveProviderRoute,
                     )
                 }
             }

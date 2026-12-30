@@ -15,7 +15,26 @@ import app.taildots.vpn.ROUTE_KIND_SOCKS5
 import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.ROUTE_KIND_WIREGUARD
+import app.taildots.vpn.ROUTE_KIND_PROVIDER
 import app.taildots.vpn.SsProfile
+import app.taildots.vpn.VpnProviderFacts
+import app.taildots.vpn.VpnProviderResult
+import app.taildots.vpn.provider.AUTO
+import app.taildots.vpn.provider.AUTO_PROTOCOL
+import app.taildots.vpn.provider.COMMON_DEFAULTS
+import app.taildots.vpn.provider.JUNK_OPT_UI
+import app.taildots.vpn.provider.MTU_OPT
+import app.taildots.vpn.provider.MTU_OPT_UI
+import app.taildots.vpn.provider.PROTECT
+import app.taildots.vpn.provider.ProviderChoice
+import app.taildots.vpn.provider.ProviderCountry
+import app.taildots.vpn.provider.ProviderField
+import app.taildots.vpn.provider.ProviderLocation
+import app.taildots.vpn.provider.ProviderOpt
+import app.taildots.vpn.provider.ProviderServer
+import app.taildots.vpn.provider.ProviderStore
+import app.taildots.vpn.provider.Providers
+import app.taildots.vpn.provider.THIRD_PARTY_OPT
 import app.taildots.vpn.VpnAppSource
 import app.taildots.vpn.VpnAppPlan
 import app.taildots.vpn.VpnAppResult
@@ -55,6 +74,61 @@ data class VpnProfileRow(
     val active: Boolean,
 )
 
+data class VpnProviderRow(
+    val id: String,
+    val name: String,
+    val accountLabel: String,
+    val status: String,
+    val routeCount: Int,
+    val signedIn: Boolean,
+    val unavailableReason: String? = null,
+)
+
+data class VpnProviderOptionUi(
+    val key: String,
+    val label: String,
+    val sub: String,
+    val choices: List<ProviderChoice>,
+    val selected: String,
+    val advanced: Boolean = false,
+    val allowsCustom: List<IntRange> = emptyList(),
+)
+
+data class VpnProviderChallengeUi(
+    val provider: String,
+    val message: String,
+    val field: ProviderField,
+    val image: ByteArray? = null,
+    val value: String = "",
+)
+
+data class VpnProviderSlotsUi(
+    val provider: String,
+    val message: String,
+    val url: String? = null,
+    val confirmation: String,
+)
+
+data class VpnProviderLocationUi(
+    val provider: String,
+    val country: String,
+    val countryCode: String,
+    val city: String? = null,
+    val cityKey: String? = null,
+    val region: String? = null,
+    val label: String,
+    val serverCount: Int,
+)
+
+data class VpnProviderServerUi(
+    val name: String,
+    val host: String,
+    val load: Int,
+    val city: String,
+    val country: String,
+    val selected: Boolean,
+)
+
 data class VpnRouteRow(
     val id: String,
     val name: String,
@@ -73,6 +147,7 @@ data class VpnRouteRow(
             ROUTE_KIND_OPENVPN -> "OV"
             ROUTE_KIND_SHADOWSOCKS -> "SS"
             ROUTE_KIND_SOCKS5 -> "S5"
+            ROUTE_KIND_PROVIDER -> "VPN"
             ROUTE_KIND_TAILNET, ROUTE_KIND_TAILSCALE_EXIT -> "TS"
             else -> kind.uppercase(Locale.US)
         }
@@ -253,6 +328,40 @@ data class VpnUiState(
     val appsSelected: Set<String> = emptySet(),
     val appsApplying: Boolean = false,
     val appsNotice: String? = null,
+    val providersVisible: Boolean = false,
+    val providersChoosing: Boolean = false,
+    val providerSignInId: String? = null,
+    val providerPageId: String? = null,
+    val providerRows: List<VpnProviderRow> = emptyList(),
+    val providerInputs: Map<String, String> = emptyMap(),
+    val providerError: String? = null,
+    val providerNotice: String? = null,
+    val providerBusy: Boolean = false,
+    val providerChallenge: VpnProviderChallengeUi? = null,
+    val providerSlots: VpnProviderSlotsUi? = null,
+    val providerFacts: VpnProviderFacts? = null,
+    val providerFactsLoading: Boolean = false,
+    val providerOptions: List<VpnProviderOptionUi> = emptyList(),
+    val providerThirdPartyWarning: Boolean = false,
+    val providerRouteDialogVisible: Boolean = false,
+    val providerRouteEditingId: String? = null,
+    val providerRouteProvider: String? = null,
+    val providerRouteName: String = "",
+    val providerRouteNameError: String? = null,
+    val providerRouteLocation: ProviderLocation? = null,
+    val providerRouteProtocol: String? = null,
+    val providerRoutePin: ProviderServer? = null,
+    val providerRouteProtect: Boolean? = null,
+    val providerRouteError: String? = null,
+    val providerRouteChoices: List<ProviderChoice> = emptyList(),
+    val providerRouteProtectChoices: List<ProviderChoice> = emptyList(),
+    val providerPickerVisible: Boolean = false,
+    val providerPickerQuery: String = "",
+    val providerPickerLocations: List<VpnProviderLocationUi> = emptyList(),
+    val providerPickerCountry: String? = null,
+    val providerPickerServers: List<VpnProviderServerUi> = emptyList(),
+    val providerPickerLoading: Boolean = false,
+    val providerPickerError: String? = null,
 ) {
     val bannerError: String?
         get() = error ?: localError
@@ -263,6 +372,8 @@ data class VpnUiState(
             socksDialogVisible || socksPickerVisible || weakDialogVisible
     val appChangeVisible: Boolean
         get() = appsSelectorVisible || appsChoicePackage != null
+    val providerFlowVisible: Boolean
+        get() = providersVisible || providerSignInId != null || providerPageId != null
 }
 
 class VpnViewModel(
@@ -365,6 +476,597 @@ class VpnViewModel(
         viewModelScope.launch {
             controller.retrySave()
         }
+    }
+
+    fun openProviders() {
+        _state.update {
+            it.copy(
+                providersVisible = true,
+                providersChoosing = false,
+                providerSignInId = null,
+                providerPageId = null,
+                providerError = null,
+                providerNotice = null,
+                providerChallenge = null,
+                providerSlots = null,
+            )
+        }
+        rebuildProviders()
+    }
+
+    fun closeProviders() {
+        _state.update {
+            it.copy(
+                providersVisible = false,
+                providersChoosing = false,
+                providerSignInId = null,
+                providerPageId = null,
+                providerInputs = emptyMap(),
+                providerError = null,
+                providerChallenge = null,
+                providerSlots = null,
+                providerThirdPartyWarning = false,
+                providerRouteDialogVisible = false,
+                providerPickerVisible = false,
+            )
+        }
+    }
+
+    fun providerBack() {
+        val current = _state.value
+        when {
+            current.providerRouteDialogVisible -> dismissProviderRouteDialog()
+            current.providerPickerVisible -> _state.update {
+                it.copy(providerPickerVisible = false, providerPickerCountry = null, providerPickerServers = emptyList(), providerPickerError = null)
+            }
+            current.providerSignInId != null -> {
+                controller.cancelProviderSignIn(current.providerSignInId)
+                _state.update {
+                    it.copy(
+                        providerSignInId = null,
+                        providerInputs = emptyMap(),
+                        providerError = null,
+                        providerChallenge = null,
+                        providerSlots = null,
+                        providersChoosing = current.providerRows.none { row -> row.signedIn },
+                    )
+                }
+            }
+            current.providerPageId != null -> _state.update {
+                it.copy(providerPageId = null, providerFacts = null, providerOptions = emptyList(), providerThirdPartyWarning = false, providerError = null)
+            }
+            current.providersChoosing -> _state.update { it.copy(providersChoosing = false) }
+            else -> closeProviders()
+        }
+    }
+
+    fun openProviderChooser() {
+        _state.update { it.copy(providersChoosing = true, providerError = null, providerNotice = null) }
+    }
+
+    fun openProviderSignIn(providerId: String) {
+        if (Providers.get(providerId) == null) return
+        controller.cancelProviderSignIn(providerId)
+        _state.update {
+            it.copy(
+                providerSignInId = providerId,
+                providerInputs = emptyMap(),
+                providerError = null,
+                providerChallenge = null,
+                providerSlots = null,
+            )
+        }
+    }
+
+    fun onProviderInputChange(key: String, value: String) {
+        _state.update { it.copy(providerInputs = it.providerInputs + (key to value), providerError = null) }
+    }
+
+    fun submitProviderSignIn() {
+        val providerId = _state.value.providerSignInId ?: return
+        val input = _state.value.providerInputs
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerError = null) }
+            val result = withContext(ioDispatcher) { controller.signInProvider(providerId, input) }
+            handleProviderResult(providerId, result, fromSignIn = true)
+        }
+    }
+
+    fun onProviderChallengeChange(value: String) {
+        _state.update { it.copy(providerChallenge = it.providerChallenge?.copy(value = value), providerError = null) }
+    }
+
+    fun submitProviderChallenge() {
+        val providerId = _state.value.providerSignInId ?: return
+        val value = _state.value.providerChallenge?.value.orEmpty()
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerError = null) }
+            val result = withContext(ioDispatcher) { controller.answerProviderChallenge(providerId, value) }
+            handleProviderResult(providerId, result, fromSignIn = true)
+        }
+    }
+
+    fun confirmProviderSlots() {
+        val providerId = _state.value.providerSignInId ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerError = null) }
+            val result = withContext(ioDispatcher) { controller.confirmProviderSlotsFull(providerId) }
+            handleProviderResult(providerId, result, fromSignIn = true)
+        }
+    }
+
+    fun cancelProviderChallenge() {
+        val providerId = _state.value.providerSignInId ?: return
+        controller.cancelProviderSignIn(providerId)
+        _state.update { it.copy(providerChallenge = null, providerSlots = null, providerError = null) }
+    }
+
+    private fun handleProviderResult(providerId: String, result: VpnProviderResult, fromSignIn: Boolean = false) {
+        when (result) {
+            is VpnProviderResult.Success -> {
+                _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        providerError = null,
+                        providerChallenge = null,
+                        providerSlots = null,
+                        providerInputs = emptyMap(),
+                        providerSignInId = if (fromSignIn) null else it.providerSignInId,
+                        providerPageId = if (fromSignIn) providerId else it.providerPageId,
+                        providerNotice = null,
+                    )
+                }
+                if (fromSignIn) {
+                    openProviderPage(providerId)
+                }
+            }
+            is VpnProviderResult.SuccessWithReleaseWarning -> {
+                _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        providerPageId = null,
+                        providerFacts = null,
+                        providerOptions = emptyList(),
+                        providerNotice = result.message,
+                        providerError = null,
+                    )
+                }
+            }
+            is VpnProviderResult.Invalid -> _state.update {
+                it.copy(
+                    providerBusy = false,
+                    providerError = result.message,
+                    providerChallenge = null,
+                    providerSlots = null,
+                )
+            }
+            is VpnProviderResult.Challenge -> _state.update {
+                it.copy(
+                    providerBusy = false,
+                    providerError = null,
+                    providerSlots = null,
+                    providerChallenge = VpnProviderChallengeUi(result.provider, result.message, result.field, result.image),
+                )
+            }
+            is VpnProviderResult.SlotsFull -> _state.update {
+                it.copy(
+                    providerBusy = false,
+                    providerError = null,
+                    providerChallenge = null,
+                    providerSlots = VpnProviderSlotsUi(result.provider, result.message, result.url, result.confirmation),
+                )
+            }
+            is VpnProviderResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+            is VpnProviderResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+        }
+    }
+
+    fun openProviderPage(providerId: String) {
+        if (Providers.get(providerId) == null) return
+        _state.update {
+            it.copy(
+                providerPageId = providerId,
+                providerFacts = null,
+                providerOptions = emptyList(),
+                providerFactsLoading = true,
+                providerError = null,
+                providerNotice = null,
+                providerThirdPartyWarning = false,
+            )
+        }
+        loadProviderFacts(providerId)
+    }
+
+    private fun loadProviderFacts(providerId: String) {
+        viewModelScope.launch {
+            val facts = withContext(ioDispatcher) { controller.providerFacts(providerId) }
+            if (_state.value.providerPageId != providerId) return@launch
+            val setup = currentSetup
+            val provider = Providers.get(providerId)
+            val options = buildProviderOptions(providerId, setup, facts.options)
+            _state.update {
+                it.copy(
+                    providerFacts = facts,
+                    providerOptions = options,
+                    providerFactsLoading = false,
+                    providerError = facts.error,
+                )
+            }
+        }
+    }
+
+    private fun buildProviderOptions(providerId: String, setup: VpnSetup?, remote: List<ProviderOpt>): List<VpnProviderOptionUi> {
+        val provider = Providers.get(providerId) ?: return emptyList()
+        val built = mutableListOf<ProviderOpt>()
+        provider.protection?.let { built += it }
+        built += remote
+        built += MTU_OPT_UI
+        built += JUNK_OPT_UI
+        return built.distinctBy { it.key }.map { opt ->
+            val selected = setup?.let { ProviderStore.option(it, providerId, opt.key) } ?: provider.defaults[opt.key] ?: COMMON_DEFAULTS[opt.key] ?: "off"
+            val choices = if (opt.choices.isNotEmpty()) opt.choices else listOf(ProviderChoice("on", "On"), ProviderChoice("off", "Off"))
+            VpnProviderOptionUi(opt.key, opt.label, opt.sub, choices, selected, opt.advanced, opt.custom)
+        }
+    }
+
+    fun setProviderOption(providerId: String, key: String, value: String, confirmed: Boolean = false) {
+        if (providerId == "proton" && key == THIRD_PARTY_OPT && value == "on" && !confirmed) {
+            _state.update { it.copy(providerThirdPartyWarning = true, providerError = null) }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerError = null, providerThirdPartyWarning = false) }
+            val result = withContext(ioDispatcher) { controller.setProviderOption(providerId, key, value, confirmed) }
+            when (result) {
+                is VpnProviderResult.Invalid -> _state.update { it.copy(providerBusy = false, providerError = result.message) }
+                is VpnProviderResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnProviderResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                else -> {
+                    _state.update { it.copy(providerBusy = false) }
+                    loadProviderFacts(providerId)
+                }
+            }
+        }
+    }
+
+    fun confirmThirdPartyWarning(providerId: String) {
+        setProviderOption(providerId, THIRD_PARTY_OPT, "on", confirmed = true)
+    }
+
+    fun dismissThirdPartyWarning() {
+        _state.update { it.copy(providerThirdPartyWarning = false) }
+    }
+
+    fun refreshProvider(providerId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerError = null) }
+            val result = withContext(ioDispatcher) { controller.refreshProvider(providerId) }
+            when (result) {
+                is VpnProviderResult.Invalid -> _state.update { it.copy(providerBusy = false, providerError = result.message) }
+                is VpnProviderResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnProviderResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                else -> {
+                    _state.update { it.copy(providerBusy = false, providerNotice = "Server list updated.") }
+                    loadProviderFacts(providerId)
+                }
+            }
+        }
+    }
+
+    fun signOutProvider(providerId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerError = null) }
+            val result = withContext(ioDispatcher) { controller.signOutProvider(providerId) }
+            when (result) {
+                is VpnProviderResult.Success -> _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        providerPageId = null,
+                        providerFacts = null,
+                        providerOptions = emptyList(),
+                        providerNotice = "Signed out.",
+                    )
+                }
+                is VpnProviderResult.SuccessWithReleaseWarning -> _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        providerPageId = null,
+                        providerFacts = null,
+                        providerOptions = emptyList(),
+                        providerNotice = result.message,
+                    )
+                }
+                is VpnProviderResult.Invalid -> _state.update { it.copy(providerBusy = false, providerError = result.message) }
+                is VpnProviderResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnProviderResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                else -> _state.update { it.copy(providerBusy = false) }
+            }
+        }
+    }
+
+    fun openAddProviderRoute(providerId: String) {
+        val provider = Providers.get(providerId) ?: return
+        val setup = currentSetup
+        val countries = setup?.providerCatalogs?.get(providerId)?.countries.orEmpty()
+        val firstCountry = countries.firstOrNull()
+        val defaultLocation = firstCountry?.let { c ->
+            ProviderLocation(providerId, countryId = c.id, countryCode = c.code, country = c.name)
+        } ?: ProviderLocation(providerId)
+        openProviderRouteDialog(
+            providerId = providerId,
+            editingId = null,
+            name = defaultLocation.label,
+            location = defaultLocation,
+            protocol = null,
+            pin = null,
+            protect = null,
+        )
+    }
+
+    fun openEditProviderRoute(routeId: String) {
+        val route = currentSetup?.route(routeId)?.takeIf { it.kind == ROUTE_KIND_PROVIDER } ?: return
+        val providerId = route.provider ?: return
+        openProviderRouteDialog(
+            providerId = providerId,
+            editingId = routeId,
+            name = route.name,
+            location = route.providerLocation ?: ProviderLocation(providerId),
+            protocol = route.providerProtocol,
+            pin = route.providerPin,
+            protect = route.providerProtect,
+        )
+    }
+
+    private fun openProviderRouteDialog(
+        providerId: String,
+        editingId: String?,
+        name: String,
+        location: ProviderLocation,
+        protocol: String?,
+        pin: ProviderServer?,
+        protect: Boolean?,
+    ) {
+        val provider = Providers.get(providerId) ?: return
+        val protocolChoices = buildList {
+            add(ProviderChoice("", provider.protocol))
+            provider.protocols.forEach { p -> add(ProviderChoice(p.key.orEmpty(), p.label)) }
+        }
+        val protectChoices = if (provider.protection != null) {
+            listOf(ProviderChoice("", "Default"), ProviderChoice("on", "On"), ProviderChoice("off", "Off"))
+        } else emptyList()
+        _state.update {
+            it.copy(
+                providerRouteDialogVisible = true,
+                providerRouteEditingId = editingId,
+                providerRouteProvider = providerId,
+                providerRouteName = name,
+                providerRouteNameError = null,
+                providerRouteLocation = location,
+                providerRouteProtocol = protocol,
+                providerRoutePin = pin,
+                providerRouteProtect = protect,
+                providerRouteError = null,
+                providerRouteChoices = protocolChoices,
+                providerRouteProtectChoices = protectChoices,
+                providerPickerVisible = false,
+                providerPickerQuery = "",
+                providerPickerCountry = null,
+                providerPickerServers = emptyList(),
+                providerPickerError = null,
+                providerPickerLocations = buildLocationChoices(providerId),
+            )
+        }
+    }
+
+    fun dismissProviderRouteDialog() {
+        _state.update {
+            it.copy(
+                providerRouteDialogVisible = false,
+                providerRouteEditingId = null,
+                providerRouteProvider = null,
+                providerRouteNameError = null,
+                providerRouteError = null,
+                providerPickerVisible = false,
+            )
+        }
+    }
+
+    fun onProviderRouteNameChange(value: String) {
+        _state.update { it.copy(providerRouteName = value, providerRouteNameError = null, providerRouteError = null) }
+    }
+
+    fun selectProviderRouteProtocol(value: String) {
+        _state.update { it.copy(providerRouteProtocol = value.ifEmpty { null }, providerRouteError = null) }
+    }
+
+    fun selectProviderRouteProtect(value: String) {
+        _state.update {
+            it.copy(
+                providerRouteProtect = when (value) { "on" -> true; "off" -> false; else -> null },
+                providerRouteError = null,
+            )
+        }
+    }
+
+    fun openProviderPicker() {
+        val providerId = _state.value.providerRouteProvider ?: return
+        _state.update {
+            it.copy(
+                providerPickerVisible = true,
+                providerPickerQuery = "",
+                providerPickerCountry = null,
+                providerPickerServers = emptyList(),
+                providerPickerError = null,
+                providerPickerLocations = buildLocationChoices(providerId),
+            )
+        }
+    }
+
+    fun onProviderPickerQueryChange(value: String) {
+        _state.update { it.copy(providerPickerQuery = value) }
+    }
+
+    fun selectProviderCountry(providerId: String, country: String, city: String? = null, cityKey: String? = null, code: String) {
+        val setup = currentSetup
+        val catalog = setup?.providerCatalogs?.get(providerId)
+        val provider = Providers.get(providerId)
+        val countryObj = catalog?.countries?.firstOrNull { it.name == country }
+        val cityObj = countryObj?.cities?.firstOrNull { (cityKey != null && it.key == cityKey) || (city != null && it.name == city) }
+        val loc = ProviderLocation(
+            providerId,
+            countryId = countryObj?.id,
+            countryCode = code,
+            country = country,
+            cityId = cityObj?.id,
+            city = city,
+            region = cityObj?.key ?: city,
+        )
+        val servers = buildServerChoices(providerId, loc, _state.value.providerRoutePin)
+        _state.update {
+            it.copy(
+                providerRouteLocation = loc,
+                providerRoutePin = null,
+                providerPickerCountry = if (city != null) country else null,
+                providerPickerServers = servers,
+                providerPickerError = if (servers.isEmpty() && provider?.hasLoad == true) null else if (servers.isEmpty()) "No servers in this location yet. Refresh the provider list." else null,
+            )
+        }
+    }
+
+    fun selectProviderServer(providerId: String, server: ProviderServer) {
+        _state.update {
+            it.copy(
+                providerRoutePin = server,
+                providerRouteLocation = (it.providerRouteLocation ?: ProviderLocation(providerId)).copy(pinned = server),
+                providerPickerVisible = false,
+                providerRouteError = null,
+            )
+        }
+    }
+
+    fun chooseProviderAutomatic(providerId: String) {
+        val loc = (_state.value.providerRouteLocation ?: ProviderLocation(providerId)).copy(pinned = null)
+        _state.update {
+            it.copy(
+                providerRoutePin = null,
+                providerRouteLocation = loc,
+                providerPickerVisible = false,
+                providerRouteError = null,
+            )
+        }
+    }
+
+    fun saveProviderRoute() {
+        val current = _state.value
+        val providerId = current.providerRouteProvider ?: return
+        val provider = Providers.get(providerId) ?: return
+        val loc = current.providerRouteLocation ?: ProviderLocation(providerId)
+        val protocol = current.providerRouteProtocol
+        val pin = current.providerRoutePin
+        val name = current.providerRouteName
+        val editing = current.providerRouteEditingId
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, providerRouteError = null, providerRouteNameError = null) }
+            val result = withContext(ioDispatcher) {
+                if (editing != null) {
+                    controller.updateProviderRoute(editing, name, loc, protocol, pin, current.providerRouteProtect)
+                } else {
+                    controller.addProviderRoute(name, providerId, loc, protocol, pin, current.providerRouteProtect)
+                }
+            }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        providerRouteDialogVisible = false,
+                        providerRouteEditingId = null,
+                        providerRouteProvider = null,
+                        providerRouteError = null,
+                        providerRouteNameError = null,
+                    )
+                }
+                is VpnRouteResult.Invalid -> _state.update {
+                    if (result.message.contains("name", ignoreCase = true) && result.message.contains("Enter", ignoreCase = true)) {
+                        it.copy(providerBusy = false, providerRouteNameError = result.message)
+                    } else {
+                        it.copy(providerBusy = false, providerRouteError = result.message)
+                    }
+                }
+                is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(providerBusy = false, providerRouteError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+            }
+        }
+    }
+
+    private fun buildLocationChoices(providerId: String): List<VpnProviderLocationUi> {
+        val countries = currentSetup?.providerCatalogs?.get(providerId)?.countries.orEmpty()
+        return countries.flatMap { country ->
+            if (country.cities.isEmpty()) {
+                listOf(
+                    VpnProviderLocationUi(
+                        providerId, country.name, country.code, city = null, cityKey = null, region = null,
+                        label = country.name, serverCount = country.serverCount,
+                    ),
+                )
+            } else {
+                country.cities.map { city ->
+                    VpnProviderLocationUi(
+                        providerId, country.name, country.code, city = city.name, cityKey = city.key,
+                        region = city.key ?: city.name,
+                        label = "${country.name} · ${city.name}",
+                        serverCount = city.servers.size,
+                    )
+                }
+            }
+        }.sortedBy { it.label }
+    }
+
+    private fun buildServerChoices(providerId: String, loc: ProviderLocation, selected: ProviderServer?): List<VpnProviderServerUi> {
+        val catalog = currentSetup?.providerCatalogs?.get(providerId) ?: return emptyList()
+        val provider = Providers.get(providerId)
+        val servers = catalog.countries
+            .filter { loc.country == null || it.name == loc.country || it.code == loc.countryCode }
+            .flatMap { c -> c.cities.flatMap { city -> city.servers.map { city to it } } }
+            .filter { (city, _) -> loc.city == null || city.name == loc.city || city.key == loc.region }
+            .map { it.second }
+            .distinctBy { it.host }
+        val sorted = if (provider?.hasLoad == true) {
+            servers.sortedWith(compareBy({ if (it.load < 0) Int.MAX_VALUE else it.load }, { it.name }))
+        } else {
+            servers.sortedBy { it.name }
+        }
+        return sorted.take(20).map { s ->
+            VpnProviderServerUi(s.name, s.host, s.load, s.city, s.country, selected?.host == s.host)
+        }
+    }
+
+    private fun rebuildProviders() {
+        val setup = currentSetup ?: run {
+            _state.update { it.copy(providerRows = emptyList()) }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val rows = Providers.all.map { provider ->
+            val blob = setup.providerAccounts[provider.id]
+            val signedOut = setup.providerSignedOut[provider.id]
+            val routeCount = setup.routes.count { it.kind == ROUTE_KIND_PROVIDER && it.provider == provider.id }
+            val status = when {
+                blob == null && signedOut != null -> "Signed out"
+                blob == null -> ""
+                else -> "Signed in"
+            }
+            VpnProviderRow(
+                id = provider.id,
+                name = provider.name,
+                accountLabel = if (blob != null) "Account saved" else provider.help.substringBefore('.').take(80),
+                status = status,
+                routeCount = routeCount,
+                signedIn = blob != null,
+                unavailableReason = if (blob == null && signedOut != null) "Sign in again" else null,
+            )
+        }
+        _state.update { it.copy(providerRows = rows) }
     }
 
     fun openResetConfirm() {
@@ -597,6 +1299,10 @@ class VpnViewModel(
                         ssPluginOpts = ss?.pluginOpts.orEmpty(),
                         ssError = null,
                     )
+                }
+                ROUTE_KIND_PROVIDER -> {
+                    openEditProviderRoute(routeId)
+                    return@update base
                 }
                 ROUTE_KIND_SOCKS5 -> {
                     val socks = route.socks5
@@ -1346,6 +2052,10 @@ class VpnViewModel(
     fun dismissSocks5() {
         _state.update {
             it.copy(
+                providerRouteDialogVisible = false,
+                providerRouteEditingId = null,
+                providerRouteProvider = null,
+                providerPickerVisible = false,
                 socksDialogVisible = false,
                 socksName = "",
                 socksNameError = null,
@@ -1562,6 +2272,10 @@ class VpnViewModel(
                 weakDialogVisible = false,
                 weakMessage = null,
                 weakKind = null,
+                providerRouteDialogVisible = false,
+                providerRouteEditingId = null,
+                providerRouteProvider = null,
+                providerPickerVisible = false,
                 socksDialogVisible = false,
                 socksName = "",
                 socksNameError = null,
@@ -1977,6 +2691,26 @@ class VpnViewModel(
                         unavailable = runCatching { Manual.checkedSs(ss) }.exceptionOrNull()?.let { safeReason(it) }
                     }
                 }
+                ROUTE_KIND_PROVIDER -> {
+                    val provider = route.provider?.let { Providers.get(it) }
+                    val loc = route.providerLocation
+                    val pin = route.providerPin
+                    val signedIn = route.provider != null && currentSetup?.providerAccounts?.get(route.provider) != null
+                    detail = listOfNotNull(
+                        provider?.let { Providers.short(it.id) },
+                        pin?.name ?: loc?.label,
+                        route.providerProtocol?.takeIf { it.isNotBlank() }?.let { proto ->
+                            provider?.protocols?.firstOrNull { it.key == proto }?.label ?: proto.replace('_', ' ')
+                        },
+                    ).joinToString(" · ")
+                    unavailable = when {
+                        !signedIn -> "Sign in to ${provider?.name ?: "the provider"}."
+                        route.providerUnavailable != null -> route.providerUnavailable
+                        pin != null && currentSetup?.providerCatalogs?.get(route.provider)?.servers?.none { it.host == pin.host && it.name == pin.name } == true ->
+                            "${pin.name} is no longer offered. Pick another server."
+                        else -> null
+                    }
+                }
                 ROUTE_KIND_SOCKS5 -> {
                     val socks = route.socks5
                     if (socks == null) {
@@ -2222,6 +2956,7 @@ class VpnViewModel(
         ROUTE_KIND_OPENVPN -> "OV"
         ROUTE_KIND_SHADOWSOCKS -> "SS"
         ROUTE_KIND_SOCKS5 -> "S5"
+        ROUTE_KIND_PROVIDER -> "VPN"
         ROUTE_KIND_TAILNET, ROUTE_KIND_TAILSCALE_EXIT -> "TS"
         null -> ""
         else -> kind.uppercase(Locale.US)
@@ -2314,6 +3049,14 @@ class VpnViewModel(
             rebuildRoutes()
             rebuildApps()
             rebuildChoiceState()
+            rebuildProviders()
+            val page = _state.value.providerPageId
+            if (page != null) {
+                val setup = storeState.setup
+                _state.update { ui ->
+                    ui.copy(providerOptions = buildProviderOptions(page, setup, ui.providerFacts?.options.orEmpty()))
+                }
+            }
         }
     }
 

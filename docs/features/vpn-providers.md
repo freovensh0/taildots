@@ -1,7 +1,7 @@
 ---
 feature: vpn-providers
 release: v0.4.0
-status: Approved
+status: In progress
 ---
 
 # VPN providers
@@ -268,7 +268,7 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Sign-in and catalog tests with fake HTTP cover every provider's fields,
+- [x] Sign-in and catalog tests with fake HTTP cover every provider's fields,
   successful sign-in and catalog parsing, wrong credentials, 429, network and parse
   failures, challenges (code and captcha), slots-full confirm/cancel, Proton config
   matching and third-party list warning, and no secret or response body in errors or

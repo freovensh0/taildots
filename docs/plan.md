@@ -63,7 +63,7 @@ developed as a public GPL-3.0 repository.
 
 #### v0.4.0 — Android parity
 
-- [vpn-providers](features/vpn-providers.md) (Approved)
+- [vpn-providers](features/vpn-providers.md) (In progress)
 - [config-import](features/config-import.md) (Approved)
 - [website-routes](features/website-routes.md) (Approved)
 - [app-blocking](features/app-blocking.md) (Approved)

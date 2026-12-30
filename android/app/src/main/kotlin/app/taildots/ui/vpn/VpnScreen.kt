@@ -3,6 +3,7 @@ package app.taildots.ui.vpn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,12 @@ import app.taildots.presentation.vpn.VpnExitNodeRow
 import app.taildots.presentation.vpn.VpnProfileRow
 import app.taildots.presentation.vpn.VpnRouteRow
 import app.taildots.presentation.vpn.VpnUiState
+import app.taildots.presentation.vpn.VpnProviderOptionUi
+import app.taildots.presentation.vpn.VpnProviderRow
+import app.taildots.presentation.vpn.VpnProviderChallengeUi
+import app.taildots.presentation.vpn.VpnProviderSlotsUi
+import app.taildots.presentation.vpn.VpnProviderLocationUi
+import app.taildots.presentation.vpn.VpnProviderServerUi
 import app.taildots.vpn.DIRECT
 import app.taildots.vpn.ROUTE_KIND_OPENVPN
 import app.taildots.vpn.ROUTE_KIND_SHADOWSOCKS
@@ -55,6 +62,12 @@ import app.taildots.vpn.ROUTE_KIND_SOCKS5
 import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.ROUTE_KIND_TAILSCALE_EXIT
 import app.taildots.vpn.ROUTE_KIND_WIREGUARD
+import app.taildots.vpn.ROUTE_KIND_PROVIDER
+import app.taildots.vpn.provider.ProviderField
+import app.taildots.vpn.provider.ProviderLocation
+import app.taildots.vpn.provider.ProviderServer
+import app.taildots.vpn.provider.ProviderStore
+import app.taildots.vpn.provider.Providers
 import app.taildots.ui.components.DotMatrixTitle
 import app.taildots.ui.components.EmptyState
 import app.taildots.ui.components.ErrorBanner
@@ -182,6 +195,34 @@ fun VpnScreen(
     onApplyBulkAssignment: (String?) -> Unit = {},
     onRemoveNotInstalledApp: (String) -> Unit = {},
     onResetAppAssignment: (String) -> Unit = {},
+    onOpenProviders: () -> Unit = {},
+    onCloseProviders: () -> Unit = {},
+    onProviderBack: () -> Unit = {},
+    onOpenProviderChooser: () -> Unit = {},
+    onOpenProviderSignIn: (String) -> Unit = {},
+    onProviderInputChange: (String, String) -> Unit = { _, _ -> },
+    onSubmitProviderSignIn: () -> Unit = {},
+    onProviderChallengeChange: (String) -> Unit = {},
+    onSubmitProviderChallenge: () -> Unit = {},
+    onConfirmProviderSlots: () -> Unit = {},
+    onCancelProviderChallenge: () -> Unit = {},
+    onOpenProviderPage: (String) -> Unit = {},
+    onSetProviderOption: (String, String, String) -> Unit = { _, _, _ -> },
+    onConfirmThirdParty: (String) -> Unit = {},
+    onDismissThirdParty: () -> Unit = {},
+    onRefreshProvider: (String) -> Unit = {},
+    onSignOutProvider: (String) -> Unit = {},
+    onOpenAddProviderRoute: (String) -> Unit = {},
+    onDismissProviderRouteDialog: () -> Unit = {},
+    onProviderRouteNameChange: (String) -> Unit = {},
+    onSelectProviderRouteProtocol: (String) -> Unit = {},
+    onSelectProviderRouteProtect: (String) -> Unit = {},
+    onOpenProviderPicker: () -> Unit = {},
+    onProviderPickerQueryChange: (String) -> Unit = {},
+    onSelectProviderCountry: (String, String, String?, String?, String) -> Unit = { _, _, _, _, _ -> },
+    onSelectProviderServer: (String, ProviderServer) -> Unit = { _, _ -> },
+    onChooseProviderAutomatic: (String) -> Unit = {},
+    onSaveProviderRoute: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     var profilesDialogVisible by rememberSaveable { mutableStateOf(false) }
@@ -258,6 +299,58 @@ fun VpnScreen(
                             onApplyBulk = onApplyBulkAssignment,
                         )
                     }
+                }
+            }
+        }
+    }
+    if (state.providerFlowVisible) {
+        Dialog(
+            onDismissRequest = onProviderBack,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("vpn_provider_modal"),
+                color = LocalTaildotsColors.current.canvas,
+                contentColor = LocalTaildotsColors.current.text,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    ProviderFlowContent(
+                        state = state,
+                        onBack = onProviderBack,
+                        onOpenChooser = onOpenProviderChooser,
+                        onOpenSignIn = onOpenProviderSignIn,
+                        onInputChange = onProviderInputChange,
+                        onSubmitSignIn = onSubmitProviderSignIn,
+                        onChallengeChange = onProviderChallengeChange,
+                        onSubmitChallenge = onSubmitProviderChallenge,
+                        onConfirmSlots = onConfirmProviderSlots,
+                        onCancelChallenge = onCancelProviderChallenge,
+                        onOpenPage = onOpenProviderPage,
+                        onSetOption = onSetProviderOption,
+                        onConfirmThirdParty = onConfirmThirdParty,
+                        onDismissThirdParty = onDismissThirdParty,
+                        onRefresh = onRefreshProvider,
+                        onSignOut = onSignOutProvider,
+                        onAddRoute = onOpenAddProviderRoute,
+                        onDismissRouteDialog = onDismissProviderRouteDialog,
+                        onRouteNameChange = onProviderRouteNameChange,
+                        onSelectProtocol = onSelectProviderRouteProtocol,
+                        onSelectProtect = onSelectProviderRouteProtect,
+                        onOpenPicker = onOpenProviderPicker,
+                        onPickerQueryChange = onProviderPickerQueryChange,
+                        onSelectCountry = onSelectProviderCountry,
+                        onSelectServer = onSelectProviderServer,
+                        onChooseAutomatic = onChooseProviderAutomatic,
+                        onSaveRoute = onSaveProviderRoute,
+                    )
                 }
             }
         }
@@ -457,6 +550,7 @@ fun VpnScreen(
                 onOpenAddRoute = onOpenAddRoute,
                 onOpenRouteEditor = onOpenRouteEditor,
                 onRemoveRoute = onRemoveRoute,
+                onOpenProviders = onOpenProviders,
             )
             VpnTab.Apps -> AppsSection(
                 state = state,
@@ -989,9 +1083,27 @@ private fun RoutesSection(
     onOpenAddRoute: () -> Unit,
     onOpenRouteEditor: (String) -> Unit,
     onRemoveRoute: (String) -> Unit,
+    onOpenProviders: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Routes")
+    Spacer(Modifier.height(8.dp))
+    PillButton(
+        text = "Providers & servers",
+        onClick = onOpenProviders,
+        modifier = Modifier.fillMaxWidth(),
+        testTag = "vpn_providers_entry",
+    )
+    if (state.providerRows.any { it.signedIn }) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = state.providerRows.filter { it.signedIn }.joinToString(", ") { "${it.name} (${it.routeCount})" },
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.testTag("vpn_providers_summary"),
+        )
+    }
+    Spacer(Modifier.height(8.dp))
     Spacer(Modifier.height(8.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2841,6 +2953,642 @@ private fun AppChoiceRow(
                 color = colors.signal,
                 modifier = Modifier.testTag("vpn_app_choice_unavailable_${choice.id}"),
             )
+        }
+    }
+}
+
+@Composable
+private fun ProviderFlowContent(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onOpenChooser: () -> Unit,
+    onOpenSignIn: (String) -> Unit,
+    onInputChange: (String, String) -> Unit,
+    onSubmitSignIn: () -> Unit,
+    onChallengeChange: (String) -> Unit,
+    onSubmitChallenge: () -> Unit,
+    onConfirmSlots: () -> Unit,
+    onCancelChallenge: () -> Unit,
+    onOpenPage: (String) -> Unit,
+    onSetOption: (String, String, String) -> Unit,
+    onConfirmThirdParty: (String) -> Unit,
+    onDismissThirdParty: () -> Unit,
+    onRefresh: (String) -> Unit,
+    onSignOut: (String) -> Unit,
+    onAddRoute: (String) -> Unit,
+    onDismissRouteDialog: () -> Unit,
+    onRouteNameChange: (String) -> Unit,
+    onSelectProtocol: (String) -> Unit,
+    onSelectProtect: (String) -> Unit,
+    onOpenPicker: () -> Unit,
+    onPickerQueryChange: (String) -> Unit,
+    onSelectCountry: (String, String, String?, String?, String) -> Unit,
+    onSelectServer: (String, ProviderServer) -> Unit,
+    onChooseAutomatic: (String) -> Unit,
+    onSaveRoute: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val signInId = state.providerSignInId
+    val pageId = state.providerPageId
+    when {
+        signInId != null -> ProviderSignInForm(
+            state = state,
+            providerId = signInId,
+            onBack = onBack,
+            onInputChange = onInputChange,
+            onSubmit = onSubmitSignIn,
+            onChallengeChange = onChallengeChange,
+            onSubmitChallenge = onSubmitChallenge,
+            onConfirmSlots = onConfirmSlots,
+            onCancelChallenge = onCancelChallenge,
+        )
+        pageId != null -> ProviderPageContent(
+            state = state,
+            providerId = pageId,
+            onBack = onBack,
+            onSetOption = onSetOption,
+            onConfirmThirdParty = onConfirmThirdParty,
+            onDismissThirdParty = onDismissThirdParty,
+            onRefresh = onRefresh,
+            onSignOut = onSignOut,
+            onAddRoute = onAddRoute,
+        )
+        state.providersChoosing -> ProviderChooser(
+            state = state,
+            onBack = onBack,
+            onOpenSignIn = onOpenSignIn,
+        )
+        else -> ProviderList(
+            state = state,
+            onBack = onBack,
+            onOpenChooser = onOpenChooser,
+            onOpenPage = onOpenPage,
+            onRefresh = onRefresh,
+            onSignOut = onSignOut,
+        )
+    }
+    if (state.providerRouteDialogVisible) {
+        ProviderRouteDialog(
+            state = state,
+            onDismiss = onDismissRouteDialog,
+            onNameChange = onRouteNameChange,
+            onSelectProtocol = onSelectProtocol,
+            onSelectProtect = onSelectProtect,
+            onOpenPicker = onOpenPicker,
+            onSave = onSaveRoute,
+            onPickerQueryChange = onPickerQueryChange,
+            onSelectCountry = onSelectCountry,
+            onSelectServer = onSelectServer,
+            onChooseAutomatic = onChooseAutomatic,
+        )
+    }
+}
+
+@Composable
+private fun ProviderList(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onOpenChooser: () -> Unit,
+    onOpenPage: (String) -> Unit,
+    onRefresh: (String) -> Unit,
+    onSignOut: (String) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("vpn_providers_list"),
+    ) {
+        item(key = "header") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_providers_back")
+                    DotMatrixTitle(text = "Providers", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = "Add connection",
+                    onClick = onOpenChooser,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_provider_add",
+                )
+                if (state.providerNotice != null) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = state.providerNotice, testTag = "vpn_providers_notice")
+                }
+                if (state.providerError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    ErrorBanner(message = state.providerError, testTag = "vpn_providers_error")
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        val signedIn = state.providerRows.filter { it.signedIn }
+        if (signedIn.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    title = "No providers signed in",
+                    body = "Add a provider connection to pick its servers and add routes.",
+                    testTag = "vpn_providers_empty",
+                )
+            }
+        } else {
+            items(signedIn, key = { it.id }) { row ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vpn_provider_row_${row.id}")
+                        .selectable(selected = false, role = Role.Button, onClick = { onOpenPage(row.id) })
+                        .padding(vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = row.name, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.weight(1f))
+                        Text(text = row.status, style = TaildotsStyles.label, color = colors.muted, modifier = Modifier.testTag("vpn_provider_status_${row.id}"))
+                    }
+                    Text(
+                        text = "${row.routeCount} route${if (row.routeCount == 1) "" else "s"}",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_provider_routes_${row.id}"),
+                    )
+                    if (row.unavailableReason != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(text = row.unavailableReason, style = TaildotsStyles.bodySmall, color = colors.signal)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(text = "Refresh", onClick = { onRefresh(row.id) }, enabled = !state.providerBusy, testTag = "vpn_provider_refresh_${row.id}")
+                        PillButton(text = "Sign out", onClick = { onSignOut(row.id) }, enabled = !state.providerBusy, style = PillStyle.Signal, testTag = "vpn_provider_signout_${row.id}")
+                    }
+                }
+                Hairline()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderChooser(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onOpenSignIn: (String) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_provider_chooser")) {
+        item(key = "header") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_provider_chooser_back")
+                DotMatrixTitle(text = "Add connection", modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        items(Providers.all, key = { it.id }) { provider ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vpn_provider_choice_${provider.id}")
+                    .clickable { onOpenSignIn(provider.id) }
+                    .padding(vertical = 10.dp),
+            ) {
+                Text(text = provider.name, style = TaildotsStyles.body, color = colors.text)
+                Text(
+                    text = Providers.describe(provider.id),
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_provider_choice_desc_${provider.id}"),
+                )
+            }
+            Hairline()
+        }
+    }
+}
+
+@Composable
+private fun ProviderSignInForm(
+    state: VpnUiState,
+    providerId: String,
+    onBack: () -> Unit,
+    onInputChange: (String, String) -> Unit,
+    onSubmit: () -> Unit,
+    onChallengeChange: (String) -> Unit,
+    onSubmitChallenge: () -> Unit,
+    onConfirmSlots: () -> Unit,
+    onCancelChallenge: () -> Unit,
+) {
+    val provider = Providers.get(providerId) ?: return
+    val colors = LocalTaildotsColors.current
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_provider_signin_$providerId")) {
+        item(key = "header") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_provider_signin_back")
+                DotMatrixTitle(text = provider.name, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(text = provider.help, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("vpn_provider_help"))
+            Spacer(Modifier.height(12.dp))
+        }
+        val challenge = state.providerChallenge
+        val slots = state.providerSlots
+        if (challenge != null) {
+            item(key = "challenge") {
+                Column(modifier = Modifier.testTag("vpn_provider_challenge")) {
+                    Text(text = challenge.message, style = TaildotsStyles.body, color = colors.text)
+                    if (challenge.image != null) {
+                        val bitmap = remember(challenge.image) {
+                            runCatching { android.graphics.BitmapFactory.decodeByteArray(challenge.image, 0, challenge.image.size) }.getOrNull()
+                        }
+                        if (bitmap != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.testTag("vpn_provider_challenge_image"),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    QuietTextField(
+                        value = challenge.value,
+                        onValueChange = onChallengeChange,
+                        placeholder = challenge.field.label,
+                        testTag = "vpn_provider_challenge_field",
+                    )
+                    if (state.providerError != null) {
+                        Spacer(Modifier.height(8.dp))
+                        ErrorBanner(message = state.providerError, testTag = "vpn_provider_error")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(text = "Cancel", onClick = onCancelChallenge, testTag = "vpn_provider_challenge_cancel")
+                        PillButton(
+                            text = "Continue",
+                            onClick = onSubmitChallenge,
+                            enabled = !state.providerBusy && challenge.value.isNotBlank(),
+                            style = PillStyle.Active,
+                            testTag = "vpn_provider_challenge_submit",
+                        )
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+        if (slots != null) {
+            item(key = "slots") {
+                Column(modifier = Modifier.testTag("vpn_provider_slots_full")) {
+                    Text(text = slots.message, style = TaildotsStyles.body, color = colors.text)
+                    Spacer(Modifier.height(8.dp))
+                    Text(text = slots.confirmation, style = TaildotsStyles.bodySmall, color = colors.muted)
+                    if (state.providerError != null) {
+                        Spacer(Modifier.height(8.dp))
+                        ErrorBanner(message = state.providerError, testTag = "vpn_provider_error")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(text = "Cancel", onClick = onCancelChallenge, testTag = "vpn_provider_slots_cancel")
+                        PillButton(
+                            text = "Sign out other devices",
+                            onClick = onConfirmSlots,
+                            enabled = !state.providerBusy,
+                            style = PillStyle.Active,
+                            testTag = "vpn_provider_slots_confirm",
+                        )
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+        items(provider.fields, key = { it.key }) { field ->
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Text(text = field.label, style = TaildotsStyles.label, color = colors.muted)
+                Spacer(Modifier.height(4.dp))
+                QuietTextField(
+                    value = state.providerInputs[field.key].orEmpty(),
+                    onValueChange = { onInputChange(field.key, it) },
+                    placeholder = field.hint.ifEmpty { field.label },
+                    visualTransformation = if (field.secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                    testTag = "vpn_provider_field_${field.key}",
+                )
+                if (!field.secret) {
+                    Text(
+                        text = field.hint,
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_provider_hint_${field.key}"),
+                    )
+                }
+            }
+        }
+        item(key = "submit") {
+            Column {
+                if (state.providerError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    ErrorBanner(message = state.providerError, testTag = "vpn_provider_error")
+                }
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = "Sign in",
+                    onClick = onSubmit,
+                    enabled = !state.providerBusy,
+                    style = PillStyle.Active,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_provider_signin_submit",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderPageContent(
+    state: VpnUiState,
+    providerId: String,
+    onBack: () -> Unit,
+    onSetOption: (String, String, String) -> Unit,
+    onConfirmThirdParty: (String) -> Unit,
+    onDismissThirdParty: () -> Unit,
+    onRefresh: (String) -> Unit,
+    onSignOut: (String) -> Unit,
+    onAddRoute: (String) -> Unit,
+) {
+    val provider = Providers.get(providerId) ?: return
+    val colors = LocalTaildotsColors.current
+    val facts = state.providerFacts
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_provider_page_$providerId")) {
+        item(key = "header") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_provider_page_back")
+                    DotMatrixTitle(text = provider.name, modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                if (state.providerFactsLoading) {
+                    LoadingState(label = "Loading provider details", testTag = "vpn_provider_facts_loading")
+                } else if (facts != null) {
+                    if (facts.plan != null) {
+                        Text(text = facts.plan, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.testTag("vpn_provider_plan"))
+                    }
+                    if (facts.device != null) {
+                        Text(text = facts.device, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("vpn_provider_device"))
+                    }
+                    if (facts.limitLine != null) {
+                        Text(text = facts.limitLine, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("vpn_provider_limit"))
+                    }
+                    if (facts.configFacts != null) {
+                        Text(text = facts.configFacts, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("vpn_provider_config_facts"))
+                    }
+                    if (facts.keySetup) {
+                        InfoBanner(message = "Finishing key setup. New keys can take a little while to work.", testTag = "vpn_provider_key_setup")
+                    }
+                    if (facts.quantumSafe != null) {
+                        Text(
+                            text = if (facts.quantumSafe == true) "Quantum-safe key: on" else "Quantum-safe key: off",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("vpn_provider_quantum"),
+                        )
+                    }
+                }
+                if (state.providerError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    ErrorBanner(message = state.providerError, testTag = "vpn_provider_page_error")
+                }
+                if (state.providerNotice != null) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = state.providerNotice, testTag = "vpn_provider_page_notice")
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(text = "Refresh", onClick = { onRefresh(providerId) }, enabled = !state.providerBusy, testTag = "vpn_provider_page_refresh")
+                    PillButton(text = "Add route", onClick = { onAddRoute(providerId) }, enabled = !state.providerBusy, style = PillStyle.Active, testTag = "vpn_provider_page_add_route")
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        if (provider.protection == null) {
+            item(key = "blocking_note") {
+                Text(
+                    text = provider.blockingNote,
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_provider_blocking_note"),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        items(state.providerOptions.filter { !it.advanced }, key = { "opt_${it.key}" }) { option ->
+            ProviderOptionRow(option, enabled = !state.providerBusy, onSelect = { value -> onSetOption(providerId, option.key, value) })
+        }
+        item(key = "advanced_label") {
+            Spacer(Modifier.height(8.dp))
+            SectionLabel("Advanced")
+            Spacer(Modifier.height(8.dp))
+        }
+        items(state.providerOptions.filter { it.advanced }, key = { "adv_${it.key}" }) { option ->
+            ProviderOptionRow(option, enabled = !state.providerBusy, onSelect = { value -> onSetOption(providerId, option.key, value) })
+        }
+        item(key = "signout") {
+            Column {
+                if (state.providerThirdPartyWarning) {
+                    InfoBanner(
+                        message = "The third-party Proton server list uses a public community list not run by Proton. Turn it on only if you accept that.",
+                        testTag = "vpn_provider_third_party_warning",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(text = "Cancel", onClick = onDismissThirdParty, testTag = "vpn_provider_third_party_cancel")
+                        PillButton(text = "Turn on", onClick = { onConfirmThirdParty(providerId) }, style = PillStyle.Active, testTag = "vpn_provider_third_party_confirm")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = "Sign out",
+                    onClick = { onSignOut(providerId) },
+                    enabled = !state.providerBusy,
+                    style = PillStyle.Signal,
+                    testTag = "vpn_provider_page_signout",
+                )
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderOptionRow(
+    option: VpnProviderOptionUi,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("vpn_provider_option_${option.key}")) {
+        Text(text = option.label, style = TaildotsStyles.body, color = colors.text)
+        Text(text = option.sub, style = TaildotsStyles.bodySmall, color = colors.muted)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            option.choices.forEach { choice ->
+                PillButton(
+                    text = choice.label,
+                    onClick = { onSelect(choice.value) },
+                    enabled = enabled && choice.value != option.selected,
+                    style = if (choice.value == option.selected) PillStyle.Active else PillStyle.Idle,
+                    testTag = "vpn_provider_option_${option.key}_${choice.value}",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderRouteDialog(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onNameChange: (String) -> Unit,
+    onSelectProtocol: (String) -> Unit,
+    onSelectProtect: (String) -> Unit,
+    onOpenPicker: () -> Unit,
+    onSave: () -> Unit,
+    onPickerQueryChange: (String) -> Unit,
+    onSelectCountry: (String, String, String?, String?, String) -> Unit,
+    onSelectServer: (String, ProviderServer) -> Unit,
+    onChooseAutomatic: (String) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val providerId = state.providerRouteProvider.orEmpty()
+    QuietDialog(
+        title = if (state.providerRouteEditingId != null) "Edit provider route" else "Add provider route",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_provider_route_dialog"),
+        actions = {
+            PillButton(text = "Cancel", onClick = onDismiss, testTag = "vpn_provider_route_cancel")
+            PillButton(text = "Save", onClick = onSave, enabled = !state.providerBusy, style = PillStyle.Active, testTag = "vpn_provider_route_save")
+        },
+    ) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().testTag("vpn_provider_route_dialog_body")) {
+            item(key = "name") {
+                QuietTextField(
+                    value = state.providerRouteName,
+                    onValueChange = onNameChange,
+                    placeholder = "Route name",
+                    error = state.providerRouteNameError,
+                    testTag = "vpn_provider_route_name",
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            item(key = "location") {
+                Text(text = "Server", style = TaildotsStyles.label, color = colors.muted)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = state.providerRoutePin?.name ?: state.providerRouteLocation?.label ?: "Automatic",
+                    style = TaildotsStyles.body,
+                    color = colors.text,
+                    modifier = Modifier.testTag("vpn_provider_route_location"),
+                )
+                Spacer(Modifier.height(6.dp))
+                PillButton(text = "Choose server", onClick = onOpenPicker, modifier = Modifier.fillMaxWidth(), testTag = "vpn_provider_route_pick_server")
+                Spacer(Modifier.height(10.dp))
+            }
+            if (state.providerRouteChoices.size > 1) {
+                item(key = "protocol") {
+                    Text(text = "Protocol", style = TaildotsStyles.label, color = colors.muted)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.providerRouteChoices.forEach { choice ->
+                            val selected = (state.providerRouteProtocol ?: (if (choice.value.isEmpty()) null else choice.value)) ==
+                                (if (choice.value.isEmpty()) null else choice.value)
+                            PillButton(
+                                text = choice.label,
+                                onClick = { onSelectProtocol(choice.value) },
+                                style = if (selected) PillStyle.Active else PillStyle.Idle,
+                                testTag = "vpn_provider_route_protocol_${choice.value.ifEmpty { "default" }}",
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+            if (state.providerRouteProtectChoices.isNotEmpty()) {
+                item(key = "protect") {
+                    Text(text = "Blocking", style = TaildotsStyles.label, color = colors.muted)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.providerRouteProtectChoices.forEach { choice ->
+                            val value = when (choice.value) { "on" -> true; "off" -> false; else -> null }
+                            PillButton(
+                                text = choice.label,
+                                onClick = { onSelectProtect(choice.value) },
+                                style = if (state.providerRouteProtect == value) PillStyle.Active else PillStyle.Idle,
+                                testTag = "vpn_provider_route_protect_${choice.value.ifEmpty { "default" }}",
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+            if (state.providerRouteError != null) {
+                item(key = "error") {
+                    ErrorBanner(message = state.providerRouteError, testTag = "vpn_provider_route_error")
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            if (state.providerPickerVisible) {
+                item(key = "picker_automatic") {
+                    PillButton(
+                        text = "Automatic (best server)",
+                        onClick = { onChooseAutomatic(providerId) },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "vpn_provider_picker_automatic",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    QuietTextField(
+                        value = state.providerPickerQuery,
+                        onValueChange = onPickerQueryChange,
+                        placeholder = "Search countries and cities",
+                        testTag = "vpn_provider_picker_search",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.providerPickerLoading) {
+                    item(key = "picker_loading") {
+                        LoadingState(label = "Loading servers", testTag = "vpn_provider_picker_loading")
+                    }
+                } else if (state.providerPickerError != null) {
+                    item(key = "picker_error") {
+                        ErrorBanner(message = state.providerPickerError, testTag = "vpn_provider_picker_error")
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                val query = state.providerPickerQuery.trim()
+                val matches = state.providerPickerLocations.filter {
+                    query.isEmpty() || it.label.contains(query, ignoreCase = true) || it.country.contains(query, ignoreCase = true) || (it.city?.contains(query, ignoreCase = true) == true)
+                }
+                if (matches.isEmpty()) {
+                    item(key = "picker_empty") {
+                        EmptyState(title = "No locations match", body = "Try another search or refresh the provider list.", testTag = "vpn_provider_picker_empty")
+                    }
+                } else {
+                    items(matches, key = { "${it.country}|${it.cityKey}|${it.city}" }) { loc ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            PillButton(
+                                text = "${loc.label} (${loc.serverCount})",
+                                onClick = { onSelectCountry(providerId, loc.country, loc.city, loc.cityKey ?: loc.region, loc.countryCode) },
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "vpn_provider_picker_location_${loc.label}",
+                            )
+                            if (state.providerPickerCountry == loc.country && state.providerPickerServers.isNotEmpty()) {
+                                state.providerPickerServers.forEach { server ->
+                                    val pin = ProviderServer(server.name, server.host, "", "", server.load, server.city, server.country)
+                                    PillButton(
+                                        text = server.name + if (server.load >= 0 && Providers.get(providerId)?.hasLoad == true) " · ${server.load}%" else "",
+                                        onClick = { onSelectServer(providerId, pin) },
+                                        style = if (server.selected) PillStyle.Active else PillStyle.Idle,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "vpn_provider_picker_server_${server.name}",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

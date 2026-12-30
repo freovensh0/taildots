@@ -56,6 +56,10 @@ signed-in embedded node without a second login, plus **WireGuard** (single-peer 
 **Shadowsocks** (`ss://` link or manual server details with optional `obfs-local` or
 `v2ray-plugin`), and **Phone SOCKS5 proxy** (an installed loopback proxy app kept outside
 the VPN with a per-run authenticated local bridge).
+The VPN page also has **Providers & servers** for NordVPN, Mullvad, PIA, IVPN, AirVPN,
+ExpressVPN, Surfshark, Windscribe and Proton VPN config accounts, with cached country and
+city lists, server pinning, provider options and provider routes in the shared route
+catalog.
 The VPN page **Apps** section summarizes assignments and opens an in-flow app selector with
 icons, names, search, system-app toggle, bulk selection and per-app choices (**Follow
 default**, **Direct** or any route). Signing identities are pinned locally and stale or
