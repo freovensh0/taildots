@@ -66,6 +66,7 @@ from photos and gallery images, cached subscription refreshes and insecure-TLS r
 The VPN page **Websites** tab routes or blocks domains with wildcard and subdomain rules,
 bulk hosts-list import with preview and Undo, and public-suffix warnings.
 The VPN page route rows also offer **Via** proxy chains through another catalog route.
+Home-screen VPN status widgets, Quick Settings tiles and dynamic profile shortcuts mirror the VPN state.
 Settings also backs up and restores the VPN setup with passphrase-encrypted `.taildots` files.
 The VPN page Profiles dialog also offers **Switch by itself** network profile rules.
 The VPN page **Protection** screen selects a global DNS filter with route and Direct scopes and manages strict **Local names** DNS suffix rules.

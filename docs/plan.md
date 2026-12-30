@@ -72,7 +72,7 @@ developed as a public GPL-3.0 repository.
 - [proxy-chains](features/proxy-chains.md) (In progress)
 - [network-profiles](features/network-profiles.md) (In progress)
 - [backup-restore](features/backup-restore.md) (In progress)
-- [widgets-tiles](features/widgets-tiles.md) (Approved)
+- [widgets-tiles](features/widgets-tiles.md) (In progress)
 - [stats-speed](features/stats-speed.md) (Approved)
 
 Feature docs for later releases are written when each release's plan is opened.
