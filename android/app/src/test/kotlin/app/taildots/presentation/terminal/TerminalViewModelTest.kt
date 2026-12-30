@@ -30,7 +30,7 @@ class TerminalViewModelTest {
         nodeId = "peer-1",
         name = "laptop",
         kind = "exec",
-        cwd = "/home/deploy",
+        cwd = "/home/alice",
         argv = listOf("ls", "-la"),
         expiresAt = 1_700_000_000_000L,
     )

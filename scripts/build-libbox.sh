@@ -54,7 +54,11 @@ if (cd "$WORK/sing-box" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 go list -tags
   exit 1
 fi
 
-ANDROID_HOME=${ANDROID_HOME:-/home/deploy/opt/android-sdk}
+ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-${HOME:-}/opt/android-sdk}}
+if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME" ]; then
+  echo "error: Android SDK not found; set ANDROID_HOME" >&2
+  exit 1
+fi
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
   if [ -d "$ANDROID_HOME/ndk" ]; then
     latest=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n 1)
@@ -67,8 +71,8 @@ fi
 }
 export ANDROID_HOME ANDROID_NDK_HOME
 
-if [ -z "${JAVA_HOME:-}" ] && [ -x /home/deploy/opt/jdk21/bin/java ]; then
-  JAVA_HOME=/home/deploy/opt/jdk21
+if [ -z "${JAVA_HOME:-}" ] && [ -n "${HOME:-}" ] && [ -x "$HOME/opt/jdk21/bin/java" ]; then
+  JAVA_HOME="$HOME/opt/jdk21"
   export JAVA_HOME
 fi
 if [ -n "${JAVA_HOME:-}" ]; then

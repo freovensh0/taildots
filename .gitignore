@@ -18,7 +18,14 @@ android/app/libs/*
 
 # Local env and secrets
 .env
+.env.*
 .secrets/
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+android/key.properties
 
 # OS and editor
 .DS_Store

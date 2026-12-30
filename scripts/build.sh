@@ -14,8 +14,8 @@ if [ ! -f android/app/libs/libbox.aar ] ||
 fi
 
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
-  if [ -x /home/deploy/opt/jdk21/bin/java ]; then
-    JAVA_HOME=/home/deploy/opt/jdk21
+  if [ -n "${HOME:-}" ] && [ -x "$HOME/opt/jdk21/bin/java" ]; then
+    JAVA_HOME="$HOME/opt/jdk21"
     export JAVA_HOME
   fi
 fi
@@ -23,8 +23,8 @@ if [ -n "${JAVA_HOME:-}" ]; then
   PATH="$JAVA_HOME/bin:$PATH"
   export PATH
 fi
-if [ -z "${ANDROID_HOME:-}" ] && [ -d /home/deploy/opt/android-sdk ]; then
-  ANDROID_HOME=/home/deploy/opt/android-sdk
+if [ -z "${ANDROID_HOME:-}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/opt/android-sdk" ]; then
+  ANDROID_HOME="$HOME/opt/android-sdk"
   export ANDROID_HOME
 fi
 
