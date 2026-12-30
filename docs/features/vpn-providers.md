@@ -268,7 +268,7 @@ Out of scope:
 
 ## Done criteria
 
-- [x] Sign-in and catalog tests with fake HTTP cover every provider's fields,
+- [ ] Sign-in and catalog tests with fake HTTP cover every provider's fields,
   successful sign-in and catalog parsing, wrong credentials, 429, network and parse
   failures, challenges (code and captcha), slots-full confirm/cancel, Proton config
   matching and third-party list warning, and no secret or response body in errors or
