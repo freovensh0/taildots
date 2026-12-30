@@ -14,6 +14,10 @@ import app.taildots.vpn.provider.ProviderStore
 import app.taildots.vpn.provider.Providers
 import app.taildots.vpn.provider.THIRD_PARTY_OPT
 import app.taildots.vpn.provider.Proton
+import app.taildots.vpn.config.ConfigImport
+import app.taildots.vpn.config.ImportedConfig
+import app.taildots.vpn.config.SubscriptionSource
+import app.taildots.vpn.config.Subscriptions
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
@@ -102,6 +106,10 @@ private data class PendingSlots(
 )
 
 private const val APP_RELOAD_WAIT_MS = 5_000L
+private const val INSECURE_TLS_MESSAGE = "This config turns off certificate checks, so someone between you and the server may be able to read or change your traffic. Import it anyway only if you trust the server and the network."
+
+suspend fun VpnController.importConfigRoute(rawName: String, link: String, importAnyway: Boolean = false): VpnRouteResult =
+    addConfigRoute(rawName, link, importAnyway = importAnyway)
 private const val APP_RELOAD_POLL_MS = 5L
 
 class VpnController(
@@ -850,6 +858,221 @@ class VpnController(
     private fun unreadableProviderResult(): VpnProviderResult.Unreadable {
         val state = store.state.value as? VpnStoreState.Unreadable
         return VpnProviderResult.Unreadable(state?.message ?: VPN_UNREADABLE_MESSAGE)
+    }
+
+    suspend fun validateConfigLink(rawName: String, link: String): String? = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock null
+        val validation = VpnRoutes.validateName(rawName, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock validation.message
+        return@withLock try {
+            val cfg = ConfigImport.parseLink(link)
+            ConfigImport.outbound("check", cfg)
+            null
+        } catch (error: IllegalArgumentException) {
+            safeMessage(error)
+        } catch (error: VpnCompileException) {
+            safeMessage(error)
+        }
+    }
+
+    suspend fun previewConfigLink(link: String): ImportedConfig? = mutex.withLock {
+        runCatching {
+            val cfg = ConfigImport.parseLink(link)
+            ConfigImport.outbound("check", cfg)
+            cfg
+        }.getOrNull()
+    }
+
+    suspend fun insecureTlsWarning(link: String): String? = mutex.withLock {
+        val cfg = runCatching { ConfigImport.parseLink(link) }.getOrNull() ?: return@withLock null
+        if (cfg.insecure) INSECURE_TLS_MESSAGE else null
+    }
+
+    suspend fun addConfigRoute(
+        rawName: String,
+        link: String,
+        subscriptionId: String? = null,
+        importAnyway: Boolean = false,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val cfg = try {
+            ConfigImport.parseLink(link)
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        try {
+            ConfigImport.outbound("check", cfg)
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        if (cfg.insecure && !importAnyway) return@withLock VpnRouteResult.NeedsConfirmation(INSECURE_TLS_MESSAGE)
+        val existing = setup.routes.firstOrNull { it.kind == ROUTE_KIND_CONFIG && it.config?.fingerprint == cfg.fingerprint }
+        if (existing != null) {
+            val next = VpnRoutes.update(setup, existing.copy(name = existing.name, config = cfg, configUnavailable = null))
+            return@withLock writeRouteChange(next, reload = true)
+        }
+        val validation = VpnRoutes.validateName(rawName.ifBlank { ConfigImport.sanitizeName(cfg.remark, cfg.protocol, cfg.server) }, setup)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        val next = VpnRoutes.addConfig(setup, name, idGenerator(), cfg, subscriptionId)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun replaceConfigRoute(
+        routeId: String,
+        link: String,
+        importAnyway: Boolean = false,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val route = setup.route(routeId)?.takeIf { it.kind == ROUTE_KIND_CONFIG }
+            ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        val cfg = try {
+            ConfigImport.parseLink(link).also { ConfigImport.outbound("check", it) }
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        if (cfg.insecure && !importAnyway) return@withLock VpnRouteResult.NeedsConfirmation(INSECURE_TLS_MESSAGE)
+        val next = VpnRoutes.update(
+            setup,
+            route.copy(config = cfg, configUnavailable = null, providerUnavailable = null),
+        )
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun renameConfigRoute(routeId: String, rawName: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val route = setup.route(routeId)?.takeIf { it.kind == ROUTE_KIND_CONFIG }
+            ?: return@withLock VpnRouteResult.Invalid("Route not found.")
+        val validation = VpnRoutes.validateName(rawName, setup, exceptRouteId = routeId)
+        if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
+        val name = (validation as VpnNameResult.Valid).name
+        writeRouteChange(VpnRoutes.update(setup, route.copy(name = name)), reload = true)
+    }
+
+    suspend fun addSubscription(rawName: String, url: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val safeUrl = try {
+            app.taildots.vpn.config.Subscriptions.validateUrl(url)
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        val name = rawName.trim().ifEmpty { "Subscription" }.take(64)
+        val existing = setup.subscriptions.firstOrNull { it.url == safeUrl }
+        val source = try {
+            app.taildots.vpn.config.Subscriptions.fetch(safeUrl, http = providerHttp, id = existing?.id ?: idGenerator(), name = name)
+        } catch (error: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        val next = if (existing != null) {
+            setup.copy(subscriptions = setup.subscriptions.map { if (it.id == existing.id) app.taildots.vpn.config.Subscriptions.withFetched(existing, source) else it })
+        } else {
+            setup.copy(subscriptions = setup.subscriptions + source.copy(name = name))
+        }
+        val result = store.update { next }
+        when (result) {
+            is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
+            is VpnStoreResult.Success -> {
+                dispatchReloadLocked()
+                VpnRouteResult.Success
+            }
+        }
+    }
+
+    suspend fun refreshSubscription(subscriptionId: String, confirmInsecure: Boolean = false): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val source = setup.subscriptions.firstOrNull { it.id == subscriptionId }
+            ?: return@withLock VpnRouteResult.Invalid("Subscription not found.")
+        val fetched = try {
+            app.taildots.vpn.config.Subscriptions.fetch(
+                source.url, source.etag to source.lastModified, providerHttp,
+                id = source.id, name = source.name,
+            )
+        } catch (error: IllegalArgumentException) {
+            val failed = source.copy(lastError = safeMessage(error))
+            store.update { current -> current.copy(subscriptions = current.subscriptions.map { if (it.id == source.id) failed else it }) }
+            return@withLock VpnRouteResult.Invalid(safeMessage(error))
+        }
+        var updated = app.taildots.vpn.config.Subscriptions.withFetched(source, fetched)
+        if (updated.pendingInsecure && !confirmInsecure) {
+            store.update { current -> current.copy(subscriptions = current.subscriptions.map { if (it.id == source.id) updated else it }) }
+            return@withLock VpnRouteResult.NeedsConfirmation(INSECURE_TLS_MESSAGE)
+        }
+        if (updated.pendingInsecure && confirmInsecure) {
+            val accepted = updated.copy(entries = updated.pending, pending = emptyList(), pendingInsecure = false)
+            updated = accepted
+        }
+        val currentByFingerprint = updated.entries.associateBy { it.fingerprint }
+        val removed = source.entries.filter { it.fingerprint !in currentByFingerprint }
+        val routes = setup.routes.map { route ->
+            if (route.kind != ROUTE_KIND_CONFIG || route.subscriptionId != source.id) route
+            else {
+                val match = currentByFingerprint[route.config?.fingerprint]
+                when {
+                    match == null -> route.copy(configUnavailable = "No longer in this subscription.")
+                    match.config.insecure && route.config?.insecure != true && !confirmInsecure ->
+                        route.copy(configUnavailable = "Config update needs insecure-TLS confirmation.")
+                    else -> route.copy(config = match.config, configUnavailable = null)
+                }
+            }
+        }
+        val next = setup.copy(
+            subscriptions = setup.subscriptions.map { if (it.id == source.id) updated else it },
+            routes = routes,
+        )
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun removeSubscription(subscriptionId: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val source = setup.subscriptions.firstOrNull { it.id == subscriptionId }
+            ?: return@withLock VpnRouteResult.Invalid("Subscription not found.")
+        val routeIds = setup.routes.filter { it.subscriptionId == subscriptionId }.map { it.id }.toSet()
+        val refs = routeIds.flatMap { VpnRoutes.referencingProfiles(setup, it) + "route:${setup.route(it)?.name ?: it}" }
+            .filter { it.startsWith("Default") || it.contains("route:") }
+        val profileRefs = routeIds.flatMap { VpnRoutes.referencingProfiles(setup, it) }
+        if (profileRefs.isNotEmpty()) {
+            return@withLock VpnRouteResult.Invalid(
+                "These routes are still used: ${profileRefs.distinct().joinToString(", ")}. Change those profiles first.",
+            )
+        }
+        val next = setup.copy(
+            subscriptions = setup.subscriptions.filterNot { it.id == subscriptionId },
+            routes = setup.routes.filterNot { it.subscriptionId == subscriptionId },
+        )
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun addSubscriptionEntries(
+        subscriptionId: String,
+        fingerprints: Set<String>,
+        importInsecureAnyway: Boolean = false,
+    ): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val source = setup.subscriptions.firstOrNull { it.id == subscriptionId }
+            ?: return@withLock VpnRouteResult.Invalid("Subscription not found.")
+        if (fingerprints.isEmpty()) return@withLock VpnRouteResult.Invalid("Select at least one server.")
+        val selected = source.entries.filter { it.fingerprint in fingerprints }
+        val pendingSelected = source.pending.filter { it.fingerprint in fingerprints }
+        val chosen = (selected + pendingSelected).distinctBy { it.fingerprint }
+        if (chosen.any { it.config.insecure } && !importInsecureAnyway) {
+            return@withLock VpnRouteResult.NeedsConfirmation(INSECURE_TLS_MESSAGE)
+        }
+        if (chosen.isEmpty()) return@withLock VpnRouteResult.Invalid("Select at least one server.")
+        var next = setup
+        for (entry in chosen) {
+            if (next.routes.any { it.kind == ROUTE_KIND_CONFIG && it.config?.fingerprint == entry.fingerprint }) continue
+            val baseName = ConfigImport.sanitizeName(entry.label, entry.config.protocol, entry.config.server)
+            var candidate = VpnRoutes.truncateName(baseName, 24).ifBlank { VpnRoutes.truncateName("${entry.config.protocol} · ${entry.config.server}", 24) }
+            var suffix = 2
+            while (next.routes.any { it.name.equals(candidate, true) }) {
+                val tail = " $suffix"
+                candidate = VpnRoutes.truncateName(baseName, 24 - tail.length) + tail
+                suffix++
+            }
+            next = VpnRoutes.addConfig(next, candidate, idGenerator(), entry.config, subscriptionId)
+        }
+        writeRouteChange(next, reload = true)
     }
 
     private fun safeMessage(error: Throwable): String {

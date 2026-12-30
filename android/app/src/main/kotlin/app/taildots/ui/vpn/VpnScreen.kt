@@ -55,6 +55,10 @@ import app.taildots.presentation.vpn.VpnProviderChallengeUi
 import app.taildots.presentation.vpn.VpnProviderSlotsUi
 import app.taildots.presentation.vpn.VpnProviderLocationUi
 import app.taildots.presentation.vpn.VpnProviderServerUi
+import app.taildots.presentation.vpn.VpnSubscriptionRow
+import app.taildots.presentation.vpn.VpnSubscriptionEntryRow
+import app.taildots.vpn.config.QrResult
+import app.taildots.vpn.config.QrDecode
 import app.taildots.vpn.DIRECT
 import app.taildots.vpn.ROUTE_KIND_OPENVPN
 import app.taildots.vpn.ROUTE_KIND_SHADOWSOCKS
@@ -223,6 +227,32 @@ fun VpnScreen(
     onSelectProviderServer: (String, ProviderServer) -> Unit = { _, _ -> },
     onChooseProviderAutomatic: (String) -> Unit = {},
     onSaveProviderRoute: () -> Unit = {},
+    onOpenConfigDialog: () -> Unit = {},
+    onCloseConfigDialog: () -> Unit = {},
+    onConfigLinkChange: (String) -> Unit = {},
+    onConfigNameChange: (String) -> Unit = {},
+    onSubmitConfigRoute: () -> Unit = {},
+    onConfirmInsecureConfig: () -> Unit = {},
+    onConfigQrResult: (QrResult) -> Unit = {},
+    onOpenConfigEditor: (String) -> Unit = {},
+    onCloseConfigEditor: () -> Unit = {},
+    onConfigEditNameChange: (String) -> Unit = {},
+    onSaveConfigRename: () -> Unit = {},
+    onOpenConfigReplace: (String) -> Unit = {},
+    onOpenSubscriptions: () -> Unit = {},
+    onCloseSubscriptions: () -> Unit = {},
+    onSubscriptionsBack: () -> Unit = {},
+    onOpenSubscriptionAdd: () -> Unit = {},
+    onSubscriptionNameChange: (String) -> Unit = {},
+    onSubscriptionUrlChange: (String) -> Unit = {},
+    onSubmitSubscription: () -> Unit = {},
+    onOpenSubscriptionPage: (String) -> Unit = {},
+    onRefreshSubscription: (String) -> Unit = {},
+    onConfirmSubscriptionInsecure: (String) -> Unit = {},
+    onRemoveSubscription: (String) -> Unit = {},
+    onToggleSubscriptionEntry: (String) -> Unit = {},
+    onAddSelectedSubscriptionEntries: () -> Unit = {},
+    onConfirmAddSelectedInsecure: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     var profilesDialogVisible by rememberSaveable { mutableStateOf(false) }
@@ -353,6 +383,104 @@ fun VpnScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (state.configDialogVisible) {
+        ConfigLinkDialog(
+            state = state,
+            onDismiss = onCloseConfigDialog,
+            onLinkChange = onConfigLinkChange,
+            onNameChange = onConfigNameChange,
+            onSubmit = onSubmitConfigRoute,
+            onConfirmInsecure = onConfirmInsecureConfig,
+            onQrResult = onConfigQrResult,
+        )
+    }
+    if (state.configEditDialogId != null) {
+        QuietDialog(
+            title = "Edit config route",
+            onDismiss = onCloseConfigEditor,
+            modifier = Modifier.testTag("vpn_config_edit_dialog"),
+            actions = {
+                PillButton(text = "Cancel", onClick = onCloseConfigEditor, testTag = "vpn_config_edit_cancel")
+                PillButton(text = "Save", onClick = onSaveConfigRename, style = PillStyle.Active, testTag = "vpn_config_edit_save")
+            },
+        ) {
+            QuietTextField(
+                value = state.configEditName,
+                onValueChange = onConfigEditNameChange,
+                placeholder = "Route name",
+                error = state.configEditError,
+                testTag = "vpn_config_edit_name",
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(
+                    text = "Replace config",
+                    onClick = { onOpenConfigReplace(state.configEditDialogId.orEmpty()) },
+                    testTag = "vpn_config_edit_replace",
+                )
+                PillButton(
+                    text = "Remove",
+                    onClick = { onRemoveRoute(state.configEditDialogId.orEmpty()); onCloseConfigEditor() },
+                    style = PillStyle.Signal,
+                    testTag = "vpn_config_edit_remove",
+                )
+            }
+        }
+    }
+    if (state.subscriptionsVisible || state.subscriptionAddVisible || state.subscriptionPageId != null) {
+        Dialog(
+            onDismissRequest = onSubscriptionsBack,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize().testTag("vpn_subscriptions_modal"),
+                color = LocalTaildotsColors.current.canvas,
+                contentColor = LocalTaildotsColors.current.text,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    SubscriptionFlow(
+                        state = state,
+                        onBack = onSubscriptionsBack,
+                        onOpenAdd = onOpenSubscriptionAdd,
+                        onNameChange = onSubscriptionNameChange,
+                        onUrlChange = onSubscriptionUrlChange,
+                        onSubmit = onSubmitSubscription,
+                        onOpenPage = onOpenSubscriptionPage,
+                        onRefresh = onRefreshSubscription,
+                        onConfirmInsecure = onConfirmSubscriptionInsecure,
+                        onRemove = onRemoveSubscription,
+                        onToggleEntry = onToggleSubscriptionEntry,
+                        onAddSelected = onAddSelectedSubscriptionEntries,
+                        onConfirmAddSelected = onConfirmAddSelectedInsecure,
+                    )
+                }
+            }
+        }
+    }
+    if (state.configInsecurePending) {
+        QuietDialog(
+            title = "Import insecure config?",
+            onDismiss = onCloseConfigDialog,
+            modifier = Modifier.testTag("vpn_config_insecure_dialog"),
+            actions = {
+                PillButton(text = "Cancel", onClick = onCloseConfigDialog, testTag = "vpn_config_insecure_cancel")
+                PillButton(text = "Import anyway", onClick = onConfirmInsecureConfig, style = PillStyle.Signal, testTag = "vpn_config_insecure_confirm")
+            },
+        ) {
+            Text(
+                text = state.configInsecureWarning ?: "This config turns off certificate checks.",
+                style = TaildotsStyles.bodySmall,
+                color = LocalTaildotsColors.current.muted,
+            )
         }
     }
     Column(
@@ -682,7 +810,7 @@ fun VpnScreen(
         }
     }
 
-    if (state.routeChooserVisible) {
+    if (state.routeChooserVisible && !state.providerFlowVisible) {
         RouteChooserDialog(
             signedIn = state.tailscaleSignedIn,
             statusUnavailable = state.tailscaleError != null,
@@ -693,6 +821,8 @@ fun VpnScreen(
             onChooseOpenVpn = onChooseOpenVpn,
             onChooseShadowsocks = onChooseShadowsocks,
             onChooseSocks5 = onChooseSocks5,
+            onChooseConfig = onOpenConfigDialog,
+            onChooseSubscription = { onCloseSubscriptions(); onOpenSubscriptions(); onOpenSubscriptionAdd() },
         )
     }
 
@@ -1084,6 +1214,7 @@ private fun RoutesSection(
     onOpenRouteEditor: (String) -> Unit,
     onRemoveRoute: (String) -> Unit,
     onOpenProviders: () -> Unit = {},
+    onOpenSubscriptions: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Routes")
@@ -1093,6 +1224,13 @@ private fun RoutesSection(
         onClick = onOpenProviders,
         modifier = Modifier.fillMaxWidth(),
         testTag = "vpn_providers_entry",
+    )
+    Spacer(Modifier.height(6.dp))
+    PillButton(
+        text = "Subscriptions" + if (state.subscriptionRows.isNotEmpty()) " (${state.subscriptionRows.size})" else "",
+        onClick = onOpenSubscriptions,
+        modifier = Modifier.fillMaxWidth(),
+        testTag = "vpn_subscriptions_entry",
     )
     if (state.providerRows.any { it.signedIn }) {
         Spacer(Modifier.height(6.dp))
@@ -1255,6 +1393,8 @@ private fun RouteChooserDialog(
     onChooseOpenVpn: () -> Unit = {},
     onChooseShadowsocks: () -> Unit = {},
     onChooseSocks5: () -> Unit = {},
+    onChooseConfig: () -> Unit = {},
+    onChooseSubscription: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     QuietDialog(
@@ -1282,22 +1422,23 @@ private fun RouteChooserDialog(
             )
             Spacer(Modifier.height(12.dp))
         }
-        PillButton(
-            text = "Tailnet",
-            onClick = onChooseTailnet,
-            enabled = signedIn,
-            modifier = Modifier.fillMaxWidth(),
-            testTag = "vpn_route_type_tailnet",
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = "Tailnet",
+                onClick = onChooseTailnet,
+                enabled = signedIn,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_tailnet",
+            )
+            PillButton(
+                text = "Exit node",
+                onClick = onChooseExit,
+                enabled = signedIn,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_exit",
+            )
+        }
         Spacer(Modifier.height(8.dp))
-        PillButton(
-            text = "Tailscale exit node",
-            onClick = onChooseExit,
-            enabled = signedIn,
-            modifier = Modifier.fillMaxWidth(),
-            testTag = "vpn_route_type_exit",
-        )
-        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(
                 text = "WireGuard",
@@ -1325,6 +1466,21 @@ private fun RouteChooserDialog(
                 onClick = onChooseSocks5,
                 modifier = Modifier.weight(1f),
                 testTag = "vpn_route_type_socks5",
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                text = "Config link / QR",
+                onClick = onChooseConfig,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_config",
+            )
+            PillButton(
+                text = "Subscription URL",
+                onClick = onChooseSubscription,
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_route_type_subscription",
             )
         }
     }
@@ -3592,3 +3748,354 @@ private fun ProviderRouteDialog(
         }
     }
 }
+
+@Composable
+private fun ConfigLinkDialog(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onLinkChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onConfirmInsecure: () -> Unit,
+    onQrResult: (QrResult) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val captureDir = remember { java.io.File(context.cacheDir, "qr").apply { mkdirs() } }
+    var captureFile by remember { mutableStateOf<java.io.File?>(null) }
+    val takePicture = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
+    ) { ok ->
+        val file = captureFile
+        captureFile = null
+        if (ok && file != null) {
+            val result = QrDecode.decodeFile(file)
+            QrDecode.cleanCapture(file)
+            onQrResult(result)
+        } else {
+            file?.let(QrDecode::cleanCapture)
+            onQrResult(QrResult.Cancelled)
+        }
+    }
+    val pickPicture = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) {
+            onQrResult(QrResult.Cancelled)
+        } else {
+            val file = java.io.File(captureDir, "qr-${System.nanoTime()}.img")
+            val copied = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+            }.isSuccess
+            if (!copied) {
+                QrDecode.cleanCapture(file)
+                onQrResult(QrResult.Unreadable("That picture couldn't be read."))
+            } else {
+                val result = QrDecode.decodeFile(file)
+                QrDecode.cleanCapture(file)
+                onQrResult(result)
+            }
+        }
+    }
+    QuietDialog(
+        title = if (state.configReplaceMode) "Replace config" else "Config link or QR",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("vpn_config_dialog"),
+        actions = {
+            PillButton(text = "Cancel", onClick = onDismiss, testTag = "vpn_config_cancel")
+            PillButton(
+                text = "Save",
+                onClick = onSubmit,
+                enabled = !state.providerBusy,
+                style = PillStyle.Active,
+                testTag = "vpn_config_save",
+            )
+        },
+    ) {
+        Column(modifier = Modifier.testTag("vpn_config_dialog_body")) {
+            QuietTextField(
+                value = state.configLink,
+                onValueChange = onLinkChange,
+                placeholder = "vless://, trojan://, vmess://, hysteria2:// or anytls://",
+                error = state.configLinkError,
+                testTag = "vpn_config_link",
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(text = "Scan QR from a photo", style = TaildotsStyles.label, color = colors.muted)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(
+                    text = "Take photo",
+                    onClick = {
+                        val file = java.io.File(captureDir, "qr-${System.nanoTime()}.jpg")
+                        captureFile = file
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        takePicture.launch(uri)
+                    },
+                    enabled = !state.configQrBusy,
+                    modifier = Modifier.weight(1f),
+                    testTag = "vpn_config_scan_photo",
+                )
+                PillButton(
+                    text = "Choose picture",
+                    onClick = { pickPicture.launch("image/*") },
+                    enabled = !state.configQrBusy,
+                    modifier = Modifier.weight(1f),
+                    testTag = "vpn_config_scan_picture",
+                )
+            }
+            if (state.configQrMessage != null) {
+                Spacer(Modifier.height(8.dp))
+                ErrorBanner(message = state.configQrMessage, testTag = "vpn_config_qr_error")
+            }
+            Spacer(Modifier.height(8.dp))
+            if (!state.configReplaceMode) {
+                QuietTextField(
+                    value = state.configName,
+                    onValueChange = onNameChange,
+                    placeholder = "Route name",
+                    error = state.configNameError,
+                    testTag = "vpn_config_name",
+                )
+            }
+            if (state.configInsecureWarning != null && !state.configInsecurePending) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = state.configInsecureWarning,
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.signal,
+                    modifier = Modifier.testTag("vpn_config_insecure_warning"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionFlow(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onOpenAdd: () -> Unit,
+    onNameChange: (String) -> Unit,
+    onUrlChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onOpenPage: (String) -> Unit,
+    onRefresh: (String) -> Unit,
+    onConfirmInsecure: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onToggleEntry: (String) -> Unit,
+    onAddSelected: () -> Unit,
+    onConfirmAddSelected: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    when {
+        state.subscriptionAddVisible -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_subscription_add")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_subscription_add_back")
+                    DotMatrixTitle(text = "Add subscription", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(12.dp))
+                QuietTextField(
+                    value = state.subscriptionName,
+                    onValueChange = onNameChange,
+                    placeholder = "Subscription name",
+                    testTag = "vpn_subscription_name",
+                )
+                Spacer(Modifier.height(8.dp))
+                QuietTextField(
+                    value = state.subscriptionUrl,
+                    onValueChange = onUrlChange,
+                    placeholder = "https://",
+                    error = state.subscriptionError,
+                    testTag = "vpn_subscription_url",
+                )
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = "Save",
+                    onClick = onSubmit,
+                    enabled = !state.subscriptionBusy,
+                    style = PillStyle.Active,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_subscription_save",
+                )
+            }
+        }
+        state.subscriptionPageId != null -> {
+            val sub = state.subscriptionRows.firstOrNull { it.id == state.subscriptionPageId }
+            LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_subscription_page")) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_subscription_page_back")
+                        DotMatrixTitle(text = sub?.name ?: "Subscription", modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (sub != null) {
+                        Text(
+                            text = "${sub.entryCount} server${if (sub.entryCount == 1) "" else "s"} · updated ${formatSubscriptionTime(sub.updatedAt)}",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("vpn_subscription_meta"),
+                        )
+                    }
+                    if (state.subscriptionPendingInsecure) {
+                        Spacer(Modifier.height(8.dp))
+                        InfoBanner(
+                            message = "An update turns on insecure TLS. Review and confirm before it applies.",
+                            testTag = "vpn_subscription_pending",
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        PillButton(
+                            text = "Confirm update",
+                            onClick = { onConfirmInsecure(state.subscriptionPageId.orEmpty()) },
+                            enabled = !state.subscriptionBusy,
+                            style = PillStyle.Signal,
+                            testTag = "vpn_subscription_confirm_insecure",
+                        )
+                    }
+                    if (state.subscriptionError != null) {
+                        Spacer(Modifier.height(8.dp))
+                        ErrorBanner(message = state.subscriptionError, testTag = "vpn_subscription_error")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(
+                            text = "Refresh",
+                            onClick = { onRefresh(state.subscriptionPageId.orEmpty()) },
+                            enabled = !state.subscriptionBusy,
+                            testTag = "vpn_subscription_refresh",
+                        )
+                        PillButton(
+                            text = "Add selected",
+                            onClick = onAddSelected,
+                            enabled = !state.subscriptionBusy && state.subscriptionEntries.any { it.selected },
+                            style = PillStyle.Active,
+                            testTag = "vpn_subscription_add_selected",
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    PillButton(
+                        text = "Remove subscription",
+                        onClick = { onRemove(state.subscriptionPageId.orEmpty()) },
+                        enabled = !state.subscriptionBusy,
+                        style = PillStyle.Signal,
+                        testTag = "vpn_subscription_remove",
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (state.subscriptionEntries.isEmpty()) {
+                    item {
+                        EmptyState(
+                            title = "No servers yet",
+                            body = "Refresh the subscription to fetch its servers.",
+                            testTag = "vpn_subscription_entries_empty",
+                        )
+                    }
+                } else {
+                    items(state.subscriptionEntries, key = { it.fingerprint }) { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleEntry(entry.fingerprint) }
+                                .padding(vertical = 10.dp)
+                                .testTag("vpn_subscription_entry_${entry.fingerprint}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .border(1.dp, colors.line, RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(text = entry.badge, style = TaildotsStyles.label, color = colors.text)
+                            }
+                            Spacer(Modifier.size(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = entry.label, style = TaildotsStyles.body, color = colors.text)
+                                if (entry.insecure) {
+                                    Text(text = "Insecure TLS", style = TaildotsStyles.bodySmall, color = colors.signal)
+                                }
+                                if (entry.pending) {
+                                    Text(text = "Update pending review", style = TaildotsStyles.bodySmall, color = colors.muted)
+                                }
+                            }
+                            Text(
+                                text = if (entry.selected) "SELECTED" else "SELECT",
+                                style = TaildotsStyles.label,
+                                color = if (entry.selected) colors.text else colors.muted,
+                                modifier = Modifier.testTag("vpn_subscription_entry_state_${entry.fingerprint}"),
+                            )
+                        }
+                        Hairline()
+                    }
+                }
+                if (state.subscriptionPendingInsecure) {
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        PillButton(
+                            text = "Import insecure configs anyway",
+                            onClick = onConfirmAddSelected,
+                            enabled = !state.subscriptionBusy,
+                            style = PillStyle.Signal,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "vpn_subscription_add_insecure_confirm",
+                        )
+                    }
+                }
+            }
+        }
+        else -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_subscriptions_list")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_subscriptions_back")
+                    DotMatrixTitle(text = "Subscriptions", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                PillButton(
+                    text = "Add subscription",
+                    onClick = onOpenAdd,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_subscription_add",
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            if (state.subscriptionRows.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "No subscriptions",
+                        body = "Add an HTTPS subscription URL to fetch servers.",
+                        testTag = "vpn_subscriptions_empty",
+                    )
+                }
+            } else {
+                items(state.subscriptionRows, key = { it.id }) { row ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenPage(row.id) }
+                            .padding(vertical = 10.dp)
+                            .testTag("vpn_subscription_row_${row.id}"),
+                    ) {
+                        Text(text = row.name, style = TaildotsStyles.body, color = colors.text)
+                        Text(
+                            text = "${row.entryCount} server${if (row.entryCount == 1) "" else "s"} · ${formatSubscriptionTime(row.updatedAt)}",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                        )
+                        if (row.error != null) {
+                            Text(text = row.error, style = TaildotsStyles.bodySmall, color = colors.signal)
+                        }
+                        if (row.pendingReview) {
+                            Text(text = "Changes pending review", style = TaildotsStyles.bodySmall, color = colors.signal)
+                        }
+                    }
+                    Hairline()
+                }
+            }
+        }
+    }
+}
+
+private fun formatSubscriptionTime(at: Long): String =
+    if (at <= 0L) "never" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))

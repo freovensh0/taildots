@@ -1,6 +1,8 @@
 package app.taildots.vpn
 
 import java.text.BreakIterator
+import app.taildots.vpn.config.ImportedConfig
+import app.taildots.vpn.config.SubscriptionSource
 import app.taildots.vpn.provider.ProviderLocation
 import app.taildots.vpn.provider.ProviderServer
 import java.util.UUID
@@ -17,6 +19,7 @@ const val ROUTE_KIND_OPENVPN = "openvpn"
 const val ROUTE_KIND_SHADOWSOCKS = "shadowsocks"
 const val ROUTE_KIND_SOCKS5 = "socks5"
 const val ROUTE_KIND_PROVIDER = "provider"
+const val ROUTE_KIND_CONFIG = "config"
 const val MAX_PROFILES = 20
 const val PROFILE_NAME_MAX = 24
 const val INITIAL_PROFILE_ID = "default"
@@ -41,6 +44,9 @@ data class VpnRoute(
     val providerPin: ProviderServer? = null,
     val providerProtect: Boolean? = null,
     val providerUnavailable: String? = null,
+    val config: ImportedConfig? = null,
+    val configUnavailable: String? = null,
+    val subscriptionId: String? = null,
 ) {
     override fun toString(): String = "VpnRoute(id=$id, name=$name, kind=$kind)"
 }
@@ -67,6 +73,7 @@ data class VpnSetup(
     val providerOptions: Map<String, Map<String, String>> = emptyMap(),
     val providerCatalogs: Map<String, app.taildots.vpn.provider.ProviderCatalog> = emptyMap(),
     val providerSignedOut: Map<String, Long> = emptyMap(),
+    val subscriptions: List<SubscriptionSource> = emptyList(),
 ) {
     val activeProfile: VpnProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -284,6 +291,23 @@ object VpnRoutes {
                 providerProtocol = protocol,
                 providerPin = pin,
                 providerProtect = protect,
+            ),
+        )
+
+    fun addConfig(
+        setup: VpnSetup,
+        name: String,
+        id: String,
+        config: ImportedConfig,
+        subscriptionId: String? = null,
+    ): VpnSetup =
+        setup.copy(
+            routes = setup.routes + VpnRoute(
+                id = id,
+                name = name,
+                kind = ROUTE_KIND_CONFIG,
+                config = config,
+                subscriptionId = subscriptionId,
             ),
         )
 

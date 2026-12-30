@@ -118,6 +118,13 @@ class Compiler(
                 continue
             }
             val result = when {
+                route.kind == ROUTE_KIND_CONFIG -> try {
+                    compileConfig(route, id, tag = "r-$id")
+                } catch (error: VpnCompileException) {
+                    throw error
+                } catch (error: Exception) {
+                    throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: ${safeReason(error)}")
+                }
                 route.kind == ROUTE_KIND_PROVIDER -> try {
                     compileProvider(route, id, input)
                 } catch (error: VpnCompileException) {
@@ -205,7 +212,7 @@ class Compiler(
         var dnsFinal = "local"
         val builtInDnsIds = activeIds.filter { id ->
             val kind = setup.route(id)?.kind
-            kind?.let(::isBuiltIn) == true || kind == ROUTE_KIND_PROVIDER
+            kind?.let(::isBuiltIn) == true || kind == ROUTE_KIND_PROVIDER || kind == ROUTE_KIND_CONFIG
         }
         val dnsTagFor = { id: String ->
             val route = setup.route(id)
@@ -453,6 +460,29 @@ class Compiler(
         )
     }
 
+
+    private fun compileConfig(route: VpnRoute, id: String, tag: String): CompiledRoute {
+        val config = route.config
+            ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no server config.")
+        route.configUnavailable?.let { reason ->
+            throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: $reason")
+        }
+        val outbound = app.taildots.vpn.config.ConfigImport.outbound(tag, config)
+        val dnsTag = "dns-r-$id"
+        val certPin = config.tls.certificate?.takeIf { it.isNotBlank() }
+        return CompiledRoute(
+            tag = tag,
+            outbounds = listOf(outbound),
+            dnsServers = listOf(
+                obj(
+                    "type" to "udp",
+                    "tag" to dnsTag,
+                    "server" to "9.9.9.9",
+                    "detour" to tag,
+                ),
+            ),
+        )
+    }
 
     private fun compileProvider(route: VpnRoute, id: String, input: CompileInput): CompiledRoute {
         val tag = "r-$id"

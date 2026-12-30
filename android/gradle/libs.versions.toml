@@ -20,6 +20,7 @@ serialization = "1.11.0"
 immutable = "0.5.2"
 junit = "4.13.2"
 robolectric = "4.18.1"
+zxing = "3.5.3"
 
 [libraries]
 compose-runtime = { group = "androidx.compose.runtime", name = "runtime", version.ref = "composeUi" }
@@ -49,6 +50,7 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-collections-immutable = { group = "org.jetbrains.kotlinx", name = "kotlinx-collections-immutable", version.ref = "immutable" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

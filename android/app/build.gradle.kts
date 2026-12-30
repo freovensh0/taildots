@@ -159,6 +159,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.collections.immutable)
+    implementation(libs.zxing.core)
 
     implementation(libs.androidx.room.runtime)
     ksp(libs.androidx.room.compiler)

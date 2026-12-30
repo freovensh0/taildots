@@ -60,6 +60,9 @@ The VPN page also has **Providers & servers** for NordVPN, Mullvad, PIA, IVPN, A
 ExpressVPN, Surfshark, Windscribe and Proton VPN config accounts, with cached country and
 city lists, server pinning, provider options and provider routes in the shared route
 catalog.
+The VPN page Routes tab also imports **Config link / QR** routes (VLESS, Trojan, VMess,
+Hysteria2 and AnyTLS) and HTTPS **Subscription URL** sources, with offline QR decoding
+from photos and gallery images, cached subscription refreshes and insecure-TLS review.
 The VPN page **Apps** section summarizes assignments and opens an in-flow app selector with
 icons, names, search, system-app toggle, bulk selection and per-app choices (**Follow
 default**, **Direct** or any route). Signing identities are pinned locally and stale or

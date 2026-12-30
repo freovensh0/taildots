@@ -35,6 +35,13 @@ import app.taildots.vpn.provider.ProviderServer
 import app.taildots.vpn.provider.ProviderStore
 import app.taildots.vpn.provider.Providers
 import app.taildots.vpn.provider.THIRD_PARTY_OPT
+import app.taildots.vpn.ROUTE_KIND_CONFIG
+import app.taildots.vpn.config.ConfigImport
+import app.taildots.vpn.config.ImportedConfig
+import app.taildots.vpn.config.QrDecode
+import app.taildots.vpn.config.QrResult
+import app.taildots.vpn.config.SubscriptionSource
+import app.taildots.vpn.config.Subscriptions
 import app.taildots.vpn.VpnAppSource
 import app.taildots.vpn.VpnAppPlan
 import app.taildots.vpn.VpnAppResult
@@ -68,10 +75,32 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val INSECURE_TLS_WARNING =
+    "This config turns off certificate checks, so someone between you and the server may be able to read or change your traffic. Import it anyway only if you trust the server and the network."
+
 data class VpnProfileRow(
     val id: String,
     val name: String,
     val active: Boolean,
+)
+
+data class VpnSubscriptionRow(
+    val id: String,
+    val name: String,
+    val entryCount: Int,
+    val updatedAt: Long,
+    val error: String?,
+    val pendingReview: Boolean,
+)
+
+data class VpnSubscriptionEntryRow(
+    val fingerprint: String,
+    val protocol: String,
+    val badge: String,
+    val label: String,
+    val insecure: Boolean,
+    val selected: Boolean,
+    val pending: Boolean,
 )
 
 data class VpnProviderRow(
@@ -148,6 +177,7 @@ data class VpnRouteRow(
             ROUTE_KIND_SHADOWSOCKS -> "SS"
             ROUTE_KIND_SOCKS5 -> "S5"
             ROUTE_KIND_PROVIDER -> "VPN"
+            ROUTE_KIND_CONFIG -> "CFG"
             ROUTE_KIND_TAILNET, ROUTE_KIND_TAILSCALE_EXIT -> "TS"
             else -> kind.uppercase(Locale.US)
         }
@@ -362,6 +392,30 @@ data class VpnUiState(
     val providerPickerServers: List<VpnProviderServerUi> = emptyList(),
     val providerPickerLoading: Boolean = false,
     val providerPickerError: String? = null,
+    val configDialogVisible: Boolean = false,
+    val configEditingId: String? = null,
+    val configLink: String = "",
+    val configName: String = "",
+    val configLinkError: String? = null,
+    val configNameError: String? = null,
+    val configInsecureWarning: String? = null,
+    val configInsecurePending: Boolean = false,
+    val configQrBusy: Boolean = false,
+    val configQrMessage: String? = null,
+    val configEditDialogId: String? = null,
+    val configEditName: String = "",
+    val configEditError: String? = null,
+    val configReplaceMode: Boolean = false,
+    val subscriptionsVisible: Boolean = false,
+    val subscriptionAddVisible: Boolean = false,
+    val subscriptionName: String = "",
+    val subscriptionUrl: String = "",
+    val subscriptionError: String? = null,
+    val subscriptionBusy: Boolean = false,
+    val subscriptionRows: List<VpnSubscriptionRow> = emptyList(),
+    val subscriptionPageId: String? = null,
+    val subscriptionEntries: List<VpnSubscriptionEntryRow> = emptyList(),
+    val subscriptionPendingInsecure: Boolean = false,
 ) {
     val bannerError: String?
         get() = error ?: localError
@@ -369,11 +423,14 @@ data class VpnUiState(
     val routeDialogVisible: Boolean
         get() = defaultPickerVisible || routeChooserVisible || tailnetDialogVisible || exitPickerVisible ||
             exitRouteDialogVisible || wgDialogVisible || ovpnDialogVisible || ssDialogVisible ||
-            socksDialogVisible || socksPickerVisible || weakDialogVisible
+            socksDialogVisible || socksPickerVisible || weakDialogVisible ||
+            configDialogVisible || configEditDialogId != null
     val appChangeVisible: Boolean
         get() = appsSelectorVisible || appsChoicePackage != null
     val providerFlowVisible: Boolean
-        get() = providersVisible || providerSignInId != null || providerPageId != null
+        get() = providersVisible || providerSignInId != null || providerPageId != null ||
+            configDialogVisible || configEditDialogId != null || subscriptionsVisible ||
+            subscriptionAddVisible || subscriptionPageId != null
 }
 
 class VpnViewModel(
@@ -515,6 +572,9 @@ class VpnViewModel(
     fun providerBack() {
         val current = _state.value
         when {
+            current.configDialogVisible -> closeConfigDialog()
+            current.configEditDialogId != null -> closeConfigEditor()
+            current.subscriptionAddVisible || current.subscriptionPageId != null || current.subscriptionsVisible -> subscriptionsBack()
             current.providerRouteDialogVisible -> dismissProviderRouteDialog()
             current.providerPickerVisible -> _state.update {
                 it.copy(providerPickerVisible = false, providerPickerCountry = null, providerPickerServers = emptyList(), providerPickerError = null)
@@ -1069,6 +1129,420 @@ class VpnViewModel(
         _state.update { it.copy(providerRows = rows) }
     }
 
+    fun openConfigDialog() {
+        _state.update {
+            it.copy(
+                routeChooserVisible = false,
+                configDialogVisible = true,
+                configEditingId = null,
+                configLink = "",
+                configName = "",
+                configLinkError = null,
+                configNameError = null,
+                configInsecureWarning = null,
+                configInsecurePending = false,
+                configQrMessage = null,
+                configQrBusy = false,
+                configReplaceMode = false,
+            )
+        }
+    }
+
+    fun closeConfigDialog() {
+        _state.update {
+            it.copy(
+                configDialogVisible = false,
+                configEditingId = null,
+                configLink = "",
+                configName = "",
+                configLinkError = null,
+                configNameError = null,
+                configInsecureWarning = null,
+                configInsecurePending = false,
+                configQrMessage = null,
+                configQrBusy = false,
+                configReplaceMode = false,
+            )
+        }
+    }
+
+    fun onConfigLinkChange(value: String) {
+        val setup = currentSetup
+        val parsed = runCatching { ConfigImport.parseLink(value) }.getOrNull()
+        _state.update { ui ->
+            val name = if (ui.configName.isBlank() && parsed != null) {
+                VpnRoutes.truncateName(ConfigImport.sanitizeName(parsed.remark, parsed.protocol, parsed.server), 24)
+            } else ui.configName
+            ui.copy(
+                configLink = value,
+                configName = name,
+                configLinkError = null,
+                configNameError = null,
+                configInsecureWarning = null,
+                configInsecurePending = false,
+                configQrMessage = null,
+            )
+        }
+        if (parsed != null) {
+            _state.update { it.copy(configInsecureWarning = if (parsed.insecure) INSECURE_TLS_WARNING else null) }
+        }
+    }
+
+    fun onConfigNameChange(value: String) {
+        _state.update { it.copy(configName = value, configNameError = null) }
+    }
+
+    fun onConfigQrResult(result: QrResult) {
+        when (result) {
+            is QrResult.Link -> {
+                _state.update { it.copy(configQrMessage = null, configQrBusy = false) }
+                onConfigLinkChange(result.value)
+            }
+            is QrResult.SubscriptionUrl -> {
+                _state.update {
+                    it.copy(
+                        configDialogVisible = false,
+                        configQrBusy = false,
+                        subscriptionAddVisible = true,
+                        subscriptionUrl = result.value,
+                        subscriptionName = it.subscriptionName.ifBlank { "Subscription" },
+                        subscriptionError = null,
+                    )
+                }
+            }
+            is QrResult.Unsupported -> _state.update { it.copy(configQrBusy = false, configQrMessage = result.message) }
+            is QrResult.Unreadable -> _state.update { it.copy(configQrBusy = false, configQrMessage = result.message) }
+            QrResult.Cancelled -> _state.update { it.copy(configQrBusy = false, configQrMessage = "No picture was chosen.") }
+        }
+    }
+
+    fun submitConfigRoute(importAnyway: Boolean = false) {
+        val current = _state.value
+        val link = current.configLink
+        val editing = current.configEditingId
+        if (link.isBlank()) {
+            _state.update { it.copy(configLinkError = "Paste a config link or scan its QR code.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, configLinkError = null, configNameError = null) }
+            if (current.configReplaceMode && editing != null) {
+                val result = withContext(ioDispatcher) { controller.replaceConfigRoute(editing, link, importAnyway) }
+                handleConfigResult(result, editing)
+                return@launch
+            }
+            val result = withContext(ioDispatcher) {
+                controller.addConfigRoute(
+                    rawName = current.configName,
+                    link = link,
+                    importAnyway = importAnyway,
+                )
+            }
+            handleConfigResult(result, null)
+        }
+    }
+
+    private fun handleConfigResult(result: VpnRouteResult, editing: String?) {
+        when (result) {
+            is VpnRouteResult.Success -> _state.update {
+                it.copy(
+                    providerBusy = false,
+                    configDialogVisible = false,
+                    configEditingId = null,
+                    configLink = "",
+                    configName = "",
+                    configLinkError = null,
+                    configNameError = null,
+                    configInsecureWarning = null,
+                    configInsecurePending = false,
+                    configReplaceMode = false,
+                    configEditDialogId = null,
+                    routeNotice = null,
+                )
+            }
+            is VpnRouteResult.NeedsConfirmation -> _state.update {
+                it.copy(
+                    providerBusy = false,
+                    configInsecureWarning = result.message,
+                    configInsecurePending = true,
+                )
+            }
+            is VpnRouteResult.Invalid -> _state.update {
+                it.copy(
+                    providerBusy = false,
+                    configLinkError = if (editing == null) result.message else null,
+                    configNameError = result.message.takeIf { it.contains("name", true) && editing == null },
+                    routeNotice = if (editing != null) result.message else it.routeNotice,
+                )
+            }
+            is VpnRouteResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+            is VpnRouteResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+        }
+    }
+
+    fun openConfigEditor(routeId: String) {
+        val route = currentSetup?.route(routeId)?.takeIf { it.kind == ROUTE_KIND_CONFIG } ?: return
+        _state.update {
+            it.copy(
+                configEditDialogId = routeId,
+                configEditName = route.name,
+                configEditError = null,
+            )
+        }
+    }
+
+    fun closeConfigEditor() {
+        _state.update { it.copy(configEditDialogId = null, configEditError = null) }
+    }
+
+    fun onConfigEditNameChange(value: String) {
+        _state.update { it.copy(configEditName = value, configEditError = null) }
+    }
+
+    fun saveConfigRename() {
+        val routeId = _state.value.configEditDialogId ?: return
+        val name = _state.value.configEditName
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { controller.renameConfigRoute(routeId, name) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update { it.copy(configEditDialogId = null, configEditError = null) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(configEditError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(configEditDialogId = null, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(configEditDialogId = null, localError = result.message) }
+                else -> _state.update { it.copy(configEditError = "Couldn't rename that route.") }
+            }
+        }
+    }
+
+    fun openConfigReplace(routeId: String) {
+        val route = currentSetup?.route(routeId)?.takeIf { it.kind == ROUTE_KIND_CONFIG } ?: return
+        _state.update {
+            it.copy(
+                configEditDialogId = null,
+                configEditError = null,
+                configDialogVisible = true,
+                configEditingId = routeId,
+                configReplaceMode = true,
+                configLink = "",
+                configName = route.name,
+                configLinkError = null,
+                configNameError = null,
+                configInsecureWarning = null,
+                configInsecurePending = false,
+                configQrMessage = null,
+                configQrBusy = false,
+            )
+        }
+    }
+
+    fun openSubscriptions() {
+        _state.update {
+            it.copy(
+                subscriptionsVisible = true,
+                subscriptionAddVisible = false,
+                subscriptionPageId = null,
+                subscriptionError = null,
+                subscriptionBusy = false,
+            )
+        }
+        rebuildSubscriptions()
+    }
+
+    fun closeSubscriptions() {
+        _state.update {
+            it.copy(
+                subscriptionsVisible = false,
+                subscriptionAddVisible = false,
+                subscriptionPageId = null,
+                subscriptionName = "",
+                subscriptionUrl = "",
+                subscriptionError = null,
+                subscriptionBusy = false,
+                subscriptionEntries = emptyList(),
+                subscriptionPendingInsecure = false,
+            )
+        }
+    }
+
+    fun subscriptionsBack() {
+        val current = _state.value
+        when {
+            current.subscriptionAddVisible -> _state.update {
+                it.copy(subscriptionAddVisible = false, subscriptionError = null)
+            }
+            current.subscriptionPageId != null -> _state.update {
+                it.copy(subscriptionPageId = null, subscriptionEntries = emptyList(), subscriptionPendingInsecure = false, subscriptionError = null)
+            }
+            else -> closeSubscriptions()
+        }
+    }
+
+    fun openSubscriptionAdd() {
+        _state.update {
+            it.copy(
+                subscriptionAddVisible = true,
+                subscriptionName = "",
+                subscriptionUrl = "",
+                subscriptionError = null,
+                subscriptionBusy = false,
+            )
+        }
+    }
+
+    fun onSubscriptionNameChange(value: String) {
+        _state.update { it.copy(subscriptionName = value, subscriptionError = null) }
+    }
+
+    fun onSubscriptionUrlChange(value: String) {
+        _state.update { it.copy(subscriptionUrl = value, subscriptionError = null) }
+    }
+
+    fun submitSubscription() {
+        val current = _state.value
+        viewModelScope.launch {
+            _state.update { it.copy(subscriptionBusy = true, subscriptionError = null) }
+            val result = withContext(ioDispatcher) { controller.addSubscription(current.subscriptionName, current.subscriptionUrl) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    val added = currentSetup?.subscriptions?.lastOrNull { sub -> current.subscriptionUrl.isNotBlank() && sub.url == current.subscriptionUrl.trim() }
+                    it.copy(
+                        subscriptionBusy = false,
+                        subscriptionAddVisible = false,
+                        subscriptionName = "",
+                        subscriptionUrl = "",
+                        subscriptionError = null,
+                        subscriptionPageId = added?.id ?: it.subscriptionPageId,
+                    )
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+            }
+        }
+    }
+
+    fun openSubscriptionPage(subscriptionId: String) {
+        _state.update {
+            it.copy(
+                subscriptionPageId = subscriptionId,
+                subscriptionEntries = emptyList(),
+                subscriptionError = null,
+                subscriptionPendingInsecure = false,
+            )
+        }
+        rebuildSubscriptionEntries()
+    }
+
+    fun refreshSubscription(subscriptionId: String, confirmInsecure: Boolean = false) {
+        viewModelScope.launch {
+            _state.update { it.copy(subscriptionBusy = true, subscriptionError = null) }
+            val result = withContext(ioDispatcher) { controller.refreshSubscription(subscriptionId, confirmInsecure) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = null) }
+                is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+            }
+        }
+    }
+
+    fun removeSubscription(subscriptionId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(subscriptionBusy = true, subscriptionError = null) }
+            val result = withContext(ioDispatcher) { controller.removeSubscription(subscriptionId) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(
+                        subscriptionBusy = false,
+                        subscriptionPageId = null,
+                        subscriptionEntries = emptyList(),
+                        subscriptionPendingInsecure = false,
+                    )
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+                else -> _state.update { it.copy(subscriptionBusy = false) }
+            }
+        }
+    }
+
+    fun toggleSubscriptionEntry(fingerprint: String) {
+        _state.update { ui ->
+            ui.copy(subscriptionEntries = ui.subscriptionEntries.map { e ->
+                if (e.fingerprint == fingerprint) e.copy(selected = !e.selected) else e
+            })
+        }
+    }
+
+    fun addSelectedSubscriptionEntries(confirmInsecure: Boolean = false) {
+        val current = _state.value
+        val subscriptionId = current.subscriptionPageId ?: return
+        val selected = current.subscriptionEntries.filter { it.selected }.map { it.fingerprint }.toSet()
+        if (selected.isEmpty()) {
+            _state.update { it.copy(subscriptionError = "Select at least one server.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(subscriptionBusy = true, subscriptionError = null) }
+            val result = withContext(ioDispatcher) {
+                controller.addSubscriptionEntries(subscriptionId, selected, confirmInsecure)
+            }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update { it.copy(subscriptionBusy = false) }
+                is VpnRouteResult.NeedsConfirmation -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(subscriptionBusy = false, subscriptionError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(subscriptionBusy = false, localError = result.message) }
+            }
+        }
+    }
+
+    private fun rebuildSubscriptions() {
+        val setup = currentSetup ?: run {
+            _state.update { it.copy(subscriptionRows = emptyList()) }
+            return
+        }
+        val rows = setup.subscriptions.map { sub ->
+            VpnSubscriptionRow(
+                id = sub.id,
+                name = sub.name,
+                entryCount = sub.entries.size,
+                updatedAt = sub.updatedAt,
+                error = sub.lastError,
+                pendingReview = sub.pending.isNotEmpty() || sub.pendingInsecure,
+            )
+        }
+        _state.update { it.copy(subscriptionRows = rows) }
+        rebuildSubscriptionEntries()
+    }
+
+    private fun rebuildSubscriptionEntries() {
+        val page = _state.value.subscriptionPageId ?: return
+        val sub = currentSetup?.subscriptions?.firstOrNull { it.id == page } ?: return
+        val selectedBefore = _state.value.subscriptionEntries.filter { it.selected }.map { it.fingerprint }.toSet()
+        val entries = (sub.entries + sub.pending).distinctBy { it.fingerprint }.map { entry ->
+            VpnSubscriptionEntryRow(
+                fingerprint = entry.fingerprint,
+                protocol = entry.config.protocol,
+                badge = entry.config.badge,
+                label = VpnRoutes.truncateName(entry.label, 64),
+                insecure = entry.config.insecure,
+                selected = entry.fingerprint in selectedBefore,
+                pending = sub.pending.any { it.fingerprint == entry.fingerprint },
+            )
+        }
+        _state.update {
+            it.copy(
+                subscriptionEntries = entries,
+                subscriptionPendingInsecure = sub.pendingInsecure,
+                subscriptionError = it.subscriptionError ?: sub.lastError,
+            )
+        }
+    }
+
     fun openResetConfirm() {
         _state.update { it.copy(resetConfirmVisible = true) }
     }
@@ -1302,6 +1776,10 @@ class VpnViewModel(
                 }
                 ROUTE_KIND_PROVIDER -> {
                     openEditProviderRoute(routeId)
+                    return@update base
+                }
+                ROUTE_KIND_CONFIG -> {
+                    openConfigEditor(routeId)
                     return@update base
                 }
                 ROUTE_KIND_SOCKS5 -> {
@@ -2056,6 +2534,17 @@ class VpnViewModel(
                 providerRouteEditingId = null,
                 providerRouteProvider = null,
                 providerPickerVisible = false,
+                configDialogVisible = false,
+                configEditingId = null,
+                configLink = "",
+                configName = "",
+                configLinkError = null,
+                configNameError = null,
+                configInsecureWarning = null,
+                configInsecurePending = false,
+                configQrMessage = null,
+                configEditDialogId = null,
+                configEditError = null,
                 socksDialogVisible = false,
                 socksName = "",
                 socksNameError = null,
@@ -2276,6 +2765,17 @@ class VpnViewModel(
                 providerRouteEditingId = null,
                 providerRouteProvider = null,
                 providerPickerVisible = false,
+                configDialogVisible = false,
+                configEditingId = null,
+                configLink = "",
+                configName = "",
+                configLinkError = null,
+                configNameError = null,
+                configInsecureWarning = null,
+                configInsecurePending = false,
+                configQrMessage = null,
+                configEditDialogId = null,
+                configEditError = null,
                 socksDialogVisible = false,
                 socksName = "",
                 socksNameError = null,
@@ -2691,6 +3191,18 @@ class VpnViewModel(
                         unavailable = runCatching { Manual.checkedSs(ss) }.exceptionOrNull()?.let { safeReason(it) }
                     }
                 }
+                ROUTE_KIND_CONFIG -> {
+                    val cfg = route.config
+                    if (cfg == null) {
+                        unavailable = "This route's config is missing."
+                    } else {
+                        detail = "${cfg.badge} · ${cfg.server}:${cfg.port}" + if (cfg.insecure) " · Insecure TLS" else ""
+                        unavailable = route.configUnavailable
+                        if (unavailable == null) {
+                            unavailable = runCatching { ConfigImport.outbound("check", cfg) }.exceptionOrNull()?.let { safeReason(it) }
+                        }
+                    }
+                }
                 ROUTE_KIND_PROVIDER -> {
                     val provider = route.provider?.let { Providers.get(it) }
                     val loc = route.providerLocation
@@ -2957,6 +3469,7 @@ class VpnViewModel(
         ROUTE_KIND_SHADOWSOCKS -> "SS"
         ROUTE_KIND_SOCKS5 -> "S5"
         ROUTE_KIND_PROVIDER -> "VPN"
+        ROUTE_KIND_CONFIG -> "CFG"
         ROUTE_KIND_TAILNET, ROUTE_KIND_TAILSCALE_EXIT -> "TS"
         null -> ""
         else -> kind.uppercase(Locale.US)
@@ -3050,6 +3563,7 @@ class VpnViewModel(
             rebuildApps()
             rebuildChoiceState()
             rebuildProviders()
+            rebuildSubscriptions()
             val page = _state.value.providerPageId
             if (page != null) {
                 val setup = storeState.setup
