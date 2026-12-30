@@ -1289,6 +1289,27 @@ class VpnController(
         writeProfileChange(VpnProfiles.select(setup, profileId), reload = true)
     }
 
+    suspend fun restoreBackup(content: Backup.BackupContent, keepCurrentProfile: Boolean = false): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val validation = Backup.validate(content)
+        if (validation != null) return@withLock VpnRouteResult.Invalid(validation)
+        val restored = Backup.toSetup(content, setup)
+        val finalSetup = if (keepCurrentProfile) {
+            val current = setup.activeProfile
+            val kept = current?.copy(name = "Current setup") ?: VpnProfile(id = "kept-current", name = "Current setup")
+            restored.copy(profiles = restored.profiles + kept, activeProfileId = kept.id)
+        } else restored
+        val result = store.update { finalSetup }
+        return@withLock when (result) {
+            is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
+            is VpnStoreResult.Success -> {
+                dispatchReloadLocked()
+                VpnRouteResult.Success
+            }
+        }
+    }
+
     private fun safeMessage(error: Throwable): String {
         val message = error.message?.trim().orEmpty()
         if (message.isEmpty() || message.length > 240) return "Check its settings."

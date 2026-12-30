@@ -1,7 +1,7 @@
 ---
 feature: backup-restore
 release: v0.4.0
-status: Approved
+status: In progress
 ---
 
 # Backup and restore

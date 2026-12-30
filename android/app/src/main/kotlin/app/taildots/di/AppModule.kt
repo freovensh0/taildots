@@ -144,7 +144,7 @@ val appModule: Module = module {
     viewModel { DevicesViewModel(get()) }
     viewModel { SendViewModel(get(), get(), get(), get()) }
     viewModel { InboxViewModel(get(), get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), vpnStore = get(), vpnController = get()) }
     viewModel { TerminalViewModel(get()) }
     viewModel {
         VpnViewModel(

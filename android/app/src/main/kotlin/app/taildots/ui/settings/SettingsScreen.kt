@@ -34,6 +34,7 @@ import app.taildots.ui.components.PillButton
 import app.taildots.ui.components.PillStyle
 import app.taildots.ui.components.PillToggle
 import app.taildots.ui.components.QuietTextField
+import app.taildots.ui.components.QuietDialog
 import app.taildots.ui.components.SectionLabel
 import app.taildots.ui.components.StatusDot
 import app.taildots.ui.theme.LocalTaildotsColors
@@ -56,6 +57,18 @@ fun SettingsScreen(
     onDismissMessage: () -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenVpnBackup: () -> Unit = {},
+    onCloseVpnBackup: () -> Unit = {},
+    onBackupMode: (String) -> Unit = {},
+    onBackupKeysChange: (Boolean) -> Unit = {},
+    onBackupPassphraseChange: (String) -> Unit = {},
+    onBackupPassphraseConfirmChange: (String) -> Unit = {},
+    onBackupKeepCurrentChange: (Boolean) -> Unit = {},
+    onBackupSeal: () -> ByteArray? = { null },
+    onBackupSealed: () -> Unit = {},
+    onBackupSealFailed: (String) -> Unit = {},
+    onBackupFile: (ByteArray) -> Unit = {},
+    onConfirmBackupRestore: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     Column(
@@ -324,6 +337,23 @@ fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
         Hairline()
         Spacer(Modifier.height(24.dp))
+        SectionLabel("VPN backup and restore")
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Back up the VPN setup to a passphrase-encrypted .taildots file, or restore one.",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+        )
+        Spacer(Modifier.height(8.dp))
+        PillButton(
+            text = "Back up or restore",
+            onClick = onOpenVpnBackup,
+            testTag = "settings_vpn_backup",
+        )
+
+        Spacer(Modifier.height(24.dp))
+        Hairline()
+        Spacer(Modifier.height(24.dp))
         SectionLabel("About")
         Spacer(Modifier.height(8.dp))
         KeyValueRow(label = "App version", value = state.appVersion.ifBlank { "1.0.0" })
@@ -333,4 +363,228 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(28.dp))
     }
+    if (state.backupVisible) {
+        VpnBackupDialog(
+            state = state,
+            onDismiss = onCloseVpnBackup,
+            onMode = onBackupMode,
+            onKeysChange = onBackupKeysChange,
+            onPassphraseChange = onBackupPassphraseChange,
+            onPassphraseConfirmChange = onBackupPassphraseConfirmChange,
+            onKeepCurrentChange = onBackupKeepCurrentChange,
+            onSeal = onBackupSeal,
+            onSealed = onBackupSealed,
+            onSealFailed = onBackupSealFailed,
+            onFile = onBackupFile,
+            onConfirmRestore = onConfirmBackupRestore,
+        )
+    }
+}
+
+@Composable
+private fun VpnBackupDialog(
+    state: SettingsUiState,
+    onDismiss: () -> Unit,
+    onMode: (String) -> Unit,
+    onKeysChange: (Boolean) -> Unit,
+    onPassphraseChange: (String) -> Unit,
+    onPassphraseConfirmChange: (String) -> Unit,
+    onKeepCurrentChange: (Boolean) -> Unit,
+    onSeal: () -> ByteArray?,
+    onSealed: () -> Unit,
+    onSealFailed: (String) -> Unit,
+    onFile: (ByteArray) -> Unit,
+    onConfirmRestore: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        if (uri == null) {
+            onSealed()
+            return@rememberLauncherForActivityResult
+        }
+        val bytes = onSeal()
+        if (bytes == null) {
+            onSealFailed("The backup wasn't created.")
+            return@rememberLauncherForActivityResult
+        }
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+        }.isSuccess
+        if (ok) onSealed() else onSealFailed("Couldn't write the backup file.")
+    }
+    val openLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                input.readNBytes(SimulatedBackupUpload.MAX_BYTES + 1)
+            }
+        }.getOrNull()
+        if (bytes == null) {
+            onSealFailed("Couldn't read that file.")
+        } else {
+            onFile(bytes)
+        }
+    }
+    QuietDialog(
+        title = "VPN backup and restore",
+        onDismiss = onDismiss,
+        modifier = Modifier.testTag("settings_backup_dialog"),
+        actions = {
+            PillButton(text = "Close", onClick = onDismiss, testTag = "settings_backup_close")
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (state.backupNotice != null) {
+                InfoBanner(message = state.backupNotice, testTag = "settings_backup_notice")
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.backupError != null) {
+                ErrorBanner(message = state.backupError, testTag = "settings_backup_error")
+                Spacer(Modifier.height(8.dp))
+            }
+            val content = state.backupOpenedContent
+            when {
+                content != null -> {
+                    Text(
+                        text = "Routes ${content.routes.size} · profiles ${content.profiles.size} · app choices ${content.profiles.sumOf { it.apps.size }} · websites ${content.profiles.sumOf { it.sites.size }}",
+                        style = TaildotsStyles.body,
+                        color = colors.text,
+                        modifier = Modifier.testTag("settings_backup_restore_preview"),
+                    )
+                    Text(
+                        text = "Restoring replaces the VPN setup on this phone. Provider sign-ins stay as they are.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                    )
+                    if (state.backupKeepCurrentAvailable) {
+                        Spacer(Modifier.height(8.dp))
+                        PillToggle(
+                            label = "Keep my current setup",
+                            checked = state.backupKeepCurrent,
+                            onCheckedChange = onKeepCurrentChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_backup_keep_current",
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    PillButton(
+                        text = "Restore",
+                        onClick = onConfirmRestore,
+                        enabled = !state.backupBusy,
+                        style = PillStyle.Active,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_backup_restore_confirm",
+                    )
+                }
+                state.backupMode == "backup" -> {
+                    Text(
+                        text = "The file carries routes, profiles, app and website assignments, DNS filter, local names, Via chains and network rules. Provider sign-ins and cached catalogs are not included.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PillToggle(
+                        label = "Include server keys and passwords",
+                        checked = state.backupKeys,
+                        onCheckedChange = onKeysChange,
+                        enabled = state.backupHasSecrets,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_backup_keys",
+                    )
+                    if (!state.backupHasSecrets) {
+                        Text(
+                            text = "This setup has no own server keys or subscriptions to include.",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    QuietTextField(
+                        value = state.backupPassphrase,
+                        onValueChange = onPassphraseChange,
+                        placeholder = "Passphrase",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        testTag = "settings_backup_passphrase",
+                    )
+                    if (state.backupStrength.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(text = state.backupStrength, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_strength"))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    QuietTextField(
+                        value = state.backupPassphraseConfirm,
+                        onValueChange = onPassphraseConfirmChange,
+                        placeholder = "Repeat passphrase",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        testTag = "settings_backup_confirm",
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "The passphrase can't be recovered. If you lose it, the backup can't be opened.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PillButton(
+                        text = "Save backup",
+                        onClick = {
+                            val name = "taildots-backup-" + java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".taildots"
+                            createLauncher.launch(name)
+                        },
+                        enabled = !state.backupBusy,
+                        style = PillStyle.Active,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_backup_save",
+                    )
+                }
+                state.backupMode == "restore" -> {
+                    Text(
+                        text = "Choose a .taildots backup file, then enter its passphrase.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    QuietTextField(
+                        value = state.backupPassphrase,
+                        onValueChange = onPassphraseChange,
+                        placeholder = "Passphrase",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        testTag = "settings_restore_passphrase",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(
+                        text = "Choose backup file",
+                        onClick = { openLauncher.launch(arrayOf("*/*")) },
+                        enabled = !state.backupBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_restore_pick",
+                    )
+                }
+                else -> {
+                    PillButton(
+                        text = "Back up",
+                        onClick = { onMode("backup") },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_backup_choose_backup",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(
+                        text = "Restore VPN settings",
+                        onClick = { onMode("restore") },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_backup_choose_restore",
+                    )
+                }
+            }
+        }
+    }
+}
+
+private object SimulatedBackupUpload {
+    const val MAX_BYTES = app.taildots.vpn.Backup.MAX
 }

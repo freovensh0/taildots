@@ -402,6 +402,18 @@ fun MainShell() {
                         onOpenDevice = { nodeId -> navController.navigate(NavRoutes.deviceDetail(nodeId)) },
                         onDismissMessage = settingsVm::dismissMessage,
                         onClearError = settingsVm::clearError,
+                        onOpenVpnBackup = settingsVm::openVpnBackup,
+                        onCloseVpnBackup = settingsVm::closeVpnBackup,
+                        onBackupMode = settingsVm::openBackupMode,
+                        onBackupKeysChange = settingsVm::onBackupKeysChange,
+                        onBackupPassphraseChange = settingsVm::onBackupPassphraseChange,
+                        onBackupPassphraseConfirmChange = settingsVm::onBackupPassphraseConfirmChange,
+                        onBackupKeepCurrentChange = settingsVm::onBackupKeepCurrentChange,
+                        onBackupSeal = settingsVm::sealBackupFile,
+                        onBackupSealed = settingsVm::onBackupSealed,
+                        onBackupSealFailed = settingsVm::onBackupSealFailed,
+                        onBackupFile = { bytes -> settingsVm.precheckBackupFile(bytes); settingsVm.openBackupFile(bytes) },
+                        onConfirmBackupRestore = settingsVm::confirmBackupRestore,
                     )
                 }
             }

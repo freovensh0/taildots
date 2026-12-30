@@ -71,7 +71,7 @@ developed as a public GPL-3.0 repository.
 - [local-names](features/local-names.md) (In progress)
 - [proxy-chains](features/proxy-chains.md) (In progress)
 - [network-profiles](features/network-profiles.md) (In progress)
-- [backup-restore](features/backup-restore.md) (Approved)
+- [backup-restore](features/backup-restore.md) (In progress)
 - [widgets-tiles](features/widgets-tiles.md) (Approved)
 - [stats-speed](features/stats-speed.md) (Approved)
 
