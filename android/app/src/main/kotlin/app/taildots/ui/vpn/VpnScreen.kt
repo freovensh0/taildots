@@ -64,6 +64,9 @@ import app.taildots.vpn.BLOCK
 import app.taildots.vpn.Sites
 import app.taildots.vpn.Filters
 import app.taildots.presentation.vpn.FilterOptionRow
+import app.taildots.presentation.vpn.LocalNameRuleRow
+import app.taildots.presentation.vpn.TailnetDnsRow
+import app.taildots.vpn.DnsRules
 import app.taildots.vpn.DIRECT
 import app.taildots.vpn.ROUTE_KIND_OPENVPN
 import app.taildots.vpn.ROUTE_KIND_SHADOWSOCKS
@@ -340,6 +343,41 @@ fun VpnScreen(
 
 
 
+
+    if (state.localNamesVisible || state.localNameDialogVisible) {
+        Dialog(
+            onDismissRequest = flow.onLocalNamesBack,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize().testTag("vpn_local_names_modal"),
+                color = LocalTaildotsColors.current.canvas,
+                contentColor = LocalTaildotsColors.current.text,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    LocalNamesFlow(
+                        state = state,
+                        onBack = flow.onLocalNamesBack,
+                        onOpenAdd = flow.onOpenAddLocalName,
+                        onOpenEdit = flow.onOpenEditLocalName,
+                        onInputChange = flow.onLocalNameInputChange,
+                        onServerChange = flow.onLocalNameServerChange,
+                        onSelectVia = flow.onSelectLocalNameVia,
+                        onDismissDialog = flow.onDismissLocalNameDialog,
+                        onSave = flow.onSaveLocalName,
+                        onRemove = flow.onRemoveLocalName,
+                        onTailnetToggle = flow.onSetTailnetDns,
+                    )
+                }
+            }
+        }
+    }
     if (state.protectionVisible || state.filterValueDialogId != null) {
         Dialog(
             onDismissRequest = flow.onProtectionBack,
@@ -359,6 +397,7 @@ fun VpnScreen(
                 ) {
                     ProtectionFlow(
                         state = state,
+                        onOpenLocalNames = flow.onOpenLocalNames,
                         onBack = flow.onProtectionBack,
                         onSelectFilter = flow.onSelectFilter,
                         onValueChange = flow.onFilterValueChange,
@@ -4523,6 +4562,7 @@ private fun SitesFlow(
 @Composable
 private fun ProtectionFlow(
     state: VpnUiState,
+    onOpenLocalNames: () -> Unit,
     onBack: () -> Unit,
     onSelectFilter: (String?) -> Unit,
     onValueChange: (String) -> Unit,
@@ -4555,6 +4595,21 @@ private fun ProtectionFlow(
                     Spacer(Modifier.height(6.dp))
                     InfoBanner(message = state.filterProviderNote, testTag = "vpn_protection_provider_note")
                 }
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = "Local names" + if (state.localNameRules.isNotEmpty()) " (${state.localNameRules.size})" else "",
+                    onClick = onOpenLocalNames,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_local_names_entry",
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (state.localNameRules.isEmpty() && state.tailnetRows.isEmpty()) "None yet" else
+                        "${state.localNameRules.size} of yours · ${state.tailnetRows.size} from your tailnet · ${state.localNameBrokenCount} not working",
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_local_names_summary"),
+                )
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("DNS filter")
                 Spacer(Modifier.height(6.dp))
@@ -4682,6 +4737,209 @@ private fun ProtectionFlow(
                     style = TaildotsStyles.bodySmall,
                     color = colors.muted,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalNamesFlow(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onOpenAdd: () -> Unit,
+    onOpenEdit: (String) -> Unit,
+    onInputChange: (String) -> Unit,
+    onServerChange: (String) -> Unit,
+    onSelectVia: (String) -> Unit,
+    onDismissDialog: () -> Unit,
+    onSave: () -> Unit,
+    onRemove: () -> Unit,
+    onTailnetToggle: (Boolean) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    if (state.localNameDialogVisible) {
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_local_name_dialog")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_local_name_back")
+                    DotMatrixTitle(
+                        text = if (state.localNameOriginal != null) "Edit local name" else "Add local name",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                QuietTextField(
+                    value = state.localNameInput,
+                    onValueChange = onInputChange,
+                    placeholder = "lan or home.arpa",
+                    error = state.localNameError,
+                    testTag = "vpn_local_name_suffix",
+                )
+                if (state.localNameWarning != null) {
+                    Spacer(Modifier.height(6.dp))
+                    InfoBanner(message = state.localNameWarning, testTag = "vpn_local_name_warning")
+                }
+                Spacer(Modifier.height(8.dp))
+                QuietTextField(
+                    value = state.localNameServer,
+                    onValueChange = onServerChange,
+                    placeholder = "IPv4 DNS server",
+                    testTag = "vpn_local_name_server",
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(text = "Tunnel", style = TaildotsStyles.label, color = colors.muted)
+                Spacer(Modifier.height(4.dp))
+                if (state.localNameRoutes.isEmpty()) {
+                    Text(
+                        text = "Add a Tailnet route or a WireGuard route in Routes first.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.signal,
+                        modifier = Modifier.testTag("vpn_local_name_no_tunnel"),
+                    )
+                } else {
+                    state.localNameRoutes.forEach { (id, name) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = state.localNameVia == id,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectVia(id) },
+                                )
+                                .padding(vertical = 8.dp)
+                                .testTag("vpn_local_name_via_$id"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(text = name, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.weight(1f))
+                            if (state.localNameVia == id) {
+                                Text(text = "SELECTED", style = TaildotsStyles.label, color = colors.muted)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.localNameOriginal != null) {
+                        PillButton(
+                            text = "Delete",
+                            onClick = onRemove,
+                            enabled = !state.providerBusy,
+                            style = PillStyle.Signal,
+                            testTag = "vpn_local_name_delete",
+                        )
+                    }
+                    PillButton(
+                        text = "Save",
+                        onClick = onSave,
+                        enabled = !state.providerBusy,
+                        style = PillStyle.Active,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "vpn_local_name_save",
+                    )
+                }
+                if (state.localNameNotice != null) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = state.localNameNotice, testTag = "vpn_local_name_notice")
+                }
+            }
+        }
+    } else {
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_local_names_screen")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_local_names_back")
+                    DotMatrixTitle(text = "Local names", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                SectionLabel("Your rules")
+                Spacer(Modifier.height(6.dp))
+                PillButton(
+                    text = "Add names",
+                    onClick = onOpenAdd,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_local_names_add",
+                )
+                if (state.localNameNotice != null) {
+                    Spacer(Modifier.height(6.dp))
+                    InfoBanner(message = state.localNameNotice, testTag = "vpn_local_names_notice")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.localNameRules.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "No local rules",
+                        body = "Answer a local name ending through a Tailnet or WireGuard route.",
+                        testTag = "vpn_local_names_empty",
+                    )
+                }
+            } else {
+                items(state.localNameRules, key = { it.name }) { rule ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenEdit(rule.name) }
+                            .padding(vertical = 10.dp)
+                            .testTag("vpn_local_name_row_${rule.name}"),
+                    ) {
+                        Text(text = rule.name, style = TaildotsStyles.body, color = colors.text)
+                        Text(
+                            text = "${rule.server} via ${rule.viaLabel} · ${rule.state}",
+                            style = TaildotsStyles.bodySmall,
+                            color = if (rule.unavailable) colors.signal else colors.muted,
+                            modifier = Modifier.testTag("vpn_local_name_state_${rule.name}"),
+                        )
+                    }
+                    Hairline()
+                }
+            }
+            item {
+                Spacer(Modifier.height(14.dp))
+                SectionLabel("From your tailnet")
+                Spacer(Modifier.height(6.dp))
+                if (!state.tailnetAvailable) {
+                    Text(
+                        text = "Tailscale is not set up on this phone.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_tailnet_dns_hidden"),
+                    )
+                } else {
+                    PillToggle(
+                        label = "Use your tailnet's rules",
+                        checked = state.tailnetDnsEnabled,
+                        onCheckedChange = onTailnetToggle,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "vpn_tailnet_dns_toggle",
+                    )
+                    Text(
+                        text = "Set by your tailnet's admin, read here and changed in Tailscale.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_tailnet_dns_note"),
+                    )
+                    if (state.tailnetDnsNotice != null) {
+                        Spacer(Modifier.height(6.dp))
+                        InfoBanner(message = state.tailnetDnsNotice, testTag = "vpn_tailnet_dns_notice")
+                    }
+                    if (state.tailnetRows.isEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "No tailnet rules yet.",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                        )
+                    } else {
+                        state.tailnetRows.forEach { row ->
+                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("vpn_tailnet_dns_row_${row.names}")) {
+                                Text(text = row.names, style = TaildotsStyles.body, color = colors.text)
+                                Text(text = "${row.server} · ${row.state}", style = TaildotsStyles.bodySmall, color = colors.muted)
+                            }
+                            Hairline()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
             }
         }
     }

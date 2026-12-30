@@ -86,6 +86,18 @@ data class VpnFlowActions(
     val onSetFilterRoutes: (Boolean) -> Unit = {},
     val onSetFilterDirect: (Boolean) -> Unit = {},
     val onSetFilterDirectApps: (Boolean) -> Unit = {},
+    val onOpenLocalNames: () -> Unit = {},
+    val onCloseLocalNames: () -> Unit = {},
+    val onLocalNamesBack: () -> Unit = {},
+    val onOpenAddLocalName: () -> Unit = {},
+    val onOpenEditLocalName: (String) -> Unit = {},
+    val onLocalNameInputChange: (String) -> Unit = {},
+    val onLocalNameServerChange: (String) -> Unit = {},
+    val onSelectLocalNameVia: (String) -> Unit = {},
+    val onDismissLocalNameDialog: () -> Unit = {},
+    val onSaveLocalName: () -> Unit = {},
+    val onRemoveLocalName: () -> Unit = {},
+    val onSetTailnetDns: (Boolean) -> Unit = {},
 ) {
     companion object {
         fun from(vm: VpnViewModel): VpnFlowActions = VpnFlowActions(
@@ -170,6 +182,18 @@ data class VpnFlowActions(
             onSetFilterRoutes = vm::setFilterRoutes,
             onSetFilterDirect = vm::setFilterDirect,
             onSetFilterDirectApps = vm::setFilterDirectApps,
+            onOpenLocalNames = vm::openLocalNames,
+            onCloseLocalNames = vm::closeLocalNames,
+            onLocalNamesBack = vm::localNamesBack,
+            onOpenAddLocalName = vm::openAddLocalName,
+            onOpenEditLocalName = vm::openEditLocalName,
+            onLocalNameInputChange = vm::onLocalNameInputChange,
+            onLocalNameServerChange = vm::onLocalNameServerChange,
+            onSelectLocalNameVia = vm::selectLocalNameVia,
+            onDismissLocalNameDialog = vm::dismissLocalNameDialog,
+            onSaveLocalName = vm::saveLocalName,
+            onRemoveLocalName = vm::removeLocalName,
+            onSetTailnetDns = vm::setTailnetDns,
         )
     }
 }

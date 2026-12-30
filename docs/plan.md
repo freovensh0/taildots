@@ -68,7 +68,7 @@ developed as a public GPL-3.0 repository.
 - [website-routes](features/website-routes.md) (In progress)
 - [app-blocking](features/app-blocking.md) (In progress)
 - [dns-filters](features/dns-filters.md) (In progress)
-- [local-names](features/local-names.md) (Approved)
+- [local-names](features/local-names.md) (In progress)
 - [proxy-chains](features/proxy-chains.md) (Approved)
 - [network-profiles](features/network-profiles.md) (Approved)
 - [backup-restore](features/backup-restore.md) (Approved)

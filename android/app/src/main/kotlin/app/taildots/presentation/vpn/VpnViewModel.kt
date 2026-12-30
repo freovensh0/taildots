@@ -41,6 +41,10 @@ import app.taildots.vpn.Sites
 import app.taildots.vpn.Filters
 import app.taildots.vpn.FilterDns
 import app.taildots.vpn.VpnFilter
+import app.taildots.vpn.DnsRule
+import app.taildots.vpn.DnsRules
+import app.taildots.vpn.TailnetDns
+import app.taildots.vpn.ROUTE_KIND_TAILNET
 import app.taildots.vpn.config.ConfigImport
 import app.taildots.vpn.config.ImportedConfig
 import app.taildots.vpn.config.QrDecode
@@ -106,6 +110,21 @@ data class VpnSubscriptionEntryRow(
     val insecure: Boolean,
     val selected: Boolean,
     val pending: Boolean,
+)
+
+data class LocalNameRuleRow(
+    val name: String,
+    val server: String,
+    val viaRouteId: String,
+    val viaLabel: String,
+    val state: String,
+    val unavailable: Boolean,
+)
+
+data class TailnetDnsRow(
+    val names: String,
+    val server: String,
+    val state: String,
 )
 
 data class FilterOptionRow(
@@ -481,6 +500,23 @@ data class VpnUiState(
     val filterPrivateDnsHint: String? = null,
     val filterProviderNote: String? = null,
     val filterBusy: Boolean = false,
+    val localNamesVisible: Boolean = false,
+    val localNameDialogVisible: Boolean = false,
+    val localNameOriginal: String? = null,
+    val localNameInput: String = "",
+    val localNameServer: String = "",
+    val localNameVia: String = "",
+    val localNameError: String? = null,
+    val localNameWarning: String? = null,
+    val localNameNotice: String? = null,
+    val localNameRules: List<LocalNameRuleRow> = emptyList(),
+    val localNameRoutes: List<Pair<String, String>> = emptyList(),
+    val localNameAppliedCount: Int = 0,
+    val localNameBrokenCount: Int = 0,
+    val tailnetDnsEnabled: Boolean = true,
+    val tailnetRows: List<TailnetDnsRow> = emptyList(),
+    val tailnetDnsNotice: String? = null,
+    val tailnetAvailable: Boolean = true,
 ) {
     val bannerError: String?
         get() = error ?: localError
@@ -1888,6 +1924,7 @@ class VpnViewModel(
     fun openProtection() {
         _state.update { it.copy(protectionVisible = true, filterValueDialogId = null, filterValueError = null) }
         rebuildProtection()
+        rebuildLocalNames()
     }
 
     fun closeProtection() {
@@ -1907,6 +1944,212 @@ class VpnViewModel(
             _state.update { it.copy(filterValueDialogId = null, filterValueInput = "", filterValueError = null) }
         } else {
             closeProtection()
+        }
+    }
+
+    fun openLocalNames() {
+        _state.update { it.copy(localNamesVisible = true, localNameDialogVisible = false, localNameError = null, localNameNotice = null) }
+        rebuildLocalNames()
+    }
+
+    fun closeLocalNames() {
+        _state.update {
+            it.copy(
+                localNamesVisible = false,
+                localNameDialogVisible = false,
+                localNameOriginal = null,
+                localNameInput = "",
+                localNameServer = "",
+                localNameVia = "",
+                localNameError = null,
+                localNameWarning = null,
+                localNameNotice = null,
+            )
+        }
+    }
+
+    fun localNamesBack() {
+        val current = _state.value
+        if (current.localNameDialogVisible) {
+            _state.update { it.copy(localNameDialogVisible = false, localNameError = null, localNameWarning = null, localNameInput = "", localNameServer = "", localNameVia = "", localNameOriginal = null) }
+        } else {
+            closeLocalNames()
+        }
+    }
+
+    fun rebuildLocalNames() {
+        val setup = currentSetup ?: return
+        val tailscale = _state.value.tailscaleSignedIn
+        val status = _state.value.tailscaleStatus
+        val routes = setup.routes.filter { it.kind == ROUTE_KIND_TAILNET || it.kind == ROUTE_KIND_WIREGUARD }
+        val rows = setup.dnsRules.map { rule ->
+            val route = setup.route(rule.viaRouteId)
+            val viaLabel = when {
+                route == null -> "Route removed"
+                else -> route.name
+            }
+            val validation = DnsRules.validate(rule, setup.setupForValidationOnly())
+            val state = when {
+                rule.viaRouteId == "tailnet" && !tailscale -> "Waiting for Tailscale to run"
+                route == null -> "Unavailable: route removed"
+                validation != null -> "Unavailable: $validation"
+                _state.value.phase != VpnPhase.On && _state.value.phase != VpnPhase.Paused -> "Applied when taildots is on"
+                else -> "Applied"
+            }
+            LocalNameRuleRow(rule.names, rule.server, rule.viaRouteId, viaLabel, state, validation != null || route == null)
+        }
+        val copy = setup.tailnetDnsCopy
+        val tailRows = copy?.routes?.map { route ->
+            val refused = route.servers.isEmpty() || route.servers.any { DnsRules.server(it.removeSuffix(":53")) == null }
+            TailnetDnsRow(route.names, route.servers.joinToString(", ").ifBlank { "None" }, if (refused) "Refused" else if (setup.tailnetDnsToggle) "Answered" else "Off")
+        }.orEmpty()
+        val notice = when {
+            copy == null -> "Not read from Tailscale yet."
+            copy.routes.isEmpty() -> "Your tailnet hasn't set any."
+            copy.confirmed.not() -> "Tailscale sign-in is in doubt. Sign in again before tailnet rules apply."
+            else -> null
+        }
+        _state.update {
+            it.copy(
+                localNameRules = rows,
+                localNameRoutes = routes.map { it.id to it.name },
+                localNameAppliedCount = rows.count { !it.unavailable },
+                localNameBrokenCount = rows.count { it.unavailable },
+                tailnetDnsEnabled = setup.tailnetDnsToggle,
+                tailnetRows = tailRows,
+                tailnetDnsNotice = notice,
+                tailnetAvailable = tailscale,
+            )
+        }
+    }
+
+    private fun VpnSetup.setupForValidationOnly(): VpnSetup = this
+
+    fun openAddLocalName() {
+        val setup = currentSetup ?: return
+        val routes = setup.routes.filter { it.kind == ROUTE_KIND_TAILNET || it.kind == ROUTE_KIND_WIREGUARD }
+        if (routes.isEmpty()) {
+            _state.update { it.copy(localNameNotice = "Add a Tailnet route or a WireGuard route in Routes first.") }
+            return
+        }
+        if (setup.dnsRules.size >= DnsRules.MAX) {
+            _state.update { it.copy(localNameNotice = "You can keep up to ${DnsRules.MAX}.") }
+            return
+        }
+        _state.update {
+            it.copy(
+                localNameDialogVisible = true,
+                localNameOriginal = null,
+                localNameInput = "",
+                localNameServer = "",
+                localNameVia = routes.first().id,
+                localNameError = null,
+                localNameWarning = null,
+            )
+        }
+    }
+
+    fun openEditLocalName(name: String) {
+        val rule = currentSetup?.dnsRules?.firstOrNull { it.names == name } ?: return
+        _state.update {
+            it.copy(
+                localNameDialogVisible = true,
+                localNameOriginal = name,
+                localNameInput = rule.names,
+                localNameServer = rule.server,
+                localNameVia = rule.viaRouteId,
+                localNameError = null,
+                localNameWarning = null,
+            )
+        }
+    }
+
+    fun onLocalNameInputChange(value: String) {
+        val canonical = DnsRules.canonical(value)
+        _state.update {
+            it.copy(
+                localNameInput = value,
+                localNameError = null,
+                localNameWarning = canonical?.let { name -> DnsRules.publicEnding(name) },
+            )
+        }
+    }
+
+    fun onLocalNameServerChange(value: String) {
+        _state.update { it.copy(localNameServer = value, localNameError = null) }
+    }
+
+    fun selectLocalNameVia(routeId: String) {
+        _state.update { it.copy(localNameVia = routeId, localNameError = null) }
+    }
+
+    fun dismissLocalNameDialog() {
+        _state.update {
+            it.copy(
+                localNameDialogVisible = false,
+                localNameOriginal = null,
+                localNameInput = "",
+                localNameServer = "",
+                localNameVia = "",
+                localNameError = null,
+                localNameWarning = null,
+            )
+        }
+    }
+
+    fun saveLocalName() {
+        val current = _state.value
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, localNameError = null) }
+            val result = withContext(ioDispatcher) {
+                controller.setDnsRule(current.localNameInput, current.localNameServer, current.localNameVia, current.localNameOriginal)
+            }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        localNameDialogVisible = false,
+                        localNameOriginal = null,
+                        localNameInput = "",
+                        localNameServer = "",
+                        localNameVia = "",
+                        localNameError = null,
+                        localNameWarning = null,
+                    )
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(providerBusy = false, localNameError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                else -> _state.update { it.copy(providerBusy = false) }
+            }
+        }
+    }
+
+    fun removeLocalName() {
+        val name = _state.value.localNameOriginal ?: return
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { controller.removeDnsRule(name) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(localNameDialogVisible = false, localNameOriginal = null, localNameError = null, localNameWarning = null)
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(localNameError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+                else -> Unit
+            }
+        }
+    }
+
+    fun setTailnetDns(enabled: Boolean) {
+        viewModelScope.launch {
+            val result = controller.setTailnetDns(enabled)
+            when (result) {
+                is VpnRouteResult.Success -> _state.update { it.copy(tailnetDnsEnabled = enabled) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+                else -> Unit
+            }
         }
     }
 
@@ -4092,6 +4335,7 @@ class VpnViewModel(
             rebuildSubscriptions()
             rebuildSites()
             rebuildProtection()
+            rebuildLocalNames()
             val page = _state.value.providerPageId
             if (page != null) {
                 val setup = storeState.setup

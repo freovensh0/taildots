@@ -1,7 +1,7 @@
 ---
 feature: local-names
 release: v0.4.0
-status: Approved
+status: In progress
 ---
 
 # Local names
