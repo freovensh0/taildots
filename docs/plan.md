@@ -70,7 +70,7 @@ developed as a public GPL-3.0 repository.
 - [dns-filters](features/dns-filters.md) (In progress)
 - [local-names](features/local-names.md) (In progress)
 - [proxy-chains](features/proxy-chains.md) (In progress)
-- [network-profiles](features/network-profiles.md) (Approved)
+- [network-profiles](features/network-profiles.md) (In progress)
 - [backup-restore](features/backup-restore.md) (Approved)
 - [widgets-tiles](features/widgets-tiles.md) (Approved)
 - [stats-speed](features/stats-speed.md) (Approved)

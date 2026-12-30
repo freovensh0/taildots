@@ -101,6 +101,11 @@ data class VpnFlowActions(
     val onOpenRouteVia: (String) -> Unit = {},
     val onDismissRouteVia: () -> Unit = {},
     val onChooseRouteVia: (String, String?, Boolean) -> Unit = { _, _, _ -> },
+    val onOpenNetworkProfiles: () -> Unit = {},
+    val onCloseNetworkProfiles: () -> Unit = {},
+    val onSetPerWifi: (Boolean) -> Unit = {},
+    val onSetNetworkRule: (String, String?) -> Unit = { _, _ -> },
+    val onSetWifiRule: (String, String?) -> Unit = { _, _ -> },
 ) {
     companion object {
         fun from(vm: VpnViewModel): VpnFlowActions = VpnFlowActions(
@@ -200,6 +205,11 @@ data class VpnFlowActions(
             onOpenRouteVia = vm::openRouteVia,
             onDismissRouteVia = vm::dismissRouteVia,
             onChooseRouteVia = vm::chooseRouteVia,
+            onOpenNetworkProfiles = vm::openNetworkProfiles,
+            onCloseNetworkProfiles = vm::closeNetworkProfiles,
+            onSetPerWifi = vm::setPerWifi,
+            onSetNetworkRule = vm::setNetworkRule,
+            onSetWifiRule = vm::setWifiRule,
         )
     }
 }

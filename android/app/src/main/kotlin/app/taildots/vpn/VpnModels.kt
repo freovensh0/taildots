@@ -83,6 +83,9 @@ data class VpnSetup(
     val dnsRules: List<DnsRule> = emptyList(),
     val tailnetDnsToggle: Boolean = true,
     val tailnetDnsCopy: TailnetDns? = null,
+    val onNet: Map<String, String> = emptyMap(),
+    val perWifi: Boolean = false,
+    val onWifi: Map<String, String> = emptyMap(),
 ) {
     val activeProfile: VpnProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()

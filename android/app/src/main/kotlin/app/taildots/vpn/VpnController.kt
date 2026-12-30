@@ -290,7 +290,7 @@ class VpnController(
         if (setup.activeProfileId == profile.id) {
             return@withLock VpnProfileResult.Invalid("Select another profile before deleting this one.")
         }
-        val next = VpnProfiles.delete(setup, profile.id)
+        val next = NetworkProfiles.applyDeleteProfile(setup, profile.id)
         writeProfileChange(next, reload = false)
     }
 
@@ -1254,6 +1254,39 @@ class VpnController(
         val problem = Via.viaProblem(setup, updated)
         if (problem != null) return@withLock VpnRouteResult.Invalid(problem)
         writeRouteChange(VpnRoutes.update(setup, updated), reload = true)
+    }
+
+    suspend fun setNetworkRule(kind: String, profileId: String?): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val next = try {
+            NetworkProfiles.setKindRule(setup, kind, profileId)
+        } catch (e: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(e.message ?: "Choose another profile.")
+        }
+        writeRouteChange(next, reload = false)
+    }
+
+    suspend fun setWifiRule(name: String, profileId: String?): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val next = try {
+            NetworkProfiles.setWifiRule(setup, name, profileId)
+        } catch (e: IllegalArgumentException) {
+            return@withLock VpnRouteResult.Invalid(e.message ?: "Choose another profile.")
+        }
+        writeRouteChange(next, reload = false)
+    }
+
+    suspend fun setPerWifi(enabled: Boolean): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        writeRouteChange(NetworkProfiles.setPerWifi(setup, enabled), reload = false)
+    }
+
+    suspend fun autoSwitchProfile(profileId: String): VpnProfileResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableProfileResult()
+        NetworkProfiles.validateRuleTarget(setup, profileId)?.let { return@withLock VpnProfileResult.Invalid(it) }
+        val active = setup.activeProfile ?: return@withLock unreadableProfileResult()
+        if (active.id == profileId) return@withLock VpnProfileResult.Success
+        writeProfileChange(VpnProfiles.select(setup, profileId), reload = true)
     }
 
     private fun safeMessage(error: Throwable): String {
