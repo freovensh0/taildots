@@ -36,6 +36,8 @@ import app.taildots.vpn.provider.ProviderStore
 import app.taildots.vpn.provider.Providers
 import app.taildots.vpn.provider.THIRD_PARTY_OPT
 import app.taildots.vpn.ROUTE_KIND_CONFIG
+import app.taildots.vpn.BLOCK
+import app.taildots.vpn.Sites
 import app.taildots.vpn.config.ConfigImport
 import app.taildots.vpn.config.ImportedConfig
 import app.taildots.vpn.config.QrDecode
@@ -101,6 +103,23 @@ data class VpnSubscriptionEntryRow(
     val insecure: Boolean,
     val selected: Boolean,
     val pending: Boolean,
+)
+
+data class SiteRuleRow(
+    val key: String,
+    val target: String,
+    val targetLabel: String,
+    val targetBadge: String,
+    val unavailableReason: String? = null,
+)
+
+data class SiteImportPreviewUi(
+    val newCount: Int,
+    val changedCount: Int,
+    val duplicateCount: Int,
+    val skipped: Int,
+    val shared: List<String>,
+    val totalAfter: Int,
 )
 
 data class VpnProviderRow(
@@ -416,6 +435,27 @@ data class VpnUiState(
     val subscriptionPageId: String? = null,
     val subscriptionEntries: List<VpnSubscriptionEntryRow> = emptyList(),
     val subscriptionPendingInsecure: Boolean = false,
+    val sitesVisible: Boolean = false,
+    val siteDialogVisible: Boolean = false,
+    val siteDialogKey: String? = null,
+    val siteInput: String = "",
+    val siteInputError: String? = null,
+    val siteTarget: String = BLOCK,
+    val siteSharedWarning: String? = null,
+    val siteConfirmShared: Boolean = false,
+    val sitesQuery: String = "",
+    val sitesNotice: String? = null,
+    val siteImportVisible: Boolean = false,
+    val siteImportText: String = "",
+    val siteImportError: String? = null,
+    val siteImportPreview: SiteImportPreviewUi? = null,
+    val siteUndoKeys: Set<String> = emptySet(),
+    val siteUndoVisible: Boolean = false,
+    val blockLan: Boolean = true,
+    val appBlockedCount: Int = 0,
+    val siteCount: Int = 0,
+    val siteAppliedCount: Int = 0,
+    val siteRows: List<SiteRuleRow> = emptyList(),
 ) {
     val bannerError: String?
         get() = error ?: localError
@@ -1540,6 +1580,283 @@ class VpnViewModel(
                 subscriptionPendingInsecure = sub.pendingInsecure,
                 subscriptionError = it.subscriptionError ?: sub.lastError,
             )
+        }
+    }
+
+    fun openSites() {
+        _state.update { it.copy(sitesVisible = true, sitesNotice = null, sitesQuery = "", siteUndoVisible = false, siteUndoKeys = emptySet()) }
+        rebuildSites()
+    }
+
+    fun closeSites() {
+        _state.update {
+            it.copy(
+                sitesVisible = false,
+                siteDialogVisible = false,
+                siteImportVisible = false,
+                siteUndoVisible = false,
+                siteUndoKeys = emptySet(),
+                sitesNotice = null,
+                siteInput = "",
+                siteInputError = null,
+                siteSharedWarning = null,
+                siteConfirmShared = false,
+                siteImportText = "",
+                siteImportError = null,
+                siteImportPreview = null,
+            )
+        }
+    }
+
+    fun sitesBack() {
+        val current = _state.value
+        when {
+            current.siteImportVisible -> _state.update {
+                it.copy(siteImportVisible = false, siteImportText = "", siteImportPreview = null, siteImportError = null)
+            }
+            current.siteDialogVisible -> _state.update {
+                it.copy(siteDialogVisible = false, siteDialogKey = null, siteInput = "", siteInputError = null, siteSharedWarning = null, siteConfirmShared = false)
+            }
+            else -> closeSites()
+        }
+    }
+
+    fun onSitesQueryChange(value: String) {
+        _state.update { it.copy(sitesQuery = value) }
+    }
+
+    fun rebuildSites() {
+        val setup = currentSetup ?: return
+        val active = setup.activeProfile ?: return
+        val rows = active.sites.entries.map { (key, target) ->
+            val label = when (target) {
+                BLOCK -> "Block"
+                DIRECT -> "Direct"
+                else -> setup.route(target)?.name ?: "Missing route"
+            }
+            val badge = when (target) {
+                BLOCK -> "BLOCK"
+                DIRECT -> "DIRECT"
+                else -> routeBadge(setup.route(target)?.kind)
+            }
+            val unavailable = when {
+                target == BLOCK || target == DIRECT -> null
+                setup.route(target) == null -> "Route no longer exists. Pick another destination."
+                setup.route(target)?.kind == ROUTE_KIND_SOCKS5 -> "Phone proxy routes can't be used for website rules."
+                else -> null
+            }
+            SiteRuleRow(key, target, label, badge, unavailable)
+        }.sortedBy { it.key }
+        _state.update { ui ->
+            ui.copy(
+                siteCount = rows.size,
+                siteAppliedCount = rows.count { it.unavailableReason == null },
+                siteRows = rows,
+                siteUndoVisible = ui.siteUndoVisible && ui.siteUndoKeys.isNotEmpty(),
+            )
+        }
+    }
+
+    fun openAddSite() {
+        _state.update {
+            it.copy(
+                siteDialogVisible = true,
+                siteDialogKey = null,
+                siteInput = "",
+                siteInputError = null,
+                siteTarget = BLOCK,
+                siteSharedWarning = null,
+                siteConfirmShared = false,
+                siteUndoVisible = false,
+                siteUndoKeys = emptySet(),
+            )
+        }
+    }
+
+    fun openSiteEditor(key: String) {
+        val target = currentSetup?.activeProfile?.sites?.get(key) ?: return
+        _state.update {
+            it.copy(
+                siteDialogVisible = true,
+                siteDialogKey = key,
+                siteInput = key,
+                siteInputError = null,
+                siteTarget = target,
+                siteSharedWarning = null,
+                siteConfirmShared = false,
+                siteUndoVisible = false,
+                siteUndoKeys = emptySet(),
+            )
+        }
+    }
+
+    fun onSiteInputChange(value: String) {
+        val refusal = runCatching { Sites.refusal(value) }.getOrNull()
+        _state.update {
+            it.copy(
+                siteInput = value,
+                siteInputError = null,
+                siteSharedWarning = if (refusal != null && refusal.contains("shared ending")) refusal else null,
+                siteConfirmShared = false,
+            )
+        }
+    }
+
+    fun selectSiteTarget(target: String) {
+        _state.update { it.copy(siteTarget = target) }
+    }
+
+    fun confirmSharedSite() {
+        _state.update { it.copy(siteConfirmShared = true, siteSharedWarning = null) }
+    }
+
+    fun saveSite() {
+        val current = _state.value
+        val input = if (current.siteDialogKey != null) current.siteDialogKey else current.siteInput
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, siteInputError = null) }
+            val result = withContext(ioDispatcher) {
+                controller.setSiteRule(input.orEmpty(), current.siteTarget, current.siteConfirmShared)
+            }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        siteDialogVisible = false,
+                        siteDialogKey = null,
+                        siteInput = "",
+                        siteInputError = null,
+                        siteSharedWarning = null,
+                        siteUndoVisible = false,
+                        siteUndoKeys = emptySet(),
+                    )
+                }
+                is VpnRouteResult.NeedsConfirmation -> _state.update {
+                    it.copy(providerBusy = false, siteSharedWarning = result.message)
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(providerBusy = false, siteInputError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+            }
+        }
+    }
+
+    fun removeSite(key: String) {
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { controller.removeSiteRule(key) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(siteDialogVisible = false, siteDialogKey = null, siteInputError = null, siteUndoVisible = false, siteUndoKeys = emptySet())
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(siteInputError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+                else -> Unit
+            }
+        }
+    }
+
+    fun openSiteImport() {
+        _state.update {
+            it.copy(
+                siteImportVisible = true,
+                siteImportText = "",
+                siteImportError = null,
+                siteImportPreview = null,
+            )
+        }
+    }
+
+    fun onSiteImportTextChange(value: String) {
+        val active = currentSetup?.activeProfile
+        if (active == null) return
+        val preview = runCatching { Sites.importPreview(value, active.sites) }.getOrNull()
+        _state.update { ui ->
+            val total = preview?.let { active.sites.size + it.names.size + it.changed.size } ?: active.sites.size
+            ui.copy(
+                siteImportText = value,
+                siteImportError = if (preview == null && value.isNotEmpty()) "That list is too large to import." else null,
+                siteImportPreview = preview?.let {
+                    SiteImportPreviewUi(
+                        newCount = it.names.size,
+                        changedCount = it.changed.size,
+                        duplicateCount = it.duplicates.size,
+                        skipped = it.skipped.size,
+                        shared = it.shared,
+                        totalAfter = total,
+                    )
+                },
+            )
+        }
+    }
+
+    fun confirmSiteImport() {
+        val current = _state.value
+        val preview = current.siteImportPreview
+        if (preview == null || (preview.shared.isNotEmpty() && !current.siteConfirmShared)) {
+            _state.update { it.copy(siteImportError = "Review the shared endings before importing.") }
+            return
+        }
+        val active = currentSetup?.activeProfile ?: return
+        val parsed = runCatching { Sites.importPreview(current.siteImportText, active.sites) }.getOrNull()
+            ?: return
+        val additions = parsed.names + parsed.changed
+        viewModelScope.launch {
+            _state.update { it.copy(providerBusy = true, siteImportError = null) }
+            val result = withContext(ioDispatcher) { controller.importWebsiteBlocklist(current.siteImportText) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(
+                        providerBusy = false,
+                        siteImportVisible = false,
+                        siteImportText = "",
+                        siteImportPreview = null,
+                        siteUndoKeys = additions,
+                        siteUndoVisible = true,
+                    )
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(providerBusy = false, siteImportError = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(providerBusy = false, localError = result.message) }
+                else -> _state.update { it.copy(providerBusy = false) }
+            }
+        }
+    }
+
+    fun confirmSiteImportShared() {
+        _state.update { it.copy(siteConfirmShared = true) }
+    }
+
+    fun undoSiteImport() {
+        val keys = _state.value.siteUndoKeys
+        if (keys.isEmpty()) {
+            _state.update { it.copy(siteUndoVisible = false, sitesNotice = "That change can no longer be undone.") }
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) { controller.undoWebsiteBlocklist(keys) }
+            when (result) {
+                is VpnRouteResult.Success -> _state.update {
+                    it.copy(siteUndoKeys = emptySet(), siteUndoVisible = false, sitesNotice = "Import undone.")
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(siteUndoKeys = emptySet(), siteUndoVisible = false, sitesNotice = result.message) }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+                else -> Unit
+            }
+        }
+    }
+
+    fun setBlockLan(enabled: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(appsApplying = true, appsNotice = null) }
+            val result = controller.setBlockLan(enabled)
+            when (result) {
+                is VpnAppResult.Success -> _state.update { it.copy(appsApplying = false) }
+                is VpnAppResult.Invalid -> _state.update { it.copy(appsApplying = false, appsNotice = result.message) }
+                is VpnAppResult.SaveFailed -> _state.update { it.copy(appsApplying = false, localError = result.message) }
+                is VpnAppResult.Unreadable -> _state.update { it.copy(appsApplying = false, localError = result.message) }
+            }
         }
     }
 
@@ -2933,7 +3250,7 @@ class VpnViewModel(
                 appsChoiceLockdownNote = lockdownNote,
                 appsChoiceSharedUidNote = sharedNote,
                 appsChoiceUnavailableReason = row?.takeIf { it.stale || it.missingRoute || it.missingIdentity }?.reason
-                    ?: if (storedChoice != null && storedChoice != DIRECT && current?.route(storedChoice) == null) {
+                    ?: if (storedChoice != null && storedChoice != DIRECT && storedChoice != BLOCK && current?.route(storedChoice) == null) {
                         "Route missing"
                     } else null,
             )
@@ -3348,6 +3665,7 @@ class VpnViewModel(
             }
             val reason = plan.problems[pkg]
                 ?: when {
+                    assignment == BLOCK -> "No traffic while taildots is on"
                     missingRoute -> "Route missing"
                     stale -> "Signing identity changed"
                     missingIdentity -> "Signing identity unavailable"
@@ -3365,11 +3683,13 @@ class VpnViewModel(
                     if (defaultLabel == null) "Follow default" else "Default: $defaultLabel"
                 }
                 assignment == DIRECT -> "Direct"
+                assignment == BLOCK -> "Blocked"
                 else -> setup.route(assignment)?.name ?: "Route missing"
             }
             val badge = when {
                 assignment == null -> ""
                 assignment == DIRECT -> "DIRECT"
+                assignment == BLOCK -> "BLOCK"
                 stale || missingRoute || missingIdentity -> "REVIEW"
                 else -> routeBadge(setup.route(assignment)?.kind)
             }
@@ -3378,7 +3698,11 @@ class VpnViewModel(
                 val names = sharedPackages.joinToString(", ") { sibling ->
                     loadedApps?.firstOrNull { it.packageName == sibling }?.label ?: sibling
                 }
-                "Shares a user ID with $names; stays inside the VPN and follows ${if (names.contains(",")) "them" else "it"}."
+                if (assignment == BLOCK || sharedPackages.any { active.apps[it] == BLOCK } || pkg in plan.blocked) {
+                    "Shares a user ID with blocked $names; stays blocked too."
+                } else {
+                    "Shares a user ID with $names; stays inside the VPN and follows ${if (names.contains(",")) "them" else "it"}."
+                }
             } else {
                 null
             }
@@ -3419,8 +3743,8 @@ class VpnViewModel(
             val packages = grouped.getValue(choice)
             VpnAppGroup(
                 routeId = choice,
-                label = if (choice == DIRECT) "Direct" else setup.route(choice)?.name ?: "Route missing",
-                badge = if (choice == DIRECT) "DIRECT" else routeBadge(setup.route(choice)?.kind),
+                label = when (choice) { DIRECT -> "Direct"; BLOCK -> "Blocked"; else -> setup.route(choice)?.name ?: "Route missing" },
+                badge = when (choice) { DIRECT -> "DIRECT"; BLOCK -> "BLOCK"; else -> routeBadge(setup.route(choice)?.kind) },
                 packages = packages,
             )
         }
@@ -3449,6 +3773,8 @@ class VpnViewModel(
             .takeIf { it.isNotEmpty() }
         _state.update {
             it.copy(
+                blockLan = active.blockLan,
+                appBlockedCount = allPackages.count { pkg -> pkg in plan.blocked || active.apps[pkg] == BLOCK },
                 appGroups = groups,
                 followDefaultCount = followDefault,
                 appStaleCount = plan.stale.size,
@@ -3547,6 +3873,7 @@ class VpnViewModel(
                         loading = false,
                         unreadableMessage = null,
                         activeProfileName = active?.name.orEmpty(),
+                        blockLan = active?.blockLan ?: true,
                         profiles = setup.profiles.map { profile ->
                             VpnProfileRow(
                                 id = profile.id,
@@ -3564,6 +3891,7 @@ class VpnViewModel(
             rebuildChoiceState()
             rebuildProviders()
             rebuildSubscriptions()
+            rebuildSites()
             val page = _state.value.providerPageId
             if (page != null) {
                 val setup = storeState.setup

@@ -817,9 +817,11 @@ class VpnProviderScreenUiTest {
                     onExitRouteNameChange = {},
                     onConfirmExitRoute = {},
                     onDismissRouteDialogs = {},
-                    onProviderBack = onBack,
-                    onProviderInputChange = onInput,
-                    onSubmitProviderSignIn = onSubmit,
+                    flow = app.taildots.ui.vpn.VpnFlowActions(
+                        onProviderBack = onBack,
+                        onProviderInputChange = onInput,
+                        onSubmitProviderSignIn = onSubmit,
+                    ),
                 )
             }
         }

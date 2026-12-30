@@ -65,8 +65,8 @@ developed as a public GPL-3.0 repository.
 
 - [vpn-providers](features/vpn-providers.md) (In progress)
 - [config-import](features/config-import.md) (In progress)
-- [website-routes](features/website-routes.md) (Approved)
-- [app-blocking](features/app-blocking.md) (Approved)
+- [website-routes](features/website-routes.md) (In progress)
+- [app-blocking](features/app-blocking.md) (In progress)
 - [dns-filters](features/dns-filters.md) (Approved)
 - [local-names](features/local-names.md) (Approved)
 - [proxy-chains](features/proxy-chains.md) (Approved)

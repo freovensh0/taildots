@@ -1075,6 +1075,78 @@ class VpnController(
         writeRouteChange(next, reload = true)
     }
 
+    suspend fun setBlockLan(enabled: Boolean): VpnAppResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableAppResult()
+        val active = setup.activeProfile ?: return@withLock VpnAppResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        if (active.blockLan == enabled) return@withLock VpnAppResult.Success
+        val next = VpnSetup(
+            version = setup.version,
+            routes = setup.routes,
+            profiles = setup.profiles.map { if (it.id == active.id) it.copy(blockLan = enabled) else it },
+            activeProfileId = setup.activeProfileId,
+            providerAccounts = setup.providerAccounts,
+            providerOptions = setup.providerOptions,
+            providerCatalogs = setup.providerCatalogs,
+            providerSignedOut = setup.providerSignedOut,
+            subscriptions = setup.subscriptions,
+        )
+        writeAppChange(next)
+    }
+
+    suspend fun setSiteRule(rawName: String, target: String, confirmShared: Boolean = false): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val error = Sites.refusal(rawName)?.let { refusal ->
+            if (refusal.contains("shared ending")) {
+                if (!confirmShared) return@withLock VpnRouteResult.NeedsConfirmation(refusal)
+                null
+            } else refusal
+        }
+        if (error != null) return@withLock VpnRouteResult.Invalid(error)
+        val key = Sites.clean(rawName) ?: return@withLock VpnRouteResult.Invalid("That isn't a website address. Try one like example.com")
+        if (target != DIRECT && target != BLOCK) {
+            val route = setup.route(target)?.takeIf { it.kind != ROUTE_KIND_SOCKS5 }
+                ?: return@withLock VpnRouteResult.Invalid("That route can't be used for website rules.")
+            if (route.kind == ROUTE_KIND_SOCKS5) return@withLock VpnRouteResult.Invalid("Phone proxy routes can't be used for website rules.")
+        }
+        val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        if (key !in active.sites && active.sites.size >= Sites.MAX) {
+            return@withLock VpnRouteResult.Invalid("You can keep up to ${Sites.MAX_TEXT} websites in a profile.")
+        }
+        val nextProfile = Sites.withRule(active, key, target)
+        writeSiteChange(setup.copy(profiles = setup.profiles.map { if (it.id == active.id) nextProfile else it }))
+    }
+
+    suspend fun removeSiteRule(key: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        if (key !in active.sites) return@withLock VpnRouteResult.Success
+        val nextProfile = Sites.removeRule(active, key)
+        writeSiteChange(setup.copy(profiles = setup.profiles.map { if (it.id == active.id) nextProfile else it }))
+    }
+
+    suspend fun importWebsiteBlocklist(text: String): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        val preview = runCatching { Sites.importPreview(text, active.sites) }.getOrNull()
+            ?: return@withLock VpnRouteResult.Invalid("That list is too large to import.")
+        val additions = preview.names + preview.changed
+        if (additions.isEmpty()) return@withLock VpnRouteResult.Invalid("No new websites were found to block.")
+        if (active.sites.size - preview.changed.count { active.sites[it] == BLOCK } + additions.size > Sites.MAX) {
+            return@withLock VpnRouteResult.Invalid("You can keep up to ${Sites.MAX_TEXT} websites in a profile.")
+        }
+        val updated = active.copy(sites = active.sites + additions.associateWith { BLOCK })
+        writeSiteChange(setup.copy(profiles = setup.profiles.map { if (it.id == active.id) updated else it }))
+    }
+
+    suspend fun undoWebsiteBlocklist(keys: Set<String>): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val active = setup.activeProfile ?: return@withLock VpnRouteResult.Unreadable(VPN_UNREADABLE_MESSAGE)
+        val revert = keys.filter { active.sites[it] == BLOCK }.toSet()
+        if (revert.isEmpty()) return@withLock VpnRouteResult.Invalid("That change can no longer be undone.")
+        val updated = active.copy(sites = active.sites - revert)
+        writeSiteChange(setup.copy(profiles = setup.profiles.map { if (it.id == active.id) updated else it }))
+    }
+
     private fun safeMessage(error: Throwable): String {
         val message = error.message?.trim().orEmpty()
         if (message.isEmpty() || message.length > 240) return "Check its settings."
@@ -1318,6 +1390,10 @@ class VpnController(
             val gateway = companion
                 ?: return@withLock VpnAppResult.Invalid("Installed app checks are unavailable.")
             val label = VpnApps.appLabel(gateway, pkg)
+            if (choice == BLOCK) {
+                nextProfile = VpnApps.setAssignment(nextProfile, pkg, BLOCK, "")
+                continue
+            }
             if (choice != DIRECT && setup.route(choice) == null) {
                 return@withLock VpnAppResult.Invalid("App '$label' uses a route that no longer exists. Choose another route in VPN.")
             }
@@ -1423,6 +1499,18 @@ class VpnController(
     private fun unreadableRouteResult(): VpnRouteResult.Unreadable {
         val state = store.state.value as? VpnStoreState.Unreadable
         return VpnRouteResult.Unreadable(state?.message ?: VPN_UNREADABLE_MESSAGE)
+    }
+
+    private fun writeSiteChange(next: VpnSetup): VpnRouteResult {
+        val result = store.update { next }
+        return when (result) {
+            is VpnStoreResult.Success -> {
+                dispatchReloadLocked()
+                VpnRouteResult.Success
+            }
+            is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
+        }
     }
 
     private fun writeProfileChange(next: VpnSetup, reload: Boolean): VpnProfileResult {

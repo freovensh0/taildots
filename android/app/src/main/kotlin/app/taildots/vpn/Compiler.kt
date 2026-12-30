@@ -97,10 +97,16 @@ class Compiler(
             VpnApps.unchecked(setup, profile, input.lockdown, input.selfPackage)
         }
         appPlan.problems.values.firstOrNull()?.let { throw VpnCompileException(it) }
+        val blockedSites = profile.sites.filterValues { it == BLOCK }
+        val blockedPackages = appPlan.blocked.sorted()
+        val blockLan = profile.blockLan
         val activeIds = linkedSetOf<String>()
         if (defaultId != DIRECT) activeIds += defaultId
         appPlan.activeRouteIds.forEach { id ->
             if (id != DIRECT && id != defaultId) activeIds += id
+        }
+        profile.sites.values.forEach { id ->
+            if (id != DIRECT && id != BLOCK) activeIds += id
         }
         val compiled = LinkedHashMap<String, CompiledRoute>()
         val tailscaleRoutes = LinkedHashMap<String, VpnRoute>()
@@ -116,6 +122,9 @@ class Compiler(
                 tailscaleRoutes[id] = route
                 compiled[id] = CompiledRoute(tag = TS_TAG)
                 continue
+            }
+            if (profile.sites.values.any { it == id } && route.kind == ROUTE_KIND_SOCKS5) {
+                throw VpnCompileException("Website rules can't use phone proxy route '${safeRouteName(route)}'.")
             }
             val result = when {
                 route.kind == ROUTE_KIND_CONFIG -> try {
@@ -175,8 +184,29 @@ class Compiler(
         val routeRules = buildJsonArray {
             add(obj("inbound" to arr("tun"), "protocol" to "dns", "action" to "hijack-dns"))
             add(obj("inbound" to arr("tun"), "port" to 53, "network" to "udp", "action" to "hijack-dns"))
+            if (blockedPackages.isNotEmpty()) {
+                val names = strings(blockedPackages)
+                add(obj("package_name" to names, "action" to "reject", "no_drop" to true))
+                add(obj("package_name" to names, "action" to "reject"))
+                if (blockLan) {
+                    add(obj("package_name" to names, "ip_cidr" to strings(LOCAL_NETWORKS), "action" to "reject"))
+                }
+            }
             if (companionPackages.isNotEmpty()) {
                 add(obj("package_name" to strings(companionPackages), "outbound" to DIRECT))
+            }
+            val siteRuns = Sites.runs(profile.sites.filterValues { it != BLOCK })
+            for ((target, names) in siteRuns) {
+                val tag = if (target == DIRECT) DIRECT else compiled[target]?.tag ?: continue
+                add(obj("domain_suffix" to strings(names.map { if (it.startsWith("*.")) "." + it.substring(2) else it }), "outbound" to tag))
+            }
+            for (site in blockedSites.keys) {
+                if (site.startsWith("*.")) {
+                    add(obj("domain_suffix" to ".${site.substring(2)}", "action" to "reject", "no_drop" to true))
+                } else {
+                    add(obj("domain" to site, "action" to "reject", "no_drop" to true))
+                    add(obj("domain_suffix" to site, "action" to "reject", "no_drop" to true))
+                }
             }
             for ((id, packages) in assignments) {
                 val packageNames = JsonArray(packages.sorted().map(::JsonPrimitive))
@@ -221,6 +251,17 @@ class Compiler(
             } else "dns-r-$id"
         }
         val dnsRules = buildJsonArray {
+            if (blockedPackages.isNotEmpty()) {
+                add(obj("package_name" to strings(blockedPackages), "action" to "reject"))
+            }
+            for (site in blockedSites.keys) {
+                if (site.startsWith("*.")) {
+                    add(obj("domain_suffix" to ".${site.substring(2)}", "action" to "reject"))
+                } else {
+                    add(obj("domain" to site, "action" to "reject"))
+                    add(obj("domain_suffix" to site, "action" to "reject"))
+                }
+            }
             compiled.values.forEach { route -> route.dnsRules.forEach { add(it) } }
             if (companionPackages.isNotEmpty()) {
                 add(obj("package_name" to strings(companionPackages), "server" to "local"))
@@ -233,6 +274,13 @@ class Compiler(
                 if (id == defaultId) {
                     dnsFinal = dnsTagFor(id)
                 }
+            }
+            for ((target, names) in Sites.runs(profile.sites.filterValues { it != BLOCK })) {
+                val server = when {
+                    target == DIRECT -> if (defaultId == DIRECT) "local" else "local"
+                    else -> dnsTagFor(target)
+                }
+                add(obj("domain_suffix" to strings(names.map { if (it.startsWith("*.")) "." + it.substring(2) else it }), "server" to server))
             }
             val directPackages = assignments[DIRECT].orEmpty().sorted()
             if (directPackages.isNotEmpty() && defaultId != DIRECT && dnsFinal != "local") {
@@ -283,6 +331,13 @@ class Compiler(
                     tailscale?.dnsServers?.forEach { add(it) }
                 }
                 putJsonArray("rules") { dnsRules.forEach { add(it) } }
+                if (profile.sites.isNotEmpty()) {
+                    putJsonObject("fakeip") {
+                        put("enabled", true)
+                        put("inet4_range", "198.18.0.0/15")
+                        put("inet6_range", "fc00::/18")
+                    }
+                }
                 put("final", dnsFinal)
                 put("strategy", "ipv4_only")
             }
@@ -583,6 +638,10 @@ class Compiler(
             dnsServers = listOf(obj("type" to "udp", "tag" to dnsTag, "server" to dnsServer, "detour" to tag)),
         )
     }
+
+    private val LOCAL_NETWORKS = listOf(
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4",
+    )
 
     private val VMESS_ID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 

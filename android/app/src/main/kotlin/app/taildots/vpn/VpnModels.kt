@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 // Derived from Unbraid vpn and data models, GPL-3.0-or-later.
 
 const val DIRECT = "direct"
+const val BLOCK = "block"
 const val TS_TAG = "home-ts"
 const val ROUTE_KIND_TAILNET = "tailnet"
 const val ROUTE_KIND_TAILSCALE_EXIT = "tailscale_exit"
@@ -61,6 +62,8 @@ data class VpnProfile(
     val defaultRouteId: String? = null,
     val apps: Map<String, String> = emptyMap(),
     val appSigners: Map<String, String> = emptyMap(),
+    val sites: Map<String, String> = emptyMap(),
+    val blockLan: Boolean = true,
 )
 
 @Serializable
@@ -91,8 +94,9 @@ data class VpnSetup(
         globalTailnetRouteId(profile)?.let { ids += it }
         profile.apps.forEach { (pkg, id) ->
             if (installedPackages != null && pkg !in installedPackages) return@forEach
-            if (id != DIRECT) ids += id
+            if (id != DIRECT && id != BLOCK) ids += id
         }
+        profile.sites.values.forEach { id -> if (id != DIRECT && id != BLOCK) ids += id }
         return ids.toList()
     }
 
@@ -330,10 +334,15 @@ object VpnRoutes {
         setup.profiles.mapNotNull { profile ->
             val uses = mutableListOf<String>()
             if (profile.defaultRouteId == routeId) uses += "default"
-            val apps = profile.apps.filterValues { it == routeId }.keys.sorted()
+            val apps = profile.apps.entries.filter { it.value == routeId }.map { it.key }.sorted()
             if (apps.isNotEmpty()) uses += "apps: ${apps.joinToString(", ")}"
+            val sites = profile.sites.entries.filter { it.value == routeId }.map { it.key }.sorted()
+            if (sites.isNotEmpty()) uses += "websites: ${sites.take(3).joinToString(", ")}${if (sites.size > 3) " and ${sites.size - 3} more" else ""}"
             if (uses.isEmpty()) null else "${profile.name} (${uses.joinToString(" and ")})"
         }
+
+    fun referencingSites(setup: VpnSetup, routeId: String): List<String> =
+        setup.profiles.flatMap { profile -> profile.sites.entries.filter { it.value == routeId }.map { it.key } }
 
     fun referencingRoutes(setup: VpnSetup, provider: String): List<String> =
         setup.routes.filter { it.kind == ROUTE_KIND_PROVIDER && it.provider == provider }.map { it.name }

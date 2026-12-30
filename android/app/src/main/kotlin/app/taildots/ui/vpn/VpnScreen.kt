@@ -59,6 +59,9 @@ import app.taildots.presentation.vpn.VpnSubscriptionRow
 import app.taildots.presentation.vpn.VpnSubscriptionEntryRow
 import app.taildots.vpn.config.QrResult
 import app.taildots.vpn.config.QrDecode
+import app.taildots.presentation.vpn.SiteImportPreviewUi
+import app.taildots.vpn.BLOCK
+import app.taildots.vpn.Sites
 import app.taildots.vpn.DIRECT
 import app.taildots.vpn.ROUTE_KIND_OPENVPN
 import app.taildots.vpn.ROUTE_KIND_SHADOWSOCKS
@@ -199,60 +202,7 @@ fun VpnScreen(
     onApplyBulkAssignment: (String?) -> Unit = {},
     onRemoveNotInstalledApp: (String) -> Unit = {},
     onResetAppAssignment: (String) -> Unit = {},
-    onOpenProviders: () -> Unit = {},
-    onCloseProviders: () -> Unit = {},
-    onProviderBack: () -> Unit = {},
-    onOpenProviderChooser: () -> Unit = {},
-    onOpenProviderSignIn: (String) -> Unit = {},
-    onProviderInputChange: (String, String) -> Unit = { _, _ -> },
-    onSubmitProviderSignIn: () -> Unit = {},
-    onProviderChallengeChange: (String) -> Unit = {},
-    onSubmitProviderChallenge: () -> Unit = {},
-    onConfirmProviderSlots: () -> Unit = {},
-    onCancelProviderChallenge: () -> Unit = {},
-    onOpenProviderPage: (String) -> Unit = {},
-    onSetProviderOption: (String, String, String) -> Unit = { _, _, _ -> },
-    onConfirmThirdParty: (String) -> Unit = {},
-    onDismissThirdParty: () -> Unit = {},
-    onRefreshProvider: (String) -> Unit = {},
-    onSignOutProvider: (String) -> Unit = {},
-    onOpenAddProviderRoute: (String) -> Unit = {},
-    onDismissProviderRouteDialog: () -> Unit = {},
-    onProviderRouteNameChange: (String) -> Unit = {},
-    onSelectProviderRouteProtocol: (String) -> Unit = {},
-    onSelectProviderRouteProtect: (String) -> Unit = {},
-    onOpenProviderPicker: () -> Unit = {},
-    onProviderPickerQueryChange: (String) -> Unit = {},
-    onSelectProviderCountry: (String, String, String?, String?, String) -> Unit = { _, _, _, _, _ -> },
-    onSelectProviderServer: (String, ProviderServer) -> Unit = { _, _ -> },
-    onChooseProviderAutomatic: (String) -> Unit = {},
-    onSaveProviderRoute: () -> Unit = {},
-    onOpenConfigDialog: () -> Unit = {},
-    onCloseConfigDialog: () -> Unit = {},
-    onConfigLinkChange: (String) -> Unit = {},
-    onConfigNameChange: (String) -> Unit = {},
-    onSubmitConfigRoute: () -> Unit = {},
-    onConfirmInsecureConfig: () -> Unit = {},
-    onConfigQrResult: (QrResult) -> Unit = {},
-    onOpenConfigEditor: (String) -> Unit = {},
-    onCloseConfigEditor: () -> Unit = {},
-    onConfigEditNameChange: (String) -> Unit = {},
-    onSaveConfigRename: () -> Unit = {},
-    onOpenConfigReplace: (String) -> Unit = {},
-    onOpenSubscriptions: () -> Unit = {},
-    onCloseSubscriptions: () -> Unit = {},
-    onSubscriptionsBack: () -> Unit = {},
-    onOpenSubscriptionAdd: () -> Unit = {},
-    onSubscriptionNameChange: (String) -> Unit = {},
-    onSubscriptionUrlChange: (String) -> Unit = {},
-    onSubmitSubscription: () -> Unit = {},
-    onOpenSubscriptionPage: (String) -> Unit = {},
-    onRefreshSubscription: (String) -> Unit = {},
-    onConfirmSubscriptionInsecure: (String) -> Unit = {},
-    onRemoveSubscription: (String) -> Unit = {},
-    onToggleSubscriptionEntry: (String) -> Unit = {},
-    onAddSelectedSubscriptionEntries: () -> Unit = {},
-    onConfirmAddSelectedInsecure: () -> Unit = {},
+    flow: VpnFlowActions = VpnFlowActions(),
 ) {
     val colors = LocalTaildotsColors.current
     var profilesDialogVisible by rememberSaveable { mutableStateOf(false) }
@@ -335,7 +285,7 @@ fun VpnScreen(
     }
     if (state.providerFlowVisible) {
         Dialog(
-            onDismissRequest = onProviderBack,
+            onDismissRequest = flow.onProviderBack,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             Surface(
@@ -354,62 +304,101 @@ fun VpnScreen(
                 ) {
                     ProviderFlowContent(
                         state = state,
-                        onBack = onProviderBack,
-                        onOpenChooser = onOpenProviderChooser,
-                        onOpenSignIn = onOpenProviderSignIn,
-                        onInputChange = onProviderInputChange,
-                        onSubmitSignIn = onSubmitProviderSignIn,
-                        onChallengeChange = onProviderChallengeChange,
-                        onSubmitChallenge = onSubmitProviderChallenge,
-                        onConfirmSlots = onConfirmProviderSlots,
-                        onCancelChallenge = onCancelProviderChallenge,
-                        onOpenPage = onOpenProviderPage,
-                        onSetOption = onSetProviderOption,
-                        onConfirmThirdParty = onConfirmThirdParty,
-                        onDismissThirdParty = onDismissThirdParty,
-                        onRefresh = onRefreshProvider,
-                        onSignOut = onSignOutProvider,
-                        onAddRoute = onOpenAddProviderRoute,
-                        onDismissRouteDialog = onDismissProviderRouteDialog,
-                        onRouteNameChange = onProviderRouteNameChange,
-                        onSelectProtocol = onSelectProviderRouteProtocol,
-                        onSelectProtect = onSelectProviderRouteProtect,
-                        onOpenPicker = onOpenProviderPicker,
-                        onPickerQueryChange = onProviderPickerQueryChange,
-                        onSelectCountry = onSelectProviderCountry,
-                        onSelectServer = onSelectProviderServer,
-                        onChooseAutomatic = onChooseProviderAutomatic,
-                        onSaveRoute = onSaveProviderRoute,
+                        onBack = flow.onProviderBack,
+                        onOpenChooser = flow.onOpenProviderChooser,
+                        onOpenSignIn = flow.onOpenProviderSignIn,
+                        onInputChange = flow.onProviderInputChange,
+                        onSubmitSignIn = flow.onSubmitProviderSignIn,
+                        onChallengeChange = flow.onProviderChallengeChange,
+                        onSubmitChallenge = flow.onSubmitProviderChallenge,
+                        onConfirmSlots = flow.onConfirmProviderSlots,
+                        onCancelChallenge = flow.onCancelProviderChallenge,
+                        onOpenPage = flow.onOpenProviderPage,
+                        onSetOption = flow.onSetProviderOption,
+                        onConfirmThirdParty = flow.onConfirmThirdParty,
+                        onDismissThirdParty = flow.onDismissThirdParty,
+                        onRefresh = flow.onRefreshProvider,
+                        onSignOut = flow.onSignOutProvider,
+                        onAddRoute = flow.onOpenAddProviderRoute,
+                        onDismissRouteDialog = flow.onDismissProviderRouteDialog,
+                        onRouteNameChange = flow.onProviderRouteNameChange,
+                        onSelectProtocol = flow.onSelectProviderRouteProtocol,
+                        onSelectProtect = flow.onSelectProviderRouteProtect,
+                        onOpenPicker = flow.onOpenProviderPicker,
+                        onPickerQueryChange = flow.onProviderPickerQueryChange,
+                        onSelectCountry = flow.onSelectProviderCountry,
+                        onSelectServer = flow.onSelectProviderServer,
+                        onChooseAutomatic = flow.onChooseProviderAutomatic,
+                        onSaveRoute = flow.onSaveProviderRoute,
                     )
                 }
             }
         }
     }
 
+
+    if (state.sitesVisible || state.siteDialogVisible || state.siteImportVisible) {
+        Dialog(
+            onDismissRequest = flow.onSitesBack,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize().testTag("vpn_sites_modal"),
+                color = LocalTaildotsColors.current.canvas,
+                contentColor = LocalTaildotsColors.current.text,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    SitesFlow(
+                        state = state,
+                        onBack = flow.onSitesBack,
+                        onQueryChange = flow.onSitesQueryChange,
+                        onOpenAdd = flow.onOpenAddSite,
+                        onOpenEditor = flow.onOpenSiteEditor,
+                        onSiteInputChange = flow.onSiteInputChange,
+                        onSelectTarget = flow.onSelectSiteTarget,
+                        onConfirmShared = flow.onConfirmSharedSite,
+                        onSave = flow.onSaveSite,
+                        onRemove = flow.onRemoveSite,
+                        onOpenImport = flow.onOpenSiteImport,
+                        onImportTextChange = flow.onSiteImportTextChange,
+                        onConfirmImport = flow.onConfirmSiteImport,
+                        onConfirmImportShared = flow.onConfirmSiteImportShared,
+                        onUndo = flow.onUndoSiteImport,
+                    )
+                }
+            }
+        }
+    }
     if (state.configDialogVisible) {
         ConfigLinkDialog(
             state = state,
-            onDismiss = onCloseConfigDialog,
-            onLinkChange = onConfigLinkChange,
-            onNameChange = onConfigNameChange,
-            onSubmit = onSubmitConfigRoute,
-            onConfirmInsecure = onConfirmInsecureConfig,
-            onQrResult = onConfigQrResult,
+            onDismiss = flow.onCloseConfigDialog,
+            onLinkChange = flow.onConfigLinkChange,
+            onNameChange = flow.onConfigNameChange,
+            onSubmit = flow.onSubmitConfigRoute,
+            onConfirmInsecure = flow.onConfirmInsecureConfig,
+            onQrResult = flow.onConfigQrResult,
         )
     }
     if (state.configEditDialogId != null) {
         QuietDialog(
             title = "Edit config route",
-            onDismiss = onCloseConfigEditor,
+            onDismiss = flow.onCloseConfigEditor,
             modifier = Modifier.testTag("vpn_config_edit_dialog"),
             actions = {
-                PillButton(text = "Cancel", onClick = onCloseConfigEditor, testTag = "vpn_config_edit_cancel")
-                PillButton(text = "Save", onClick = onSaveConfigRename, style = PillStyle.Active, testTag = "vpn_config_edit_save")
+                PillButton(text = "Cancel", onClick = flow.onCloseConfigEditor, testTag = "vpn_config_edit_cancel")
+                PillButton(text = "Save", onClick = flow.onSaveConfigRename, style = PillStyle.Active, testTag = "vpn_config_edit_save")
             },
         ) {
             QuietTextField(
                 value = state.configEditName,
-                onValueChange = onConfigEditNameChange,
+                onValueChange = flow.onConfigEditNameChange,
                 placeholder = "Route name",
                 error = state.configEditError,
                 testTag = "vpn_config_edit_name",
@@ -418,12 +407,12 @@ fun VpnScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(
                     text = "Replace config",
-                    onClick = { onOpenConfigReplace(state.configEditDialogId.orEmpty()) },
+                    onClick = { flow.onOpenConfigReplace(state.configEditDialogId.orEmpty()) },
                     testTag = "vpn_config_edit_replace",
                 )
                 PillButton(
                     text = "Remove",
-                    onClick = { onRemoveRoute(state.configEditDialogId.orEmpty()); onCloseConfigEditor() },
+                    onClick = { onRemoveRoute(state.configEditDialogId.orEmpty()); flow.onCloseConfigEditor() },
                     style = PillStyle.Signal,
                     testTag = "vpn_config_edit_remove",
                 )
@@ -432,7 +421,7 @@ fun VpnScreen(
     }
     if (state.subscriptionsVisible || state.subscriptionAddVisible || state.subscriptionPageId != null) {
         Dialog(
-            onDismissRequest = onSubscriptionsBack,
+            onDismissRequest = flow.onSubscriptionsBack,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             Surface(
@@ -449,18 +438,18 @@ fun VpnScreen(
                 ) {
                     SubscriptionFlow(
                         state = state,
-                        onBack = onSubscriptionsBack,
-                        onOpenAdd = onOpenSubscriptionAdd,
-                        onNameChange = onSubscriptionNameChange,
-                        onUrlChange = onSubscriptionUrlChange,
-                        onSubmit = onSubmitSubscription,
-                        onOpenPage = onOpenSubscriptionPage,
-                        onRefresh = onRefreshSubscription,
-                        onConfirmInsecure = onConfirmSubscriptionInsecure,
-                        onRemove = onRemoveSubscription,
-                        onToggleEntry = onToggleSubscriptionEntry,
-                        onAddSelected = onAddSelectedSubscriptionEntries,
-                        onConfirmAddSelected = onConfirmAddSelectedInsecure,
+                        onBack = flow.onSubscriptionsBack,
+                        onOpenAdd = flow.onOpenSubscriptionAdd,
+                        onNameChange = flow.onSubscriptionNameChange,
+                        onUrlChange = flow.onSubscriptionUrlChange,
+                        onSubmit = flow.onSubmitSubscription,
+                        onOpenPage = flow.onOpenSubscriptionPage,
+                        onRefresh = flow.onRefreshSubscription,
+                        onConfirmInsecure = flow.onConfirmSubscriptionInsecure,
+                        onRemove = flow.onRemoveSubscription,
+                        onToggleEntry = flow.onToggleSubscriptionEntry,
+                        onAddSelected = flow.onAddSelectedSubscriptionEntries,
+                        onConfirmAddSelected = flow.onConfirmAddSelectedInsecure,
                     )
                 }
             }
@@ -469,11 +458,11 @@ fun VpnScreen(
     if (state.configInsecurePending) {
         QuietDialog(
             title = "Import insecure config?",
-            onDismiss = onCloseConfigDialog,
+            onDismiss = flow.onCloseConfigDialog,
             modifier = Modifier.testTag("vpn_config_insecure_dialog"),
             actions = {
-                PillButton(text = "Cancel", onClick = onCloseConfigDialog, testTag = "vpn_config_insecure_cancel")
-                PillButton(text = "Import anyway", onClick = onConfirmInsecureConfig, style = PillStyle.Signal, testTag = "vpn_config_insecure_confirm")
+                PillButton(text = "Cancel", onClick = flow.onCloseConfigDialog, testTag = "vpn_config_insecure_cancel")
+                PillButton(text = "Import anyway", onClick = flow.onConfirmInsecureConfig, style = PillStyle.Signal, testTag = "vpn_config_insecure_confirm")
             },
         ) {
             Text(
@@ -669,6 +658,13 @@ fun VpnScreen(
                 modifier = Modifier.weight(1f),
                 testTag = "vpn_tab_apps",
             )
+            PillToggle(
+                label = "Websites",
+                checked = tab == VpnTab.Websites,
+                onCheckedChange = { if (it) tab = VpnTab.Websites },
+                modifier = Modifier.weight(1f),
+                testTag = "vpn_tab_websites",
+            )
         }
         Spacer(Modifier.height(16.dp))
 
@@ -678,11 +674,20 @@ fun VpnScreen(
                 onOpenAddRoute = onOpenAddRoute,
                 onOpenRouteEditor = onOpenRouteEditor,
                 onRemoveRoute = onRemoveRoute,
-                onOpenProviders = onOpenProviders,
+                onOpenProviders = flow.onOpenProviders,
             )
             VpnTab.Apps -> AppsSection(
                 state = state,
                 onOpenAppsSelector = onOpenAppsSelector,
+                onSetBlockLan = flow.onSetBlockLan,
+            )
+            VpnTab.Websites -> SitesSection(
+                state = state,
+                onSitesQueryChange = flow.onSitesQueryChange,
+                onOpenAddSite = flow.onOpenAddSite,
+                onOpenSiteEditor = flow.onOpenSiteEditor,
+                onOpenSiteImport = flow.onOpenSiteImport,
+                onUndoSiteImport = flow.onUndoSiteImport,
             )
         }
     }
@@ -821,8 +826,8 @@ fun VpnScreen(
             onChooseOpenVpn = onChooseOpenVpn,
             onChooseShadowsocks = onChooseShadowsocks,
             onChooseSocks5 = onChooseSocks5,
-            onChooseConfig = onOpenConfigDialog,
-            onChooseSubscription = { onCloseSubscriptions(); onOpenSubscriptions(); onOpenSubscriptionAdd() },
+            onChooseConfig = flow.onOpenConfigDialog,
+            onChooseSubscription = { flow.onCloseSubscriptions(); flow.onOpenSubscriptions(); flow.onOpenSubscriptionAdd() },
         )
     }
 
@@ -1017,6 +1022,7 @@ private fun ConnectionControls(
 private enum class VpnTab {
     Routes,
     Apps,
+    Websites,
 }
 
 @Composable
@@ -2320,10 +2326,38 @@ private fun formatRemaining(ms: Long): String {
 private fun AppsSection(
     state: VpnUiState,
     onOpenAppsSelector: () -> Unit,
+    onSetBlockLan: (Boolean) -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Apps")
     Spacer(Modifier.height(8.dp))
+    if (state.appBlockedCount > 0) {
+        Text(
+            text = "${state.appBlockedCount} blocked app${if (state.appBlockedCount == 1) "" else "s"} · Block has no effect while paused or off",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.testTag("vpn_apps_block_summary"),
+        )
+        Spacer(Modifier.height(6.dp))
+        PillToggle(
+            label = "Block the local network too",
+            checked = state.blockLan,
+            onCheckedChange = onSetBlockLan,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "vpn_apps_block_lan",
+        )
+        Text(
+            text = if (state.blockLan) {
+                "Blocked apps cannot reach devices on Wi-Fi either. While an app is blocked the local network goes through taildots, so casting or printing may not find devices."
+            } else {
+                "The local network stays outside taildots. A blocked app cannot reach the internet but can reach devices on Wi-Fi."
+            },
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.testTag("vpn_apps_block_lan_desc"),
+        )
+        Spacer(Modifier.height(8.dp))
+    }
     if (state.appGroups.isEmpty() && state.appNotInstalledCount == 0) {
         EmptyState(
             title = "No apps assigned",
@@ -2869,6 +2903,7 @@ private fun BulkActionBar(
         val routeChoices = buildList {
             add("Follow default" to null)
             add("Direct" to DIRECT)
+            add("Block" to BLOCK)
             state.routes.forEach { route -> add(route.name to route.id) }
         }
         var rowItems = mutableListOf<Pair<String, String?>>()
@@ -2968,6 +3003,18 @@ private fun AppChoiceSheet(
                 ),
             )
         }
+        add(
+            VpnAppChoice(
+                id = BLOCK,
+                title = "Block",
+                badge = "BLOCK",
+                subtitle = "No traffic",
+                detail = "This app can't connect to anything while taildots is connected. Paused or off, taildots blocks nothing.",
+                current = state.appsChoicePackage?.let { pkg ->
+                    state.appsRows.firstOrNull { it.packageName == pkg }?.assignment == BLOCK
+                } == true,
+            ),
+        )
     }
     LazyColumn(
         modifier = Modifier
@@ -4099,3 +4146,323 @@ private fun SubscriptionFlow(
 
 private fun formatSubscriptionTime(at: Long): String =
     if (at <= 0L) "never" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))
+
+@Composable
+private fun SitesSection(
+    state: VpnUiState,
+    onSitesQueryChange: (String) -> Unit,
+    onOpenAddSite: () -> Unit,
+    onOpenSiteEditor: (String) -> Unit,
+    onOpenSiteImport: () -> Unit,
+    onUndoSiteImport: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    SectionLabel("Websites")
+    Spacer(Modifier.height(8.dp))
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "Configured websites: ${state.siteCount}",
+            style = TaildotsStyles.bodySmall,
+            color = colors.muted,
+            modifier = Modifier.weight(1f).testTag("vpn_sites_summary"),
+        )
+        PillButton(text = "Add website", onClick = onOpenAddSite, testTag = "vpn_sites_add")
+    }
+    Spacer(Modifier.height(6.dp))
+    PillButton(
+        text = "Import list",
+        onClick = onOpenSiteImport,
+        modifier = Modifier.fillMaxWidth(),
+        testTag = "vpn_sites_import",
+    )
+    if (state.siteUndoVisible) {
+        Spacer(Modifier.height(6.dp))
+        InfoBanner(message = "Website list imported.", testTag = "vpn_sites_imported")
+        Spacer(Modifier.height(6.dp))
+        PillButton(text = "Undo", onClick = onUndoSiteImport, testTag = "vpn_sites_undo")
+    }
+    if (state.sitesNotice != null) {
+        Spacer(Modifier.height(6.dp))
+        InfoBanner(message = state.sitesNotice, testTag = "vpn_sites_notice")
+    }
+    Spacer(Modifier.height(8.dp))
+    if (state.siteRows.any { it.key != BLOCK }) {
+        QuietTextField(
+            value = state.sitesQuery,
+            onValueChange = onSitesQueryChange,
+            placeholder = "Search websites",
+            testTag = "vpn_sites_search",
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+    if (state.siteRows.isEmpty()) {
+        EmptyState(
+            title = "No website rules",
+            body = "Add a website or import a hosts list to route or block domains.",
+            testTag = "vpn_sites_empty",
+        )
+    } else {
+        val query = state.sitesQuery.trim()
+        val visible = state.siteRows.filter { query.isEmpty() || it.key.contains(query, true) || it.targetLabel.contains(query, true) }
+        if (visible.isEmpty()) {
+            EmptyState(
+                title = "No websites match",
+                body = "Try another search.",
+                testTag = "vpn_sites_no_match",
+            )
+        } else {
+            visible.forEach { row ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vpn_site_${row.key}")
+                        .clickable { onOpenSiteEditor(row.key) }
+                        .padding(vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = row.key, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.weight(1f))
+                        RouteBadge(row.targetBadge, "vpn_site_badge_${row.key}")
+                    }
+                    Text(text = row.targetLabel, style = TaildotsStyles.bodySmall, color = colors.muted)
+                    if (row.unavailableReason != null) {
+                        Text(
+                            text = row.unavailableReason,
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.signal,
+                            modifier = Modifier.testTag("vpn_site_unavailable_${row.key}"),
+                        )
+                    }
+                }
+                Hairline()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SitesFlow(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onOpenAdd: () -> Unit,
+    onOpenEditor: (String) -> Unit,
+    onSiteInputChange: (String) -> Unit,
+    onSelectTarget: (String) -> Unit,
+    onConfirmShared: () -> Unit,
+    onSave: () -> Unit,
+    onRemove: (String) -> Unit,
+    onOpenImport: () -> Unit,
+    onImportTextChange: (String) -> Unit,
+    onConfirmImport: () -> Unit,
+    onConfirmImportShared: () -> Unit,
+    onUndo: () -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    when {
+        state.siteImportVisible -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_site_import")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_site_import_back")
+                    DotMatrixTitle(text = "Import list", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "One website per line, or a hosts list. Every valid entry is added as Block.",
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                QuietTextField(
+                    value = state.siteImportText,
+                    onValueChange = onImportTextChange,
+                    placeholder = "example.com\n0.0.0.0 ads.example.com",
+                    error = state.siteImportError,
+                    testTag = "vpn_site_import_text",
+                )
+                val preview = state.siteImportPreview
+                if (preview != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "${preview.newCount} new · ${preview.changedCount} changed · ${preview.duplicateCount} duplicate · ${preview.skipped} skipped · ${preview.totalAfter} total",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.text,
+                        modifier = Modifier.testTag("vpn_site_import_preview"),
+                    )
+                    if (preview.shared.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        InfoBanner(
+                            message = "Shared endings in this list: ${preview.shared.joinToString(", ")}. They cover every name under them.",
+                            testTag = "vpn_site_import_shared",
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        PillButton(
+                            text = "Accept shared endings",
+                            onClick = onConfirmImportShared,
+                            style = if (state.siteConfirmShared) PillStyle.Active else PillStyle.Idle,
+                            testTag = "vpn_site_import_shared_confirm",
+                        )
+                    }
+                    if (preview.totalAfter > Sites.MAX) {
+                        Spacer(Modifier.height(6.dp))
+                        ErrorBanner(
+                            message = "The list would exceed ${Sites.MAX_TEXT} websites. Remove some lines first.",
+                            testTag = "vpn_site_import_limit",
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                PillButton(
+                    text = "Import as Block",
+                    onClick = onConfirmImport,
+                    enabled = !state.providerBusy && preview != null && preview.newCount + preview.changedCount > 0,
+                    style = PillStyle.Active,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "vpn_site_import_confirm",
+                )
+            }
+        }
+        state.siteDialogVisible -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_site_dialog")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_site_dialog_back")
+                    DotMatrixTitle(
+                        text = if (state.siteDialogKey != null) "Edit website" else "Add website",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                QuietTextField(
+                    value = state.siteInput,
+                    onValueChange = onSiteInputChange,
+                    placeholder = "example.com",
+                    error = state.siteInputError,
+                    testTag = "vpn_site_input",
+                )
+                if (state.siteSharedWarning != null) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = state.siteSharedWarning, testTag = "vpn_site_shared_warning")
+                    Spacer(Modifier.height(6.dp))
+                    PillButton(
+                        text = "Save with shared ending",
+                        onClick = onConfirmShared,
+                        style = if (state.siteConfirmShared) PillStyle.Active else PillStyle.Idle,
+                        testTag = "vpn_site_shared_confirm",
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(text = "Send this website to", style = TaildotsStyles.label, color = colors.muted)
+                Spacer(Modifier.height(6.dp))
+                val choices = buildList {
+                    add(Triple(BLOCK, "Block", "BLOCK"))
+                    add(Triple(DIRECT, "Direct", "DIRECT"))
+                    state.routes.filter { it.kind != app.taildots.vpn.ROUTE_KIND_SOCKS5 }.forEach { r ->
+                        add(Triple(r.id, r.name, r.badge))
+                    }
+                }
+                choices.forEach { (id, label, badge) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = state.siteTarget == id, role = Role.RadioButton, onClick = { onSelectTarget(id) })
+                            .padding(vertical = 8.dp)
+                            .testTag("vpn_site_target_$id"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RouteBadge(badge, "vpn_site_target_badge_$id")
+                        Spacer(Modifier.size(8.dp))
+                        Text(text = label, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.weight(1f))
+                        if (state.siteTarget == id) {
+                            Text(text = "SELECTED", style = TaildotsStyles.label, color = colors.muted)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "A rule covers the website and all its subdomains. Routes cannot be phone proxies.",
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.siteDialogKey != null) {
+                        PillButton(
+                            text = "Remove",
+                            onClick = { onRemove(state.siteDialogKey) },
+                            enabled = !state.providerBusy,
+                            style = PillStyle.Signal,
+                            testTag = "vpn_site_remove",
+                        )
+                    }
+                    PillButton(
+                        text = "Save",
+                        onClick = onSave,
+                        enabled = !state.providerBusy,
+                        style = PillStyle.Active,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "vpn_site_save",
+                    )
+                }
+            }
+        }
+        else -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_sites_screen")) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_sites_back")
+                    DotMatrixTitle(text = "Websites", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(text = "Add website", onClick = onOpenAdd, modifier = Modifier.weight(1f), testTag = "vpn_sites_screen_add")
+                    PillButton(text = "Import list", onClick = onOpenImport, modifier = Modifier.weight(1f), testTag = "vpn_sites_screen_import")
+                }
+                if (state.siteUndoVisible) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = "Website list imported.", testTag = "vpn_sites_screen_imported")
+                    Spacer(Modifier.height(6.dp))
+                    PillButton(text = "Undo", onClick = onUndo, testTag = "vpn_sites_screen_undo")
+                }
+                if (state.sitesNotice != null) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoBanner(message = state.sitesNotice, testTag = "vpn_sites_screen_notice")
+                }
+                Spacer(Modifier.height(10.dp))
+                QuietTextField(
+                    value = state.sitesQuery,
+                    onValueChange = onQueryChange,
+                    placeholder = "Search websites",
+                    testTag = "vpn_sites_screen_search",
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            if (state.siteRows.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "No website rules",
+                        body = "Add a website or import a hosts list to route or block domains.",
+                        testTag = "vpn_sites_screen_empty",
+                    )
+                }
+            } else {
+                items(state.siteRows, key = { it.key }) { row ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vpn_site_row_${row.key}")
+                            .clickable { onOpenEditor(row.key) }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = row.key, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.weight(1f))
+                            RouteBadge(row.targetBadge, "vpn_site_row_badge_${row.key}")
+                        }
+                        Text(text = row.targetLabel, style = TaildotsStyles.bodySmall, color = colors.muted)
+                        if (row.unavailableReason != null) {
+                            Text(text = row.unavailableReason, style = TaildotsStyles.bodySmall, color = colors.signal)
+                        }
+                    }
+                    Hairline()
+                }
+            }
+        }
+    }
+}

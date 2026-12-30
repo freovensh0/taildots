@@ -72,6 +72,9 @@ data class VpnAppPlan(
     val exclusions: List<String>,
     /** Direct package to the installed sibling packages that keep it inside the TUN. */
     val sharedUidBlocked: Map<String, List<String>>,
+    /** Installed packages assigned Block, including shared-UID kin. */
+    val blocked: Set<String> = emptySet(),
+    val blockLan: Boolean = true,
     val activeRouteIds: List<String>,
     val lockdown: Boolean,
 ) {
@@ -117,6 +120,10 @@ object VpnApps {
             }
             val label = appLabel(gateway, pkg)
             var failed = false
+            if (routeId == BLOCK) {
+                stored[pkg] = BLOCK
+                continue
+            }
             if (routeId != DIRECT && setup.route(routeId) == null) {
                 missingRoute += pkg
                 problems[pkg] = "App '$label' uses a route that no longer exists. Re-choose its route in VPN."
@@ -145,7 +152,21 @@ object VpnApps {
         val assignments = LinkedHashMap<String, String>(stored)
         val exclusions = LinkedHashSet<String>()
         val sharedUidBlocked = LinkedHashMap<String, List<String>>()
-
+        val blocked = LinkedHashSet<String>()
+        stored.filterValues { it == BLOCK }.keys.forEach { blocked += it }
+        for ((pkg, routeId) in stored) {
+            if (routeId == BLOCK) continue
+            val uid = gateway?.let { gw -> runCatching { gw.uid(pkg) }.getOrNull() }
+            val owners: List<String> = if (gateway != null && uid != null) {
+                runCatching { gateway.packagesForUid(uid) }.getOrDefault(emptyList())
+            } else emptyList()
+            val blockedKin = owners.filter { it != selfPackage && it in blocked }
+            if (blockedKin.isNotEmpty()) {
+                blocked += pkg
+                sharedUidBlocked[pkg] = blockedKin.sorted()
+                assignments.remove(pkg)
+            }
+        }
         for ((pkg, routeId) in stored) {
             if (routeId != DIRECT) continue
             val uid = gateway?.let { gw -> runCatching { gw.uid(pkg) }.getOrNull() }
@@ -172,6 +193,26 @@ object VpnApps {
             }
         }
 
+        if (gateway != null) {
+            val uidOwners = LinkedHashMap<Int, MutableList<String>>()
+            for (pkg in installed) {
+                val uid = runCatching { gateway.uid(pkg) }.getOrNull() ?: continue
+                uidOwners.getOrPut(uid) { mutableListOf() } += pkg
+            }
+            for ((_, owners) in uidOwners) {
+                val blockedOwners = owners.filter { it in blocked }
+                if (blockedOwners.isNotEmpty()) {
+                    for (pkg in owners) {
+                        if (pkg !in blocked) {
+                            blocked += pkg
+                            sharedUidBlocked[pkg] = blockedOwners.sorted()
+                            assignments.remove(pkg)
+                        }
+                    }
+                }
+            }
+        }
+        blocked.forEach { assignments.remove(it) }
         val activeIds = linkedSetOf<String>()
         if (defaultRouteId != null && defaultRouteId != DIRECT) activeIds += defaultRouteId
         setup.globalTailnetRouteId(profile)?.let { activeIds += it }
@@ -188,6 +229,8 @@ object VpnApps {
             problems = problems,
             exclusions = exclusions.toList(),
             sharedUidBlocked = sharedUidBlocked,
+            blocked = blocked.toSet(),
+            blockLan = profile.blockLan,
             activeRouteIds = activeIds.toList(),
             lockdown = lockdown,
         )
@@ -196,17 +239,19 @@ object VpnApps {
     /** Legacy compile plan used when no device gateway is supplied. */
     fun unchecked(setup: VpnSetup, profile: VpnProfile, lockdown: Boolean, selfPackage: String): VpnAppPlan {
         val stored = profile.apps.filterKeys { it != selfPackage }.toMap()
-        val missing = stored.filter { (_, id) -> id != DIRECT && setup.route(id) == null }
+        val blocked = stored.filterValues { it == BLOCK }.keys
+        val missing = stored.filter { (_, id) -> id != DIRECT && id != BLOCK && setup.route(id) == null }
         val problems = missing.entries.associate { (pkg, _) ->
             pkg to "App '$pkg' uses a route that no longer exists. Re-choose its route in VPN."
         }
         val valid = stored.filterKeys { it !in problems }
         val exclusions = if (lockdown) emptyList() else valid.filterValues { it == DIRECT }.keys.sorted()
+        val blockedValid = valid.filterValues { it == BLOCK }.keys
         val defaultRouteId = profile.defaultRouteId?.takeIf { it.isNotBlank() }
         val activeIds = linkedSetOf<String>()
         if (defaultRouteId != null && defaultRouteId != DIRECT) activeIds += defaultRouteId
         setup.globalTailnetRouteId(profile)?.let { activeIds += it }
-        valid.values.forEach { id -> if (id != DIRECT) activeIds += id }
+        valid.values.forEach { id -> if (id != DIRECT && id != BLOCK) activeIds += id }
         return VpnAppPlan(
             installed = valid.keys,
             uninstalled = emptySet(),
@@ -218,6 +263,8 @@ object VpnApps {
             problems = problems,
             exclusions = exclusions,
             sharedUidBlocked = emptyMap(),
+            blocked = blockedValid,
+            blockLan = profile.blockLan,
             activeRouteIds = activeIds.toList(),
             lockdown = lockdown,
         )
@@ -270,10 +317,17 @@ object VpnApps {
     }
 
     fun setAssignment(profile: VpnProfile, packageName: String, routeId: String, pin: String): VpnProfile =
-        profile.copy(
-            apps = profile.apps + (packageName to routeId),
-            appSigners = profile.appSigners + (packageName to pin),
-        )
+        if (routeId == BLOCK) {
+            profile.copy(
+                apps = profile.apps + (packageName to BLOCK),
+                appSigners = profile.appSigners - packageName,
+            )
+        } else {
+            profile.copy(
+                apps = profile.apps + (packageName to routeId),
+                appSigners = profile.appSigners + (packageName to pin),
+            )
+        }
 
     fun updateActiveProfile(setup: VpnSetup, transform: (VpnProfile) -> VpnProfile): VpnSetup {
         val active = setup.activeProfile ?: return setup
