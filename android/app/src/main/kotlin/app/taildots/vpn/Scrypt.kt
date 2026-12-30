@@ -3,7 +3,7 @@ package app.taildots.vpn
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-/** scrypt (RFC 7914), memory-hard: Android has no Argon2 or scrypt of its own, and a library would be far larger than this. */
+// scrypt RFC 7914, memory-hard and self-contained.
 internal object Scrypt {
     fun derive(pass: ByteArray, salt: ByteArray, n: Int, r: Int, p: Int, len: Int): ByteArray {
         require(n > 1 && n and (n - 1) == 0 && r > 0 && p > 0)
@@ -19,7 +19,7 @@ internal object Scrypt {
 
     /** PBKDF2-HMAC-SHA256 with one iteration, as scrypt uses it. */
     private fun pbkdf2(pass: ByteArray, salt: ByteArray, len: Int): ByteArray {
-        // HMAC pads a short key with zeros, so an empty one is the same as a single zero byte (which the API accepts).
+        // HMAC pads a short key with zeros, so an empty one matches a single zero byte.
         val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(pass.takeIf { it.isNotEmpty() } ?: ByteArray(1), "HmacSHA256")) }
         val out = ByteArray(len)
         var i = 1
