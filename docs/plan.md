@@ -61,6 +61,20 @@ developed as a public GPL-3.0 repository.
 - [own-vpn-proxies](features/own-vpn-proxies.md) (Done)
 - [per-app-routing](features/per-app-routing.md) (Done)
 
+#### v0.4.0 — Android parity
+
+- [vpn-providers](features/vpn-providers.md) (Approved)
+- [config-import](features/config-import.md) (Approved)
+- [website-routes](features/website-routes.md) (Approved)
+- [app-blocking](features/app-blocking.md) (Approved)
+- [dns-filters](features/dns-filters.md) (Approved)
+- [local-names](features/local-names.md) (Approved)
+- [proxy-chains](features/proxy-chains.md) (Approved)
+- [network-profiles](features/network-profiles.md) (Approved)
+- [backup-restore](features/backup-restore.md) (Approved)
+- [widgets-tiles](features/widgets-tiles.md) (Approved)
+- [stats-speed](features/stats-speed.md) (Approved)
+
 Feature docs for later releases are written when each release's plan is opened.
 
 ## Candidate features (not scheduled)
