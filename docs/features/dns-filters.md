@@ -1,7 +1,7 @@
 ---
 feature: dns-filters
 release: v0.4.0
-status: Approved
+status: In progress
 ---
 
 # DNS filters

@@ -62,6 +62,8 @@ import app.taildots.vpn.config.QrDecode
 import app.taildots.presentation.vpn.SiteImportPreviewUi
 import app.taildots.vpn.BLOCK
 import app.taildots.vpn.Sites
+import app.taildots.vpn.Filters
+import app.taildots.presentation.vpn.FilterOptionRow
 import app.taildots.vpn.DIRECT
 import app.taildots.vpn.ROUTE_KIND_OPENVPN
 import app.taildots.vpn.ROUTE_KIND_SHADOWSOCKS
@@ -337,6 +339,39 @@ fun VpnScreen(
     }
 
 
+
+    if (state.protectionVisible || state.filterValueDialogId != null) {
+        Dialog(
+            onDismissRequest = flow.onProtectionBack,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize().testTag("vpn_protection_modal"),
+                color = LocalTaildotsColors.current.canvas,
+                contentColor = LocalTaildotsColors.current.text,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    ProtectionFlow(
+                        state = state,
+                        onBack = flow.onProtectionBack,
+                        onSelectFilter = flow.onSelectFilter,
+                        onValueChange = flow.onFilterValueChange,
+                        onDismissValue = flow.onDismissFilterValue,
+                        onSaveValue = flow.onSaveFilterValue,
+                        onRoutesChange = flow.onSetFilterRoutes,
+                        onDirectChange = flow.onSetFilterDirect,
+                        onDirectAppsChange = flow.onSetFilterDirectApps,
+                    )
+                }
+            }
+        }
+    }
     if (state.sitesVisible || state.siteDialogVisible || state.siteImportVisible) {
         Dialog(
             onDismissRequest = flow.onSitesBack,
@@ -568,6 +603,24 @@ fun VpnScreen(
                         text = "Default route",
                         onClick = onOpenDefaultPicker,
                         testTag = "vpn_default_route",
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Protection: ${state.filterSummary}",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.weight(1f).testTag("vpn_protection_summary"),
+                    )
+                    PillButton(
+                        text = "Protection",
+                        onClick = flow.onOpenProtection,
+                        testTag = "vpn_protection_entry",
                     )
                 }
                 if (state.alwaysOn || state.lockdown) {
@@ -4462,6 +4515,173 @@ private fun SitesFlow(
                     }
                     Hairline()
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProtectionFlow(
+    state: VpnUiState,
+    onBack: () -> Unit,
+    onSelectFilter: (String?) -> Unit,
+    onValueChange: (String) -> Unit,
+    onDismissValue: () -> Unit,
+    onSaveValue: () -> Unit,
+    onRoutesChange: (Boolean) -> Unit,
+    onDirectChange: (Boolean) -> Unit,
+    onDirectAppsChange: (Boolean) -> Unit,
+) {
+    val colors = LocalTaildotsColors.current
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_protection_screen")) {
+        item(key = "header") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton(text = "Back", onClick = onBack, icon = R.drawable.ic_back, testTag = "vpn_protection_back")
+                    DotMatrixTitle(text = "Protection", modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = state.filterSummary,
+                    style = TaildotsStyles.body,
+                    color = colors.text,
+                    modifier = Modifier.testTag("vpn_protection_current"),
+                )
+                if (state.filterNotApplied) {
+                    Spacer(Modifier.height(6.dp))
+                    InfoBanner(message = "This filter is selected but no scope applies it yet.", testTag = "vpn_protection_not_applied")
+                }
+                if (state.filterProviderNote != null) {
+                    Spacer(Modifier.height(6.dp))
+                    InfoBanner(message = state.filterProviderNote, testTag = "vpn_protection_provider_note")
+                }
+                Spacer(Modifier.height(12.dp))
+                SectionLabel("DNS filter")
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        items(state.filterOptions, key = { it.id ?: "none" }) { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = option.selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelectFilter(option.id) },
+                    )
+                    .padding(vertical = 10.dp)
+                    .testTag("vpn_filter_option_${option.id ?: "none"}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = option.name, style = TaildotsStyles.body, color = colors.text)
+                    Text(text = option.description, style = TaildotsStyles.bodySmall, color = colors.muted)
+                    if (option.detail != null) {
+                        Text(text = option.detail, style = TaildotsStyles.bodySmall, color = colors.muted)
+                    }
+                }
+                if (option.selected) {
+                    Text(text = "SELECTED", style = TaildotsStyles.label, color = colors.muted, modifier = Modifier.testTag("vpn_filter_selected_${option.id ?: "none"}"))
+                }
+            }
+            Hairline()
+        }
+        val selectedId = state.filterOptions.firstOrNull { it.selected }?.id
+        if (selectedId != null) {
+            item(key = "scopes") {
+                Column {
+                    Spacer(Modifier.height(12.dp))
+                    SectionLabel("Where it applies")
+                    Spacer(Modifier.height(6.dp))
+                    PillToggle(
+                        label = "VPN routes",
+                        checked = state.filterRoutes,
+                        onCheckedChange = onRoutesChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "vpn_filter_scope_routes",
+                    )
+                    Text(
+                        text = "Replaces each provider's own blocking",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_filter_scope_routes_desc"),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PillToggle(
+                        label = "Direct traffic through taildots",
+                        checked = state.filterDirect,
+                        onCheckedChange = onDirectChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "vpn_filter_scope_direct",
+                    )
+                    Text(
+                        text = "Apps that follow a Direct default route",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_filter_scope_direct_desc"),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(text = "Direct apps", style = TaildotsStyles.label, color = colors.muted)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(
+                            text = "Outside taildots",
+                            onClick = { onDirectAppsChange(false) },
+                            style = if (!state.filterDirectApps) PillStyle.Active else PillStyle.Idle,
+                            modifier = Modifier.weight(1f),
+                            testTag = "vpn_filter_direct_apps_outside",
+                        )
+                        PillButton(
+                            text = "Through taildots",
+                            onClick = { onDirectAppsChange(true) },
+                            style = if (state.filterDirectApps) PillStyle.Active else PillStyle.Idle,
+                            modifier = Modifier.weight(1f),
+                            testTag = "vpn_filter_direct_apps_through",
+                        )
+                    }
+                    Text(
+                        text = "Through taildots apps still go straight out, but their lookups use this filter. Apps passing through can see a VPN is on, which some banking and streaming apps refuse.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("vpn_filter_direct_apps_note"),
+                    )
+                    if (state.filterPrivateDnsHint != null) {
+                        Spacer(Modifier.height(8.dp))
+                        InfoBanner(
+                            message = "Android Private DNS name: ${state.filterPrivateDnsHint}",
+                            testTag = "vpn_filter_private_dns_hint",
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+    val dialogId = state.filterValueDialogId
+    if (dialogId != null) {
+        QuietDialog(
+            title = if (dialogId == "nextdns") "NextDNS profile" else "Own DNS server",
+            onDismiss = onDismissValue,
+            modifier = Modifier.testTag("vpn_filter_value_dialog"),
+            actions = {
+                PillButton(text = "Cancel", onClick = onDismissValue, testTag = "vpn_filter_value_cancel")
+                PillButton(text = "Save", onClick = onSaveValue, enabled = !state.filterBusy, style = PillStyle.Active, testTag = "vpn_filter_value_save")
+            },
+        ) {
+            QuietTextField(
+                value = state.filterValueInput,
+                onValueChange = onValueChange,
+                placeholder = if (dialogId == "nextdns") "Profile ID" else "https://dns.example/dns-query",
+                error = state.filterValueError,
+                testTag = "vpn_filter_value_input",
+            )
+            if (dialogId == Filters.OWN) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "A plain IPv4 address is not encrypted.",
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                )
             }
         }
     }

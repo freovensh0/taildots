@@ -76,6 +76,16 @@ data class VpnFlowActions(
     val onConfirmSiteImportShared: () -> Unit = {},
     val onUndoSiteImport: () -> Unit = {},
     val onSetBlockLan: (Boolean) -> Unit = {},
+    val onOpenProtection: () -> Unit = {},
+    val onCloseProtection: () -> Unit = {},
+    val onProtectionBack: () -> Unit = {},
+    val onSelectFilter: (String?) -> Unit = {},
+    val onFilterValueChange: (String) -> Unit = {},
+    val onDismissFilterValue: () -> Unit = {},
+    val onSaveFilterValue: () -> Unit = {},
+    val onSetFilterRoutes: (Boolean) -> Unit = {},
+    val onSetFilterDirect: (Boolean) -> Unit = {},
+    val onSetFilterDirectApps: (Boolean) -> Unit = {},
 ) {
     companion object {
         fun from(vm: VpnViewModel): VpnFlowActions = VpnFlowActions(
@@ -150,6 +160,16 @@ data class VpnFlowActions(
             onConfirmSiteImportShared = vm::confirmSiteImportShared,
             onUndoSiteImport = vm::undoSiteImport,
             onSetBlockLan = vm::setBlockLan,
+            onOpenProtection = vm::openProtection,
+            onCloseProtection = vm::closeProtection,
+            onProtectionBack = vm::protectionBack,
+            onSelectFilter = vm::selectFilter,
+            onFilterValueChange = vm::onFilterValueChange,
+            onDismissFilterValue = vm::dismissFilterValueDialog,
+            onSaveFilterValue = vm::saveFilterValue,
+            onSetFilterRoutes = vm::setFilterRoutes,
+            onSetFilterDirect = vm::setFilterDirect,
+            onSetFilterDirectApps = vm::setFilterDirectApps,
         )
     }
 }

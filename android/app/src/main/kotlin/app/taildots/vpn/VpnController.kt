@@ -1147,6 +1147,65 @@ class VpnController(
         writeSiteChange(setup.copy(profiles = setup.profiles.map { if (it.id == active.id) updated else it }))
     }
 
+    suspend fun setFilter(filter: VpnFilter): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val next = setup.copy(filter = filter)
+        writeRouteChange(next, reload = true)
+    }
+
+    suspend fun setFilterSelection(id: String?, value: String = ""): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        if (id == "nextdns" && !Filters.validNextDns(value)) {
+            return@withLock VpnRouteResult.Invalid("Enter a NextDNS profile ID of 1 to 32 letters or digits.")
+        }
+        if (id == Filters.OWN && Filters.own(value) == null) {
+            return@withLock VpnRouteResult.Invalid("Enter an https:// or tls:// server or a plain IPv4 address.")
+        }
+        val current = setup.filter
+        val nextFilter = if (id == null) {
+            current.copy(id = null)
+        } else {
+            current.copy(id = id, value = if (id == Filters.OWN || id == "nextdns") value.trim() else current.value, routes = if (current.id == null) true else current.routes)
+        }
+        writeRouteChange(setup.copy(filter = nextFilter), reload = true)
+    }
+
+    suspend fun setFilterRoutes(enabled: Boolean): VpnRouteResult = setFilterFlag { it.copy(routes = enabled) }
+
+    suspend fun setFilterDirect(enabled: Boolean): VpnRouteResult = setFilterFlag { it.copy(direct = enabled) }
+
+    suspend fun setFilterDirectApps(through: Boolean): VpnRouteResult = setFilterFlag { it.copy(directApps = through) }
+
+    suspend fun setFilterAppOverride(packageName: String, through: Boolean?): VpnRouteResult = setFilterFlag { filter ->
+        val apps = filter.apps.toMutableMap()
+        if (through == null) apps.remove(packageName) else apps[packageName] = through
+        filter.copy(apps = apps)
+    }
+
+    private suspend fun setFilterFlag(transform: (VpnFilter) -> VpnFilter): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        writeRouteChange(setup.copy(filter = transform(setup.filter)), reload = true)
+    }
+
+    suspend fun filterDraftStatus(): Pair<String, String?> {
+        val setup = store.readySetup() ?: return "VPN settings can't be read." to null
+        val filter = setup.filter
+        val server = filter.server()
+        return when {
+            filter.id == null -> "Each provider's own blocking" to null
+            server == null -> "not applied" to null
+            !filter.applied -> "not applied" to null
+            else -> {
+                val scopes = buildList {
+                    if (filter.routes) add("VPN routes")
+                    if (filter.direct) add("Direct default")
+                    if (filter.directApps || filter.apps.values.any { it }) add("Direct apps")
+                }.joinToString(" and ")
+                "${server.name} · $scopes" to null
+            }
+        }
+    }
+
     private fun safeMessage(error: Throwable): String {
         val message = error.message?.trim().orEmpty()
         if (message.isEmpty() || message.length > 240) return "Check its settings."

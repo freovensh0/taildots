@@ -12,6 +12,8 @@ import app.taildots.vpn.provider.Providers
 import app.taildots.vpn.provider.SsHop
 import app.taildots.vpn.provider.WgProviderLink
 import app.taildots.vpn.provider.mtuValue
+import app.taildots.vpn.Filters
+import app.taildots.vpn.FilterDns
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -100,6 +102,20 @@ class Compiler(
         val blockedSites = profile.sites.filterValues { it == BLOCK }
         val blockedPackages = appPlan.blocked.sorted()
         val blockLan = profile.blockLan
+        val filter = setup.filter.server()
+        if (setup.filter.id != null && setup.filter.id != Filters.OWN && setup.filter.id != "nextdns" && Filters.get(setup.filter.id) == null) {
+            throw VpnCompileException("The DNS filter isn't valid. Choose another filter in Protection.")
+        }
+        if (setup.filter.id == "nextdns" && !Filters.validNextDns(setup.filter.value)) {
+            throw VpnCompileException("The NextDNS profile ID is missing or invalid. Check Protection.")
+        }
+        if (setup.filter.id == Filters.OWN && setup.filter.server() == null) {
+            throw VpnCompileException("The own DNS server is invalid. Check Protection.")
+        }
+        val filterRoutes = filter != null && setup.filter.routes
+        val directFiltered = filter != null && setup.filter.direct && defaultId == DIRECT
+        val throughDirect = appPlan.assignments.filterValues { it == DIRECT }.keys.filter { setup.filter.through(it) }.toSet()
+        val directSitesFiltered = directFiltered || throughDirect.isNotEmpty()
         val activeIds = linkedSetOf<String>()
         if (defaultId != DIRECT) activeIds += defaultId
         appPlan.activeRouteIds.forEach { id ->
@@ -195,6 +211,9 @@ class Compiler(
             if (companionPackages.isNotEmpty()) {
                 add(obj("package_name" to strings(companionPackages), "outbound" to DIRECT))
             }
+            if (throughDirect.isNotEmpty()) {
+                add(obj("package_name" to strings(throughDirect.sorted()), "outbound" to DIRECT))
+            }
             val siteRuns = Sites.runs(profile.sites.filterValues { it != BLOCK })
             for ((target, names) in siteRuns) {
                 val tag = if (target == DIRECT) DIRECT else compiled[target]?.tag ?: continue
@@ -250,7 +269,30 @@ class Compiler(
                 "dns-ovpn-r-$id"
             } else "dns-r-$id"
         }
+        val dnsServers = mutableListOf<JsonObject>()
+        dnsServers += obj("type" to "local", "tag" to "local")
+        if (filter != null && directSitesFiltered) {
+            dnsServers += filterDnsServer("dns-filter", filter, "direct")
+        }
+        if (filterRoutes) {
+            for (id in activeIds) {
+                val route = setup.route(id) ?: continue
+               val usesDns = route.kind != ROUTE_KIND_TAILNET && route.kind != ROUTE_KIND_TAILSCALE_EXIT
+                if (usesDns) {
+                    if (Filters.byName(filter!!)) {
+                        val own = obj("type" to "udp", "tag" to "boot-r-$id", "server" to "9.9.9.9", "detour" to "r-$id")
+                        val dnsKindRoute = route.kind
+                        if (dnsKindRoute == ROUTE_KIND_TAILNET) Unit
+                        dnsServers += own
+                    }
+                    dnsServers += filterDnsServer("dns-r-$id", filter!!, "r-$id", setup, id)
+                }
+            }
+        }
         val dnsRules = buildJsonArray {
+            if (throughDirect.isNotEmpty()) {
+                add(obj("package_name" to strings(throughDirect.sorted()), "server" to (if (filter != null) "dns-filter" else "local")))
+            }
             if (blockedPackages.isNotEmpty()) {
                 add(obj("package_name" to strings(blockedPackages), "action" to "reject"))
             }
@@ -272,19 +314,28 @@ class Compiler(
                     add(obj("package_name" to strings(packages), "server" to dnsTagFor(id)))
                 }
                 if (id == defaultId) {
-                    dnsFinal = dnsTagFor(id)
+                    dnsFinal = if (filterRoutes) "dns-r-$id" else dnsTagFor(id)
                 }
-            }
-            for ((target, names) in Sites.runs(profile.sites.filterValues { it != BLOCK })) {
-                val server = when {
-                    target == DIRECT -> if (defaultId == DIRECT) "local" else "local"
-                    else -> dnsTagFor(target)
-                }
-                add(obj("domain_suffix" to strings(names.map { if (it.startsWith("*.")) "." + it.substring(2) else it }), "server" to server))
             }
             val directPackages = assignments[DIRECT].orEmpty().sorted()
             if (directPackages.isNotEmpty() && defaultId != DIRECT && dnsFinal != "local") {
                 add(obj("package_name" to strings(directPackages), "server" to "local"))
+            }
+            if (defaultId == DIRECT && directFiltered) {
+                dnsFinal = "dns-filter"
+                for (id in activeIds) {
+                    val pkgs = assignments[id].orEmpty().sorted()
+                    if (pkgs.isNotEmpty()) {
+                        val server = if (filterRoutes) "dns-r-$id" else dnsTagFor(id)
+                        add(obj("package_name" to strings(pkgs), "server" to server))
+                    }
+                }
+            }
+            for ((target, names) in Sites.runs(profile.sites.filterValues { it != BLOCK })) {
+                val server = if (target == DIRECT) {
+                    if (filter != null && directSitesFiltered) "dns-filter" else "local"
+                } else if (filterRoutes) "dns-r-$target" else dnsTagFor(target)
+                add(obj("domain_suffix" to strings(names.map { if (it.startsWith("*.")) "." + it.substring(2) else it }), "server" to server))
             }
             if (tailscale != null) {
                 for ((id, packages) in assignments) {
@@ -326,8 +377,13 @@ class Compiler(
             }
             putJsonObject("dns") {
                 putJsonArray("servers") {
-                    add(obj("type" to "local", "tag" to "local"))
-                    compiled.values.forEach { route -> route.dnsServers.forEach { add(it) } }
+                    dnsServers.forEach { add(it) }
+                    compiled.values.forEach { route ->
+                        route.dnsServers.forEach { server ->
+                            val tag = server["tag"]?.let { (it as? JsonPrimitive)?.content }
+                            if (!filterRoutes || tag == null || !tag.startsWith("dns-r-") && !tag.startsWith("dns-ovpn-")) add(server)
+                        }
+                    }
                     tailscale?.dnsServers?.forEach { add(it) }
                 }
                 putJsonArray("rules") { dnsRules.forEach { add(it) } }
@@ -342,7 +398,8 @@ class Compiler(
                 put("strategy", "ipv4_only")
             }
             putJsonArray("inbounds") {
-                add(tunInbound(input.selfPackage, companionPackages + appPlan.exclusions))
+                val filteredDirectExclude = if (filter != null) throughDirect else emptySet()
+                add(tunInbound(input.selfPackage, (companionPackages + appPlan.exclusions).filterNot { it in filteredDirectExclude }))
             }
             val endpoints = compiled.values.flatMap { it.endpoints }
             if (endpoints.isNotEmpty()) {
@@ -421,6 +478,34 @@ class Compiler(
                 obj("type" to "udp", "tag" to dnsTag, "server" to dnsServer, "detour" to tag),
             ),
         )
+    }
+
+    private fun filterDnsServer(
+        tag: String,
+        d: FilterDns,
+        detour: String,
+        setup: VpnSetup? = null,
+        routeId: String? = null,
+    ): JsonObject = buildJsonObject {
+        if (d.plain) {
+            put("type", "udp")
+        } else if (d.path != null) {
+            put("type", "https")
+        } else {
+            put("type", "tls")
+        }
+        put("tag", tag)
+        put("server", d.ip)
+        put("server_port", d.port)
+        d.path?.let { put("path", it) }
+        if (!d.plain && d.tls != null) {
+            putJsonObject("tls") {
+                put("enabled", true)
+                put("server_name", d.tls)
+            }
+        }
+        if (Filters.byName(d)) put("domain_resolver", if (routeId != null) "boot-$detour" else "local")
+        if (detour != "direct") put("detour", detour)
     }
 
     private val OPENVPN_PULL_IGNORES = listOf(

@@ -416,7 +416,9 @@ fun MainShell() {
                     ovpnFilePicker = ovpnFilePicker,
                     vpnConsentLauncher = vpnConsentLauncher,
                     onBack = {
-                        if (vpnState.sitesVisible || vpnState.siteDialogVisible || vpnState.siteImportVisible) {
+                        if (vpnState.protectionVisible || vpnState.filterValueDialogId != null) {
+                            vpnVm.protectionBack()
+                        } else if (vpnState.sitesVisible || vpnState.siteDialogVisible || vpnState.siteImportVisible) {
                             vpnVm.sitesBack()
                         } else if (vpnState.providerFlowVisible) {
                             vpnVm.providerBack()

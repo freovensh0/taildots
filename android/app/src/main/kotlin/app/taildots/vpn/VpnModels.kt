@@ -77,6 +77,7 @@ data class VpnSetup(
     val providerCatalogs: Map<String, app.taildots.vpn.provider.ProviderCatalog> = emptyMap(),
     val providerSignedOut: Map<String, Long> = emptyMap(),
     val subscriptions: List<SubscriptionSource> = emptyList(),
+    val filter: VpnFilter = VpnFilter(),
 ) {
     val activeProfile: VpnProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()

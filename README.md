@@ -65,6 +65,7 @@ Hysteria2 and AnyTLS) and HTTPS **Subscription URL** sources, with offline QR de
 from photos and gallery images, cached subscription refreshes and insecure-TLS review.
 The VPN page **Websites** tab routes or blocks domains with wildcard and subdomain rules,
 bulk hosts-list import with preview and Undo, and public-suffix warnings.
+The VPN page **Protection** screen selects a global DNS filter with route and Direct scopes.
 The VPN page **Apps** section summarizes assignments and opens an in-flow app selector with
 icons, names, search, system-app toggle, bulk selection and per-app choices (**Follow
 default**, **Direct** or any route). Signing identities are pinned locally and stale or
