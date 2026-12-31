@@ -54,6 +54,14 @@ data class SettingsUiState(
     val backupHasSecrets: Boolean = false,
     val backupKeepCurrent: Boolean = false,
     val backupKeepCurrentAvailable: Boolean = false,
+    val backupKeepCurrentReason: String? = null,
+    val backupPreview: app.taildots.vpn.Backup.RestorePreview? = null,
+    val backupWeakAccepted: Boolean = false,
+    val backupSharedAccepted: Boolean = false,
+    val backupSetupVersion: Int? = null,
+    val backupDone: Boolean = false,
+    val backupHasSecretsInFile: Boolean = false,
+    val backupWifiNote: String? = null,
     val statsRecording: Boolean = false,
     val statsSizeBytes: Long = 0L,
 ) {
@@ -83,6 +91,7 @@ class SettingsViewModel(
 
     private var deviceNameEdited = false
     private var loginTimeoutJob: Job? = null
+    private var previewedSetup: app.taildots.vpn.VpnSetup? = null
 
     init {
         viewModelScope.launch {
@@ -346,9 +355,17 @@ class SettingsViewModel(
                 backupNotice = null,
                 backupBusy = false,
                 backupOpenedContent = null,
+                backupPreview = null,
                 backupHasSecrets = setup?.let { s -> app.taildots.vpn.Backup.hasSecrets(s) } == true,
                 backupKeepCurrent = false,
                 backupKeepCurrentAvailable = setup != null && setup.routes.isNotEmpty(),
+                backupKeepCurrentReason = null,
+                backupWeakAccepted = false,
+                backupSharedAccepted = false,
+                backupSetupVersion = null,
+                backupDone = false,
+                backupHasSecretsInFile = false,
+                backupWifiNote = setup?.let { s -> app.taildots.vpn.Backup.wifiNote(app.taildots.vpn.Backup.build(s, includeKeys = false, appVersion = "")) },
             )
         }
     }
@@ -363,13 +380,21 @@ class SettingsViewModel(
                 backupError = null,
                 backupNotice = null,
                 backupOpenedContent = null,
+                backupPreview = null,
                 backupBusy = false,
+                backupDone = false,
+                backupWeakAccepted = false,
+                backupSharedAccepted = false,
+                backupSetupVersion = null,
+                backupKeepCurrentReason = null,
+                backupHasSecretsInFile = false,
+                backupWifiNote = null,
             )
         }
     }
 
     fun openBackupMode(mode: String) {
-        _state.update { it.copy(backupMode = mode, backupError = null, backupNotice = null, backupPassphrase = "", backupPassphraseConfirm = "") }
+        _state.update { it.copy(backupMode = mode, backupError = null, backupNotice = null, backupPassphrase = "", backupPassphraseConfirm = "", backupOpenedContent = null, backupPreview = null, backupDone = false, backupWeakAccepted = false, backupSharedAccepted = false) }
     }
 
     fun onBackupKeysChange(enabled: Boolean) {
@@ -387,6 +412,14 @@ class SettingsViewModel(
 
     fun onBackupKeepCurrentChange(enabled: Boolean) {
         _state.update { it.copy(backupKeepCurrent = enabled) }
+    }
+
+    fun onBackupWeakAcceptChange(accepted: Boolean) {
+        _state.update { it.copy(backupWeakAccepted = accepted, backupError = null) }
+    }
+
+    fun onBackupSharedAcceptChange(accepted: Boolean) {
+        _state.update { it.copy(backupSharedAccepted = accepted, backupError = null) }
     }
 
     fun sealBackupFile(): ByteArray? {
@@ -415,16 +448,33 @@ class SettingsViewModel(
             _state.update { it.copy(backupError = validation) }
             return null
         }
-        return runCatching {
-            app.taildots.vpn.Backup.seal(app.taildots.vpn.Backup.encode(content), pass)
-        }.getOrElse {
-            _state.update { it.copy(backupError = "Couldn't seal the backup.") }
+        val readBack = runCatching {
+            val plain = app.taildots.vpn.Backup.encode(content)
+            val decoded = app.taildots.vpn.Backup.decode(plain)
+            app.taildots.vpn.Backup.validate(decoded)
+        }.getOrNull()
+        if (readBack != null) {
+            _state.update { it.copy(backupError = readBack) }
+            return null
+        }
+        val plain = app.taildots.vpn.Backup.encode(content)
+        return try {
+            val sealed = app.taildots.vpn.Backup.seal(plain, pass)
+            _state.update { it.copy(backupBusy = false, backupError = null) }
+            sealed
+        } catch (error: app.taildots.vpn.Backup.Failed) {
+            _state.update { it.copy(backupBusy = false, backupError = error.message ?: "Couldn't seal the backup.") }
             null
+        } catch (error: Exception) {
+            _state.update { it.copy(backupBusy = false, backupError = "Couldn't seal the backup.") }
+            null
+        } finally {
+            plain.fill(0)
         }
     }
 
     fun onBackupSealed() {
-        _state.update { it.copy(backupBusy = false, backupNotice = "Backup saved.", backupPassphrase = "", backupPassphraseConfirm = "", backupStrength = "") }
+        _state.update { it.copy(backupBusy = false, backupNotice = "Backup saved.", backupPassphrase = "", backupPassphraseConfirm = "", backupStrength = "", backupDone = true, backupMode = null) }
     }
 
     fun onBackupSealFailed(message: String) {
@@ -439,17 +489,45 @@ class SettingsViewModel(
 
     fun openBackupFile(bytes: ByteArray) {
         _state.update { it.copy(backupBusy = true, backupError = null) }
+        val precheck = app.taildots.vpn.Backup.precheck(bytes)
+        if (precheck != null) {
+            _state.update { it.copy(backupBusy = false, backupError = precheck.text) }
+            return
+        }
         viewModelScope.launch {
             val pass = _state.value.backupPassphrase
             val result = runCatching {
                 val plain = app.taildots.vpn.Backup.open(bytes, pass)
-                val content = app.taildots.vpn.Backup.decode(plain)
-                val validation = app.taildots.vpn.Backup.validate(content)
-                if (validation != null) throw IllegalArgumentException(validation)
-                content
+                try {
+                    val content = app.taildots.vpn.Backup.decode(plain)
+                    val validation = app.taildots.vpn.Backup.validate(content)
+                    if (validation != null) throw IllegalArgumentException(validation)
+                    content
+                } finally {
+                    plain.fill(0)
+                }
             }
             result.onSuccess { content ->
-                _state.update { it.copy(backupBusy = false, backupOpenedContent = content, backupError = null, backupNotice = null) }
+                val setup = (vpnStore?.state?.value as? app.taildots.vpn.VpnStoreState.Ready)?.setup
+                previewedSetup = setup
+                val preview = app.taildots.vpn.Backup.restorePreview(content, setup)
+                val keep = app.taildots.vpn.Backup.keepCurrentSetup(content, setup)
+                _state.update {
+                    it.copy(
+                        backupBusy = false,
+                        backupOpenedContent = content,
+                        backupPreview = preview,
+                        backupKeepCurrentAvailable = keep.available,
+                        backupKeepCurrentReason = keep.reason,
+                        backupKeepCurrent = keep.available,
+                        backupSetupVersion = content.setupVersion,
+                        backupWeakAccepted = false,
+                        backupSharedAccepted = false,
+                        backupHasSecretsInFile = content.keys,
+                        backupError = null,
+                        backupNotice = null,
+                    )
+                }
             }.onFailure { error ->
                 val message = (error as? app.taildots.vpn.Backup.Failed)?.message ?: error.message ?: "Couldn't open that backup."
                 _state.update { it.copy(backupBusy = false, backupError = message) }
@@ -459,16 +537,43 @@ class SettingsViewModel(
 
     fun confirmBackupRestore() {
         val content = _state.value.backupOpenedContent ?: return
+        val preview = _state.value.backupPreview
+        if (preview != null && preview.weakRoutes.isNotEmpty() && !_state.value.backupWeakAccepted) {
+            _state.update { it.copy(backupError = "Accept weak security to restore.") }
+            return
+        }
+        if (preview != null && preview.sharedSuffixes.isNotEmpty() && !_state.value.backupSharedAccepted) {
+            _state.update { it.copy(backupError = "Accept website rules for shared endings to restore.") }
+            return
+        }
         val controller = vpnController ?: run {
             _state.update { it.copy(backupError = "VPN settings are unavailable.") }
             return
         }
         viewModelScope.launch {
             _state.update { it.copy(backupBusy = true, backupError = null) }
-            val result = controller.restoreBackup(content, _state.value.backupKeepCurrent)
+            val result = controller.restoreBackup(
+                content,
+                _state.value.backupKeepCurrent && _state.value.backupKeepCurrentAvailable,
+                expectedSetup = previewedSetup,
+            )
             when (result) {
-                is app.taildots.vpn.VpnRouteResult.Success -> _state.update {
-                    it.copy(backupBusy = false, backupOpenedContent = null, backupMode = null, backupNotice = "VPN settings restored.", backupPassphrase = "", backupPassphraseConfirm = "")
+                is app.taildots.vpn.VpnRouteResult.Success -> {
+                    val missing = preview?.needsConfig ?: 0
+                    _state.update {
+                        it.copy(
+                            backupBusy = false,
+                            backupOpenedContent = null,
+                            backupPreview = null,
+                            backupMode = null,
+                            backupDone = true,
+                            backupNotice = if (missing > 0) "Settings restored. $missing route${if (missing == 1) " needs" else "s need"} config again; their apps stay offline until fixed." else "Settings restored.",
+                            backupPassphrase = "",
+                            backupPassphraseConfirm = "",
+                            backupStrength = "",
+                        )
+                    }
+                    previewedSetup = null
                 }
                 is app.taildots.vpn.VpnRouteResult.Invalid -> _state.update { it.copy(backupBusy = false, backupError = result.message) }
                 is app.taildots.vpn.VpnRouteResult.SaveFailed -> _state.update { it.copy(backupBusy = false, backupError = result.message) }

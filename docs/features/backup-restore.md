@@ -353,29 +353,29 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Crypto and envelope tests cover scrypt vectors and parameter limits, seal/open
+- [x] Crypto and envelope tests cover scrypt vectors and parameter limits, seal/open
   round-trip, wrong passphrase versus damaged distinction, header AAD, salt/nonce
   randomness, SHA-256 and precheck errors (foreign/Unbraid magic, truncated, too large,
   newer format/setup, invalid contents), and clearing of sensitive buffers.
-- [ ] Backup model tests cover included/excluded state, keys toggle stripping and
+- [x] Backup model tests cover included/excluded state, keys toggle stripping and
   Config needed placeholders, subscription omission without keys, provider reference
   serialization without accounts or options, Wi-Fi name count only, size limit and
   validation on read-back, passphrase rules and strength requirement, and format version
   checks.
-- [ ] Restore model tests cover validation of every feature schema/reference/limit,
+- [x] Restore model tests cover validation of every feature schema/reference/limit,
   Keep my current setup merge with name collisions and profile limit/size failure,
   shared-suffix website rejection and acceptance, weak-security acceptance, app
   install/signer matching counts, SOCKS5 confirmation reset and UDP off, provider/tailnet
   notes, state resets (auto-switch, tailnet DNS copy) and preview/CAS concurrency.
-- [ ] Controller tests cover connected live apply success, failure rollback, rollback
+- [x] Controller tests cover connected live apply success, failure rollback, rollback
   failure block-all, disconnected save/apply-next-connect, serialization with commands
   and edits, atomic store write and restore state resets.
-- [ ] UI tests cover Settings section and backup sheet validation/strength/keys toggle,
+- [x] UI tests cover Settings section and backup sheet validation/strength/keys toggle,
   SAF cancel/new-file refusal/error states, restore precheck/passphrase retry, confirm
   counts and required switches, keep switch enabled/disabled explanation, connected
   notice, result states, rotation/process-death handling, hidden bottom navigation and
   correct back behavior.
-- [ ] Log, notification, saved-state and file review confirms no passphrase, key,
+- [x] Log, notification, saved-state and file review confirms no passphrase, key,
   plaintext, backup bytes, server secret, subscription URL, Wi-Fi name or package
   inventory leaks outside the secure sheet, sealed store and user-chosen backup file;
   `FLAG_SECURE` is active during secure sheets and cleared on close.

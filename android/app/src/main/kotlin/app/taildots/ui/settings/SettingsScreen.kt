@@ -64,6 +64,8 @@ fun SettingsScreen(
     onBackupPassphraseChange: (String) -> Unit = {},
     onBackupPassphraseConfirmChange: (String) -> Unit = {},
     onBackupKeepCurrentChange: (Boolean) -> Unit = {},
+    onBackupWeakAcceptChange: (Boolean) -> Unit = {},
+    onBackupSharedAcceptChange: (Boolean) -> Unit = {},
     onBackupSeal: () -> ByteArray? = { null },
     onBackupSealed: () -> Unit = {},
     onBackupSealFailed: (String) -> Unit = {},
@@ -386,6 +388,8 @@ fun SettingsScreen(
             onPassphraseChange = onBackupPassphraseChange,
             onPassphraseConfirmChange = onBackupPassphraseConfirmChange,
             onKeepCurrentChange = onBackupKeepCurrentChange,
+            onWeakAcceptChange = onBackupWeakAcceptChange,
+            onSharedAcceptChange = onBackupSharedAcceptChange,
             onSeal = onBackupSeal,
             onSealed = onBackupSealed,
             onSealFailed = onBackupSealFailed,
@@ -404,6 +408,8 @@ private fun VpnBackupDialog(
     onPassphraseChange: (String) -> Unit,
     onPassphraseConfirmChange: (String) -> Unit,
     onKeepCurrentChange: (Boolean) -> Unit,
+    onWeakAcceptChange: (Boolean) -> Unit,
+    onSharedAcceptChange: (Boolean) -> Unit,
     onSeal: () -> ByteArray?,
     onSealed: () -> Unit,
     onSealFailed: (String) -> Unit,
@@ -412,6 +418,11 @@ private fun VpnBackupDialog(
 ) {
     val colors = LocalTaildotsColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val secureActivity = context as? android.app.Activity
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        secureActivity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { secureActivity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
@@ -422,6 +433,13 @@ private fun VpnBackupDialog(
         val bytes = onSeal()
         if (bytes == null) {
             onSealFailed("The backup wasn't created.")
+            return@rememberLauncherForActivityResult
+        }
+        val existingSize = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readNBytes(1).size } ?: 0
+        }.getOrDefault(0)
+        if (existingSize > 0) {
+            onSealFailed("That file isn't empty. Choose a new file or an empty one.")
             return@rememberLauncherForActivityResult
         }
         val ok = runCatching {
@@ -464,32 +482,95 @@ private fun VpnBackupDialog(
             val content = state.backupOpenedContent
             when {
                 content != null -> {
+                    val preview = state.backupPreview
                     Text(
                         text = "Routes ${content.routes.size} · profiles ${content.profiles.size} · app choices ${content.profiles.sumOf { it.apps.size }} · websites ${content.profiles.sumOf { it.sites.size }}",
                         style = TaildotsStyles.body,
                         color = colors.text,
                         modifier = Modifier.testTag("settings_backup_restore_preview"),
                     )
+                    if (preview != null) {
+                        if (preview.wifiNote != null) {
+                            Text(text = preview.wifiNote, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_wifi_note"))
+                        }
+                        Text(
+                            text = "Own servers: ${preview.ownServers}" + (if (preview.needsConfig > 0) " · ${preview.needsConfig} need config again" else ""),
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("settings_backup_own_servers"),
+                        )
+                        if (preview.providers.isNotEmpty()) {
+                            Text(
+                                text = "Provider routes need sign-in for: " + preview.providers.joinToString(", ") { app.taildots.vpn.provider.Providers.get(it)?.name ?: it },
+                                style = TaildotsStyles.bodySmall,
+                                color = colors.muted,
+                                modifier = Modifier.testTag("settings_backup_providers"),
+                            )
+                        }
+                        if (preview.hasTailscale) {
+                            Text(text = "Tailscale routes need sign-in on this phone.", style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_tailscale"))
+                        }
+                        if (preview.hasSocks5) {
+                            Text(text = "Phone proxy routes start unconfirmed with UDP off. Confirm the listener again after restore.", style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_socks5"))
+                        }
+                        if (preview.weakRoutes.isNotEmpty()) {
+                            Text(
+                                text = "Weak security on: " + preview.weakRoutes.joinToString(", ") + ". Someone between the phone and the server may read or change traffic.",
+                                style = TaildotsStyles.bodySmall,
+                                color = colors.text,
+                                modifier = Modifier.testTag("settings_backup_weak_note"),
+                            )
+                            PillToggle(
+                                label = "Accept weak security to restore",
+                                checked = state.backupWeakAccepted,
+                                onCheckedChange = onWeakAcceptChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_backup_weak_accept",
+                            )
+                        }
+                        if (preview.sharedSuffixes.isNotEmpty()) {
+                            Text(
+                                text = "Shared website endings: " + preview.sharedSuffixes.joinToString(", ") + ". One rule covers many unrelated websites.",
+                                style = TaildotsStyles.bodySmall,
+                                color = colors.text,
+                                modifier = Modifier.testTag("settings_backup_shared_note"),
+                            )
+                            PillToggle(
+                                label = "Accept website rules for shared endings",
+                                checked = state.backupSharedAccepted,
+                                onCheckedChange = onSharedAcceptChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_backup_shared_accept",
+                            )
+                        }
+                        if (state.backupKeepCurrentAvailable) {
+                            Spacer(Modifier.height(8.dp))
+                            PillToggle(
+                                label = "Keep my current setup",
+                                checked = state.backupKeepCurrent,
+                                onCheckedChange = onKeepCurrentChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_backup_keep_current",
+                            )
+                            if (preview.keptProfileName != null) {
+                                Text(text = "Kept as: ${preview.keptProfileName}", style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_keep_name"))
+                            }
+                        } else if (preview.keepReason != null) {
+                            Text(text = preview.keepReason, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_keep_reason"))
+                        }
+                    }
                     Text(
                         text = "Restoring replaces the VPN setup on this phone. Provider sign-ins stay as they are.",
                         style = TaildotsStyles.bodySmall,
                         color = colors.muted,
                     )
-                    if (state.backupKeepCurrentAvailable) {
-                        Spacer(Modifier.height(8.dp))
-                        PillToggle(
-                            label = "Keep my current setup",
-                            checked = state.backupKeepCurrent,
-                            onCheckedChange = onKeepCurrentChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "settings_backup_keep_current",
-                        )
-                    }
                     Spacer(Modifier.height(10.dp))
+                    val needsWeak = preview != null && preview.weakRoutes.isNotEmpty() && !state.backupWeakAccepted
+                    val needsShared = preview != null && preview.sharedSuffixes.isNotEmpty() && !state.backupSharedAccepted
                     PillButton(
                         text = "Restore",
                         onClick = onConfirmRestore,
-                        enabled = !state.backupBusy,
+                        enabled = !state.backupBusy && !needsWeak && !needsShared,
                         style = PillStyle.Active,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "settings_backup_restore_confirm",
@@ -501,6 +582,9 @@ private fun VpnBackupDialog(
                         style = TaildotsStyles.bodySmall,
                         color = colors.muted,
                     )
+                    (state.backupWifiNote ?: state.backupPreview?.wifiNote)?.let { note ->
+                        Text(text = note, style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_backup_wifi_note"))
+                    }
                     Spacer(Modifier.height(8.dp))
                     PillToggle(
                         label = "Include server keys and passwords",
@@ -577,6 +661,15 @@ private fun VpnBackupDialog(
                         enabled = !state.backupBusy,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "settings_restore_pick",
+                    )
+                }
+                state.backupDone && state.backupNotice != null -> {
+                    Text(text = "Done", style = TaildotsStyles.body, color = colors.text, modifier = Modifier.testTag("settings_backup_done"))
+                    PillButton(
+                        text = "Close",
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_backup_done_close",
                     )
                 }
                 else -> {

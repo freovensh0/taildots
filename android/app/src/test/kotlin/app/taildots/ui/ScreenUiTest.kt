@@ -879,6 +879,20 @@ class ScreenUiTest {
         onOpenDevice: (String) -> Unit = {},
         onDismissMessage: () -> Unit = {},
         onClearError: () -> Unit = {},
+        onOpenVpnBackup: () -> Unit = {},
+        onCloseVpnBackup: () -> Unit = {},
+        onBackupMode: (String) -> Unit = {},
+        onBackupKeysChange: (Boolean) -> Unit = {},
+        onBackupPassphraseChange: (String) -> Unit = {},
+        onBackupPassphraseConfirmChange: (String) -> Unit = {},
+        onBackupKeepCurrentChange: (Boolean) -> Unit = {},
+        onBackupWeakAcceptChange: (Boolean) -> Unit = {},
+        onBackupSharedAcceptChange: (Boolean) -> Unit = {},
+        onBackupSeal: () -> ByteArray? = { null },
+        onBackupSealed: () -> Unit = {},
+        onBackupSealFailed: (String) -> Unit = {},
+        onBackupFile: (ByteArray) -> Unit = {},
+        onConfirmBackupRestore: () -> Unit = {},
     ) {
         setScreen {
             SettingsScreen(
@@ -896,6 +910,20 @@ class ScreenUiTest {
                 onOpenDevice = onOpenDevice,
                 onDismissMessage = onDismissMessage,
                 onClearError = onClearError,
+                onOpenVpnBackup = onOpenVpnBackup,
+                onCloseVpnBackup = onCloseVpnBackup,
+                onBackupMode = onBackupMode,
+                onBackupKeysChange = onBackupKeysChange,
+                onBackupPassphraseChange = onBackupPassphraseChange,
+                onBackupPassphraseConfirmChange = onBackupPassphraseConfirmChange,
+                onBackupKeepCurrentChange = onBackupKeepCurrentChange,
+                onBackupWeakAcceptChange = onBackupWeakAcceptChange,
+                onBackupSharedAcceptChange = onBackupSharedAcceptChange,
+                onBackupSeal = onBackupSeal,
+                onBackupSealed = onBackupSealed,
+                onBackupSealFailed = onBackupSealFailed,
+                onBackupFile = onBackupFile,
+                onConfirmBackupRestore = onConfirmBackupRestore,
             )
         }
     }
@@ -1262,5 +1290,172 @@ class ScreenUiTest {
         assertEquals(app.taildots.presentation.terminal.TerminalKey.Escape, key)
         compose.onNodeWithTag("terminal_disconnect").performClick()
         assertTrue(disconnected)
+    }
+
+    @Test
+    fun settingsBackupSectionOpensSheetAndHandlesBackupForm() {
+        var opened = 0
+        var keys: Boolean? = null
+        var pass = ""
+        var confirm = ""
+        var sealed = 0
+        var mode = ""
+        val state = settingsState().copy(
+            backupVisible = true,
+            backupMode = "backup",
+            backupHasSecrets = true,
+            backupWifiNote = "Includes the profiles of 2 Wi-Fi networks, by name",
+            backupPassphrase = "Correct Horse Battery 42!",
+            backupPassphraseConfirm = "Correct Horse Battery 42!",
+            backupStrength = "Hard to guess",
+            backupBusy = false,
+        )
+        setSettings(
+            state = state,
+            onOpenVpnBackup = { opened++ },
+            onBackupMode = { mode = it },
+            onBackupKeysChange = { keys = it },
+            onBackupPassphraseChange = { pass = it },
+            onBackupPassphraseConfirmChange = { confirm = it },
+            onBackupSealed = { sealed++ },
+            onBackupSeal = { byteArrayOf(1, 2, 3) },
+        )
+        compose.onNodeWithTag("settings_backup_dialog").assertExists()
+        compose.onNodeWithTag("settings_backup_wifi_note").assertExists()
+        compose.onNodeWithTag("settings_backup_keys").performClick()
+        assertEquals(true, keys)
+        compose.onNodeWithTag("settings_backup_passphrase").performTextReplacement("New Horse Battery 42!")
+        assertEquals("New Horse Battery 42!", pass)
+        compose.onNodeWithTag("settings_backup_confirm").performTextReplacement("New Horse Battery 42!")
+        assertEquals("New Horse Battery 42!", confirm)
+        compose.onNodeWithTag("settings_backup_strength").assertExists()
+        compose.onNodeWithTag("settings_backup_close").performClick()
+        assertEquals(0, opened)
+        assertEquals("", mode)
+        assertEquals(0, sealed)
+    }
+
+    @Test
+    fun settingsBackupRestorePreviewShowsCountsNotesKeepAndRequiredSwitches() {
+        var weak: Boolean? = null
+        var shared: Boolean? = null
+        var keep: Boolean? = null
+        var confirmed = 0
+        val content = app.taildots.vpn.Backup.BackupContent(
+            format = 1,
+            routes = listOf(
+                app.taildots.vpn.Backup.BackupRoute("a", "A", "wireguard"),
+                app.taildots.vpn.Backup.BackupRoute("b", "B", "openvpn"),
+            ),
+            profiles = listOf(
+                app.taildots.vpn.VpnProfile(
+                    "default", "Default", defaultRouteId = "a",
+                    apps = mapOf("com.x" to "a"),
+                    sites = mapOf("example.com" to "a"),
+                ),
+            ),
+            activeProfileId = "default",
+            onWifi = mapOf("Secret" to "default"),
+            perWifi = true,
+            keys = false,
+        )
+        val preview = app.taildots.vpn.Backup.RestorePreview(
+            routeCount = 2, profileCount = 1, appChoices = 1, websites = 1, ownServers = 2, needsConfig = 1,
+            weakRoutes = listOf("Open"), sharedSuffixes = listOf("co.uk"), providers = listOf("nord"),
+            hasTailscale = true, hasSocks5 = true, wifiNote = "Includes the profiles of 1 Wi-Fi network, by name",
+            keepAvailable = true, keepReason = null, keptProfileName = "Before restore", existingUntouched = false,
+        )
+        val state = settingsState().copy(
+            backupVisible = true,
+            backupMode = "restore",
+            backupOpenedContent = content,
+            backupPreview = preview,
+            backupKeepCurrent = false,
+            backupKeepCurrentAvailable = true,
+            backupWeakAccepted = false,
+            backupSharedAccepted = false,
+        )
+        setSettings(
+            state = state,
+            onBackupKeepCurrentChange = { keep = it },
+            onBackupWeakAcceptChange = { weak = it },
+            onBackupSharedAcceptChange = { shared = it },
+            onConfirmBackupRestore = { confirmed++ },
+        )
+        compose.onNodeWithTag("settings_backup_restore_preview").assertExists()
+        compose.onNodeWithTag("settings_backup_wifi_note").assertExists()
+        compose.onNodeWithTag("settings_backup_own_servers").assertExists()
+        compose.onNodeWithTag("settings_backup_providers").assertExists()
+        compose.onNodeWithTag("settings_backup_tailscale").assertExists()
+        compose.onNodeWithTag("settings_backup_socks5").assertExists()
+        compose.onNodeWithTag("settings_backup_weak_note").assertExists()
+        compose.onNodeWithTag("settings_backup_shared_note").assertExists()
+        compose.onNodeWithTag("settings_backup_restore_confirm").assertIsNotEnabled()
+        compose.onNodeWithTag("settings_backup_weak_accept").performScrollTo().performClick()
+        assertEquals(true, weak)
+        compose.onNodeWithTag("settings_backup_shared_accept").performScrollTo().performClick()
+        assertEquals(true, shared)
+        compose.onNodeWithTag("settings_backup_keep_current").performScrollTo().performClick()
+        assertEquals(true, keep)
+        compose.onNodeWithTag("settings_backup_keep_name").assertExists()
+        compose.onNodeWithTag("settings_backup_done").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsBackupRestoreReadyConfirmAndDoneState() {
+        var confirmed = 0
+        val content = app.taildots.vpn.Backup.BackupContent(
+            routes = listOf(app.taildots.vpn.Backup.BackupRoute("a", "A", "wireguard")),
+            profiles = listOf(app.taildots.vpn.VpnProfile("default", "Default", defaultRouteId = "a")),
+            activeProfileId = "default",
+        )
+        setSettings(
+            state = settingsState().copy(
+                backupVisible = true,
+                backupMode = "restore",
+                backupOpenedContent = content,
+                backupPreview = app.taildots.vpn.Backup.RestorePreview(
+                    routeCount = 1, profileCount = 1, appChoices = 0, websites = 0, ownServers = 1, needsConfig = 0,
+                    weakRoutes = emptyList(), sharedSuffixes = emptyList(), providers = emptyList(),
+                    hasTailscale = false, hasSocks5 = false, wifiNote = null,
+                    keepAvailable = false, keepReason = "There is no current setup to keep.",
+                    keptProfileName = null, existingUntouched = true,
+                ),
+                backupKeepCurrentAvailable = false,
+                backupKeepCurrentReason = "There is no current setup to keep.",
+            ),
+            onConfirmBackupRestore = { confirmed++ },
+        )
+        compose.onNodeWithTag("settings_backup_keep_reason").assertExists()
+        compose.onNodeWithTag("settings_backup_restore_confirm").assertIsEnabled().performClick()
+        assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun settingsBackupDoneStateShowsResultAndCloses() {
+        var closed = 0
+        setSettings(
+            state = settingsState().copy(
+                backupVisible = true,
+                backupDone = true,
+                backupMode = null,
+                backupNotice = "Settings restored.",
+            ),
+            onCloseVpnBackup = { closed++ },
+        )
+        compose.onNodeWithTag("settings_backup_done").assertExists()
+        compose.onNodeWithText("Done").assertExists()
+        compose.onNodeWithTag("settings_backup_done_close").performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun settingsBackupRestoreModeShowsPassphraseAndPick() {
+        setSettings(
+            state = settingsState().copy(backupVisible = true, backupMode = "restore"),
+        )
+        compose.onNodeWithTag("settings_restore_passphrase").assertExists()
+        compose.onNodeWithTag("settings_restore_pick").assertExists()
+        compose.onNodeWithTag("settings_backup_choose_backup").assertDoesNotExist()
     }
 }

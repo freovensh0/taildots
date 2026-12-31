@@ -1454,24 +1454,56 @@ class VpnController(
         }
     }
 
-    suspend fun restoreBackup(content: Backup.BackupContent, keepCurrentProfile: Boolean = false): VpnRouteResult = mutex.withLock {
+    suspend fun restoreBackup(
+        content: Backup.BackupContent,
+        keepCurrentProfile: Boolean = false,
+        expectedSetup: VpnSetup? = null,
+    ): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
         val validation = Backup.validate(content)
         if (validation != null) return@withLock VpnRouteResult.Invalid(validation)
-        val restored = Backup.toSetup(content, setup)
-        val finalSetup = if (keepCurrentProfile) {
-            val current = setup.activeProfile
-            val kept = current?.copy(name = "Current setup") ?: VpnProfile(id = "kept-current", name = "Current setup")
-            restored.copy(profiles = restored.profiles + kept, activeProfileId = kept.id)
-        } else restored
-        val result = store.update { finalSetup }
+        val keepPlan = if (keepCurrentProfile) {
+            Backup.keepCurrentSetup(content, setup).also { plan ->
+                if (!plan.available) {
+                    return@withLock VpnRouteResult.Invalid(plan.reason ?: "The current setup can't be kept.")
+                }
+            }
+        } else null
+        val finalSetup = keepPlan?.setup ?: Backup.toSetup(content, setup)
+        val previous = setup
+        if (expectedSetup != null && previous != expectedSetup) {
+            return@withLock VpnRouteResult.Invalid("The setup changed while the restore was open. Review the updated preview and try again.")
+        }
+        var saved = false
+        val result = store.update { current ->
+            if (current != previous) current
+            else {
+                saved = true
+                finalSetup
+            }
+        }
         return@withLock when (result) {
             is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
             is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
             is VpnStoreResult.Success -> {
+                if (!saved) return@withLock VpnRouteResult.Invalid("The setup changed while the restore was open. Review the updated preview and try again.")
                 AutoSwitch.markRestored()
                 AutoSwitch.replaced()
-                dispatchReloadLocked()
+                val phase = stateStore.state.value.phase
+                if (phase == VpnPhase.On || phase == VpnPhase.Blocked || phase == VpnPhase.Connecting) {
+                    val applied = dispatchAppReloadLocked(finalSetup)
+                    val failure = applied.liveFailure
+                    if (failure != null) {
+                        val now = store.readySetup()
+                        if (now == finalSetup) {
+                            val rolledBack = store.update { current -> if (current == finalSetup) previous else current }
+                            if (rolledBack is VpnStoreResult.SaveFailed || rolledBack is VpnStoreResult.Unreadable) {
+                                return@withLock VpnRouteResult.Invalid("The backup couldn't be applied: $failure. The previous setup couldn't be saved back.")
+                            }
+                        }
+                        return@withLock VpnRouteResult.Invalid("The backup couldn't be applied: $failure")
+                    }
+                }
                 VpnRouteResult.Success
             }
         }

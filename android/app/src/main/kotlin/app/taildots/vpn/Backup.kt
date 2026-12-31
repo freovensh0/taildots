@@ -17,6 +17,8 @@ object Backup {
     private val MAGIC = "TAILDOTS-BACKUP\n".toByteArray(Charsets.US_ASCII)
     const val FORMAT = 1
     private const val SCRYPT = 1
+    private const val HEADER_KDF = 1
+    private const val HEADER_FIXED = 5
     const val LOG_N = 16
     const val R = 8
     const val P = 2
@@ -30,6 +32,7 @@ object Backup {
     const val MIN_PASS = 8
     const val MAX_ROUTES = 500
     const val MAX_APPS = 5000
+    private const val BIDI = "\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u061C\u2028\u2029"
 
     enum class Reason(val text: String) {
         NotBackup("This file isn't a taildots backup."),
@@ -113,8 +116,7 @@ object Backup {
         else -> null
     }
 
-    internal fun allowed(logN: Int, r: Int, p: Int): Boolean = logN in 10..20 && r in 1..16 && p in 1..4 &&
-        (r.toLong() shl logN) * 128 <= 128L shl 20 && p.toLong() * (r.toLong() shl logN) <= 1L shl 21
+    internal fun allowed(logN: Int, r: Int, p: Int): Boolean = BackupScrypt.allowed(logN, r, p)
 
     fun seal(plain: ByteArray, pass: String, logN: Int = LOG_N, r: Int = R, p: Int = P, rnd: SecureRandom = SecureRandom()): ByteArray {
         require(allowed(logN, r, p))
@@ -122,7 +124,7 @@ object Backup {
         val nonce = ByteArray(NONCE).also(rnd::nextBytes)
         val k = derive(pass, salt, logN, r, p)
         try {
-            val head = ByteBuffer.allocate(HEAD).put(MAGIC).put(FORMAT.toByte()).put(SCRYPT.toByte())
+            val head = ByteBuffer.allocate(HEAD).put(MAGIC).put(FORMAT.toByte()).put(HEADER_KDF.toByte())
                 .put(logN.toByte()).put(r.toByte()).put(p.toByte()).put(salt).put(nonce).put(check(k)).putInt(plain.size + TAG).array()
             val body = head + gcm(Cipher.ENCRYPT_MODE, k, nonce, head).doFinal(plain)
             if (body.size + SUM > MAX) fail(Reason.TooBig)
@@ -298,6 +300,35 @@ object Backup {
             route.via?.let { if (it !in routeIds) return "This backup references a missing Via route." }
             if (route.kind == ROUTE_KIND_PROVIDER && app.taildots.vpn.provider.Providers.get(route.provider) == null) return "This backup uses an unsupported provider."
         }
+        if (content.profiles.any { profile -> profile.name.isBlank() || VpnProfiles.graphemeCount(profile.name) > PROFILE_NAME_MAX || profile.name.any { it.isISOControl() || it in BIDI } }) {
+            return "This backup has an invalid profile name."
+        }
+        if (content.profiles.map { it.name.lowercase() }.distinct().size != content.profiles.size) {
+            return "This backup has duplicate profile names."
+        }
+        if (content.profiles.any { it.apps.values.any { id -> id != DIRECT && id != BLOCK && id !in routeIds } }) {
+            return "This backup references a missing route."
+        }
+        if (content.filter.apps.keys.any { it.isBlank() }) return "This backup has an invalid DNS filter."
+        if (content.subscriptions.size > 100) return "This backup has too many subscriptions."
+        content.subscriptions.forEach { sub ->
+            if (runCatching { app.taildots.vpn.config.Subscriptions.validateUrl(sub.url) }.isFailure) {
+                return "This backup has an invalid subscription."
+            }
+        }
+        content.routes.forEach { route ->
+            if (route.name.isBlank() || route.name.any { it.isISOControl() }) return "This backup has an invalid route name."
+            when (route.kind) {
+                ROUTE_KIND_WIREGUARD -> if (!route.needsConfig && route.wg == null) return "This backup has an invalid WireGuard route."
+                ROUTE_KIND_OPENVPN -> if (!route.needsConfig && route.ovpn == null) return "This backup has an invalid OpenVPN route."
+                ROUTE_KIND_SHADOWSOCKS -> if (!route.needsConfig && route.ss == null) return "This backup has an invalid Shadowsocks route."
+                ROUTE_KIND_SOCKS5 -> if (!route.needsConfig && route.socks5 == null) return "This backup has an invalid SOCKS5 route."
+                ROUTE_KIND_CONFIG -> if (!route.needsConfig && route.config == null) return "This backup has an invalid imported config route."
+            }
+            if (route.kind == ROUTE_KIND_PROVIDER && route.providerProtocol != null &&
+                route.providerProtocol !in setOf("auto", "wireguard", "openvpn", "openvpn_tcp", "openvpn_udp")
+            ) return "This backup has an invalid provider route."
+        }
         val viaSetup = VpnSetup(
             routes = content.routes.map { route ->
                 VpnRoute(
@@ -318,6 +349,124 @@ object Backup {
         return null
     }
 
+    fun restorePreview(content: BackupContent, existing: VpnSetup?): RestorePreview {
+        val keep = keepCurrentSetup(content, existing)
+        return RestorePreview(
+            routeCount = content.routes.size,
+            profileCount = content.profiles.size,
+            appChoices = content.profiles.sumOf { it.apps.size },
+            websites = content.profiles.sumOf { it.sites.size },
+            ownServers = content.routes.count { it.kind in setOf(ROUTE_KIND_WIREGUARD, ROUTE_KIND_OPENVPN, ROUTE_KIND_SHADOWSOCKS, ROUTE_KIND_CONFIG) },
+            needsConfig = content.routes.count { it.needsConfig },
+            weakRoutes = weakRoutes(content),
+            sharedSuffixes = sharedSuffixes(content),
+            providers = content.routes.filter { it.kind == ROUTE_KIND_PROVIDER }.mapNotNull { it.provider }.distinct(),
+            hasTailscale = content.routes.any { it.kind == ROUTE_KIND_TAILNET || it.kind == ROUTE_KIND_TAILSCALE_EXIT },
+            hasSocks5 = content.routes.any { it.kind == ROUTE_KIND_SOCKS5 },
+            wifiNote = restoreWifiNote(content),
+            keepAvailable = keep.available,
+            keepReason = keep.reason,
+            keptProfileName = keep.profileName,
+            existingUntouched = existing == null || existing.profiles.size <= 1 && existing.routes.isEmpty() && existing.onNet.isEmpty() && existing.onWifi.isEmpty(),
+        )
+    }
+
+    data class RestorePreview(
+        val routeCount: Int,
+        val profileCount: Int,
+        val appChoices: Int,
+        val websites: Int,
+        val ownServers: Int,
+        val needsConfig: Int,
+        val weakRoutes: List<String>,
+        val sharedSuffixes: List<String>,
+        val providers: List<String>,
+        val hasTailscale: Boolean,
+        val hasSocks5: Boolean,
+        val wifiNote: String?,
+        val keepAvailable: Boolean,
+        val keepReason: String?,
+        val keptProfileName: String?,
+        val existingUntouched: Boolean,
+    )
+
+    data class KeepPlan(val available: Boolean, val reason: String? = null, val profileName: String? = null, val setup: VpnSetup? = null)
+
+    private fun weakRoutes(content: BackupContent): List<String> = content.routes.mapNotNull { route ->
+        val why = when (route.kind) {
+            ROUTE_KIND_OPENVPN -> route.ovpn?.let { Manual.weakness(it) }
+            ROUTE_KIND_SHADOWSOCKS -> route.ss?.let { Manual.weakness(it) }
+            ROUTE_KIND_CONFIG -> route.config?.takeIf { it.insecure }?.let { "This config turns off certificate checks" }
+            else -> null
+        }
+        if (why == null) null else sanitizeName(route.name)
+    }
+
+    private fun sharedSuffixes(content: BackupContent): List<String> {
+        val keys = content.profiles.flatMap { it.sites.keys }.distinct()
+        return keys.filter { Sites.sharedEnding(it) }.map { sanitizeName(it) }
+    }
+
+    fun sanitizeName(raw: String): String {
+        val clean = raw.filterNot { it.isISOControl() || it in BIDI }.trim().take(48)
+        return clean.ifBlank { "Route" }
+    }
+
+    fun hasWeakRoute(content: BackupContent, routeId: String): Boolean = content.routes.any { route ->
+        route.id == routeId && when (route.kind) {
+            ROUTE_KIND_OPENVPN -> route.ovpn?.let { Manual.weakness(it) } != null
+            ROUTE_KIND_SHADOWSOCKS -> route.ss?.let { Manual.weakness(it) } != null
+            ROUTE_KIND_CONFIG -> route.config?.insecure == true
+            else -> false
+        }
+    }
+
+    fun keepCurrentSetup(content: BackupContent, existing: VpnSetup?): KeepPlan {
+        if (existing == null) return KeepPlan(false, "There is no current setup to keep.")
+        if (existing.routes.isEmpty() && existing.profiles.size <= 1 && existing.onNet.isEmpty() && existing.onWifi.isEmpty()) {
+            return KeepPlan(false, "There is no current setup to keep.")
+        }
+        val restored = toSetup(content, existing)
+        val baseName = "Before restore"
+        val taken = restored.profiles.map { it.name.lowercase() }.toSet()
+        val name = if (baseName.lowercase() !in taken) baseName else (1..MAX_PROFILES).map { "$baseName $it" }.firstOrNull { it.lowercase() !in taken }
+            ?: return KeepPlan(false, "Keeping the current setup would make more than $MAX_PROFILES profiles.")
+        val routeIds = restored.routes.map { it.id }.toSet()
+        val usedNames = restored.routes.map { it.name.lowercase() }.toMutableSet()
+        val keptRoutes = mutableListOf<VpnRoute>()
+        val remap = mutableMapOf<String, String>()
+        for (route in existing.routes) {
+            var id = route.id
+            var n = 1
+            while (id in routeIds || keptRoutes.any { it.id == id }) { id = "${route.id}-kept${if (n == 1) "" else n}"; n++ }
+            var name = route.name
+            n = 1
+            while (name.lowercase() in usedNames) { name = "${route.name} (${n})"; n++ }
+            usedNames += name.lowercase()
+            remap[route.id] = id
+            keptRoutes += route.copy(id = id, name = name)
+        }
+        val active = existing.activeProfile ?: VpnProfile("kept-current", name)
+        val remapId = { old: String? -> old?.let { remap[it] ?: it } }
+        if (restored.profiles.size + 1 > MAX_PROFILES) {
+            return KeepPlan(false, "Keeping the current setup would make more than $MAX_PROFILES profiles.")
+        }
+        val kept = active.copy(
+            id = if (restored.profiles.any { it.id == active.id }) "kept-current" else active.id,
+            name = name,
+            defaultRouteId = remapId(active.defaultRouteId),
+            apps = active.apps.mapValues { (_, id) -> remapId(id) ?: id },
+            sites = active.sites.mapValues { (_, id) -> remapId(id) ?: id },
+        )
+        val merged = restored.copy(
+            routes = restored.routes + keptRoutes,
+            profiles = restored.profiles + kept,
+        )
+        val encoded = runCatching { encode(build(merged, includeKeys = true, appVersion = "")).size }.getOrDefault(MAX + 1)
+        if (encoded > MAX) return KeepPlan(false, "Keeping the current setup would make the backup too large.")
+        return KeepPlan(true, null, name, merged)
+    }
+
     fun toSetup(content: BackupContent, existing: VpnSetup? = null): VpnSetup {
         val routes = content.routes.map { route ->
             VpnRoute(
@@ -329,7 +478,7 @@ object Backup {
                 wg = route.wg,
                 ovpn = route.ovpn,
                 ss = route.ss,
-                socks5 = route.socks5,
+                socks5 = route.socks5?.let { it.copy(needsConfirmation = true, allowUdp = false) },
                 provider = route.provider,
                 providerLocation = route.providerLocation,
                 providerProtocol = route.providerProtocol,
@@ -357,7 +506,7 @@ object Backup {
             filter = content.filter,
             dnsRules = content.dnsRules,
             tailnetDnsToggle = content.tailnetDns,
-            tailnetDnsCopy = existing?.tailnetDnsCopy,
+            tailnetDnsCopy = null,
             onNet = content.onNet,
             perWifi = content.perWifi,
             onWifi = content.onWifi,
