@@ -73,7 +73,7 @@ developed as a public GPL-3.0 repository.
 - [network-profiles](features/network-profiles.md) (In progress)
 - [backup-restore](features/backup-restore.md) (In progress)
 - [widgets-tiles](features/widgets-tiles.md) (In progress)
-- [stats-speed](features/stats-speed.md) (Approved)
+- [stats-speed](features/stats-speed.md) (In progress)
 
 Feature docs for later releases are written when each release's plan is opened.
 

@@ -131,6 +131,7 @@ fun MainShell() {
     val settingsVm: SettingsViewModel = koinViewModel()
     val terminalVm: TerminalViewModel = koinViewModel()
     val vpnVm: VpnViewModel = koinViewModel()
+    val statsVm: app.taildots.presentation.stats.StatsViewModel = koinViewModel()
     val deepLinkBus: DeepLinkBus = koinInject()
 
     val devicesState by devicesVm.state.collectAsStateWithLifecycle()
@@ -139,6 +140,7 @@ fun MainShell() {
     val settingsState by settingsVm.state.collectAsStateWithLifecycle()
     val terminalState by terminalVm.state.collectAsStateWithLifecycle()
     val vpnState by vpnVm.state.collectAsStateWithLifecycle()
+    val statsState by statsVm.state.collectAsStateWithLifecycle()
 
     val permission = rememberNotificationPermissionState()
     val pickupImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -414,6 +416,7 @@ fun MainShell() {
                         onBackupSealFailed = settingsVm::onBackupSealFailed,
                         onBackupFile = { bytes -> settingsVm.precheckBackupFile(bytes); settingsVm.openBackupFile(bytes) },
                         onConfirmBackupRestore = settingsVm::confirmBackupRestore,
+                        onOpenStats = { settingsVm.refreshStatsSummary(); statsVm.open() },
                     )
                 }
             }
@@ -471,6 +474,23 @@ fun MainShell() {
             }
         }
 
+        app.taildots.ui.stats.StatsScreen(
+            state = statsState,
+            onBack = statsVm::back,
+            onSection = statsVm::openSection,
+            onPeriod = statsVm::setPeriod,
+            onRecording = statsVm::requestRecording,
+            onDeclineConsent = statsVm::declineConsent,
+            onAcceptConsent = statsVm::acceptConsent,
+            onRequestDelete = statsVm::requestDelete,
+            onDismissDelete = statsVm::dismissDelete,
+            onConfirmDelete = statsVm::confirmDelete,
+            onStartSpeed = { selection, ready, vpnOn -> statsVm.startSpeedTest(selection, ready, vpnOn) },
+            onCancelSpeed = statsVm::cancelSpeedTest,
+            onClearSpeed = statsVm::clearSpeedResult,
+            vpnOn = vpnState.phase == app.taildots.vpn.VpnPhase.On,
+            readyRoutes = vpnState.routes.map { it.id }.toSet(),
+        )
         val connectionState = devicesState.status?.connectionState
         if (connectionState == ConnectionState.OfflineError || connectionState == ConnectionState.Connecting) {
             InfoBanner(

@@ -69,6 +69,7 @@ fun SettingsScreen(
     onBackupSealFailed: (String) -> Unit = {},
     onBackupFile: (ByteArray) -> Unit = {},
     onConfirmBackupRestore: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     Column(
@@ -337,6 +338,19 @@ fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
         Hairline()
         Spacer(Modifier.height(24.dp))
+        SectionLabel("Statistics")
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = if (state.statsRecording) "On" else "Off", style = TaildotsStyles.body, color = colors.text, modifier = Modifier.testTag("settings_stats_state"))
+                Text(text = formatStatsSize(state.statsSizeBytes), style = TaildotsStyles.bodySmall, color = colors.muted, modifier = Modifier.testTag("settings_stats_size"))
+            }
+            PillButton(text = "Statistics", onClick = onOpenStats, testTag = "settings_stats_open")
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Hairline()
+        Spacer(Modifier.height(24.dp))
         SectionLabel("VPN backup and restore")
         Spacer(Modifier.height(8.dp))
         Text(
@@ -583,6 +597,12 @@ private fun VpnBackupDialog(
             }
         }
     }
+}
+
+private fun formatStatsSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 private object SimulatedBackupUpload {

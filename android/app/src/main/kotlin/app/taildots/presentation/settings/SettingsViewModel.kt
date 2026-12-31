@@ -54,6 +54,8 @@ data class SettingsUiState(
     val backupHasSecrets: Boolean = false,
     val backupKeepCurrent: Boolean = false,
     val backupKeepCurrentAvailable: Boolean = false,
+    val statsRecording: Boolean = false,
+    val statsSizeBytes: Long = 0L,
 ) {
     val pairedDevices: List<Device>
         get() = devices.filter { it.paired && !it.self }
@@ -72,6 +74,8 @@ class SettingsViewModel(
     private val loginTimeoutMs: Long = 120_000L,
     private val vpnStore: app.taildots.vpn.VpnStore? = null,
     private val vpnController: app.taildots.vpn.VpnController? = null,
+    private val statsPrefs: app.taildots.stats.StatsPrefs? = null,
+    private val statsStore: app.taildots.stats.StatsStore? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -115,6 +119,8 @@ class SettingsViewModel(
             it.copy(
                 notificationsPermitted = permissionChecker.isGranted(),
                 appVersion = appInfo.versionName,
+                statsRecording = statsPrefs?.recording == true,
+                statsSizeBytes = runCatching { statsStore?.sizeBytes() ?: 0L }.getOrDefault(0L),
             )
         }
         viewModelScope.launch {
@@ -469,6 +475,15 @@ class SettingsViewModel(
                 is app.taildots.vpn.VpnRouteResult.Unreadable -> _state.update { it.copy(backupBusy = false, backupError = result.message) }
                 else -> _state.update { it.copy(backupBusy = false) }
             }
+        }
+    }
+
+    fun refreshStatsSummary() {
+        _state.update {
+            it.copy(
+                statsRecording = statsPrefs?.recording == true,
+                statsSizeBytes = runCatching { statsStore?.sizeBytes() ?: 0L }.getOrDefault(0L),
+            )
         }
     }
 

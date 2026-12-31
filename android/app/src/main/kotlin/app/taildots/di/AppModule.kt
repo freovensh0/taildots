@@ -62,6 +62,9 @@ import app.taildots.vpn.VpnResumeScheduler
 import app.taildots.vpn.VpnServiceLauncher
 import app.taildots.vpn.VpnStateStore
 import app.taildots.vpn.VpnStore
+import app.taildots.stats.StatsStore
+import app.taildots.stats.StatsPrefs
+import app.taildots.presentation.stats.StatsViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -144,7 +147,10 @@ val appModule: Module = module {
     viewModel { DevicesViewModel(get()) }
     viewModel { SendViewModel(get(), get(), get(), get()) }
     viewModel { InboxViewModel(get(), get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), vpnStore = get(), vpnController = get()) }
+    single { StatsPrefs(androidContext()) }
+    single { StatsStore(androidContext()) }
+    viewModel { StatsViewModel(get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), vpnStore = get(), vpnController = get(), statsPrefs = get(), statsStore = get()) }
     viewModel { TerminalViewModel(get()) }
     viewModel {
         VpnViewModel(
