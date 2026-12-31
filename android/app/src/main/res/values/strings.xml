@@ -2,4 +2,7 @@
 <resources>
     <string name="app_name">taildots</string>
     <string name="widget_status_description">VPN status, active profile and route glance</string>
+    <string name="widget_overview_description">VPN status, active profile and default route</string>
+    <string name="widget_routes_description">VPN status and routes</string>
+    <string name="widget_board_description">VPN status, profile, default route and routes</string>
 </resources>

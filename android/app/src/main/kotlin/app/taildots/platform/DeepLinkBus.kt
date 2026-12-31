@@ -16,6 +16,12 @@ class DeepLinkBus {
     private val _pendingShell = MutableStateFlow<ShellDecision?>(null)
     val pendingShell: StateFlow<ShellDecision?> = _pendingShell.asStateFlow()
 
+    private val _pendingProfile = MutableStateFlow<String?>(null)
+    val pendingProfile: StateFlow<String?> = _pendingProfile.asStateFlow()
+
+    private val _pendingVpnRoutes = MutableStateFlow(false)
+    val pendingVpnRoutes: StateFlow<Boolean> = _pendingVpnRoutes.asStateFlow()
+
     fun openTab(tab: String) {
         _pendingTab.value = tab
     }
@@ -30,5 +36,23 @@ class DeepLinkBus {
 
     fun consumeShell(requestId: String) {
         if (_pendingShell.value?.requestId == requestId) _pendingShell.value = null
+    }
+
+    fun openProfile(profileId: String?) {
+        _pendingProfile.value = profileId
+        _pendingTab.value = "vpn"
+    }
+
+    fun consumeProfile(profileId: String?) {
+        if (_pendingProfile.value == profileId) _pendingProfile.value = null
+    }
+
+    fun openVpnRoutes() {
+        _pendingVpnRoutes.value = true
+        _pendingTab.value = "vpn"
+    }
+
+    fun consumeVpnRoutes() {
+        _pendingVpnRoutes.value = false
     }
 }

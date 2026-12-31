@@ -216,6 +216,9 @@ fun VpnScreen(
 ) {
     val colors = LocalTaildotsColors.current
     var tab by rememberSaveable { mutableStateOf(VpnTab.Routes) }
+    androidx.compose.runtime.LaunchedEffect(state.routesTabRequested) {
+        if (state.routesTabRequested > 0) tab = VpnTab.Routes
+    }
     BackHandler(enabled = state.routeDialogVisible) {
         onDismissRouteDialogs()
     }

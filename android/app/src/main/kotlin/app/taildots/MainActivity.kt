@@ -106,6 +106,30 @@ class MainActivity : ComponentActivity() {
                     deepLinkBus.openTab(TAB_INBOX)
                 }
             }
+            app.taildots.vpn.ProfileShortcuts.ACTION_OPEN_PROFILE -> {
+                val id = intent.getStringExtra(app.taildots.vpn.ProfileShortcuts.EXTRA_PROFILE_ID)
+                consumeIntent(intent)
+                deepLinkBus.openProfile(id)
+            }
+            app.taildots.vpn.Widgets.ACTION_OPEN_PROFILES -> {
+                consumeIntent(intent)
+                deepLinkBus.openProfile(null)
+            }
+            app.taildots.vpn.Widgets.ACTION_OPEN_ROUTES -> {
+                consumeIntent(intent)
+                deepLinkBus.openVpnRoutes()
+            }
+            app.taildots.vpn.Widgets.ACTION_OPEN_VPN -> {
+                consumeIntent(intent)
+                deepLinkBus.openTab(TAB_SETTINGS)
+                deepLinkBus.openTab("vpn")
+            }
+            app.taildots.vpn.Widgets.ACTION_PAUSE_CONFIRM -> {
+                consumeIntent(intent)
+                runCatching {
+                    startActivity(android.content.Intent(this, app.taildots.ui.vpn.PausePromptActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
             ACTION_SHELL_APPROVAL -> {
                 val requestId = intent.getStringExtra(EXTRA_SHELL_REQUEST_ID).orEmpty()
                 val approve = intent.getBooleanExtra(EXTRA_SHELL_APPROVE, false)
@@ -126,6 +150,7 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(Intent.EXTRA_STREAM)
         intent.removeExtra(EXTRA_SHELL_REQUEST_ID)
         intent.removeExtra(EXTRA_SHELL_APPROVE)
+        intent.removeExtra(app.taildots.vpn.ProfileShortcuts.EXTRA_PROFILE_ID)
     }
 
     companion object {

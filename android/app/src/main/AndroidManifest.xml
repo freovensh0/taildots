@@ -65,6 +65,15 @@
         <receiver
             android:name=".vpn.VpnResumeReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".vpn.WidgetActionReceiver"
+            android:exported="false" />
+        <activity
+            android:name=".ui.vpn.PausePromptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Taildots.Transparent" />
 
         <service android:name=".vpn.TaildotsTileService" android:exported="true" android:icon="@drawable/ic_vpn" android:label="taildots" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
@@ -86,15 +95,15 @@
         </receiver>
         <receiver android:name=".vpn.OverviewWidgetProvider" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_status_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_overview" />
         </receiver>
         <receiver android:name=".vpn.RoutesWidgetProvider" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_status_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_routes" />
         </receiver>
         <receiver android:name=".vpn.BoardWidgetProvider" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_status_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_board" />
         </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"

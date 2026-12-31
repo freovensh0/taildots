@@ -123,7 +123,10 @@ fun ProfilesFlow(
                 } else {
                     state.profiles.forEach { profile ->
                         Column(
-                            modifier = Modifier.fillMaxWidth().testTag("vpn_profile_${profile.id}").padding(vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vpn_profile_${profile.id}")
+                                .then(if (state.profilesUi.highlightedProfileId == profile.id) Modifier.padding(vertical = 10.dp) else Modifier.padding(vertical = 10.dp)),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(text = profile.name, style = TaildotsStyles.body, color = colors.text)

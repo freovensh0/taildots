@@ -165,6 +165,7 @@ data class NetworkProfilesUi(
     val status: WifiStatus = WifiStatus(),
     val addCurrent: app.taildots.vpn.AddCurrentWifiRow? = null,
     val notSwitched: NetworkNotSwitchedUi? = null,
+    val highlightedProfileId: String? = null,
 )
 
 data class ViaChoiceRow(
@@ -623,6 +624,7 @@ data class VpnUiState(
     val viaProblem: String? = null,
     val viaLabel: String = "Straight to the server",
     val profilesUi: NetworkProfilesUi = NetworkProfilesUi(),
+    val routesTabRequested: Int = 0,
 ) {
     val networkRules: List<NetworkRuleRow> get() = profilesUi.rules
     val perWifi: Boolean get() = profilesUi.perWifi
@@ -2870,10 +2872,19 @@ class VpnViewModel(
         }
     }
 
-    fun openProfiles() {
+    fun openProfiles(highlightProfileId: String? = null, missingProfileNotice: String? = null) {
         refreshProfilesWifi()
-        _state.update { it.copy(profilesUi = it.profilesUi.copy(visible = true, infoVisible = false, error = null, pickerKey = null, typeDialogVisible = false, reassign = null)) }
+        _state.update {
+            it.copy(
+                profilesUi = it.profilesUi.copy(visible = true, infoVisible = false, error = null, pickerKey = null, typeDialogVisible = false, reassign = null, highlightedProfileId = highlightProfileId),
+                profileNotice = missingProfileNotice ?: it.profileNotice,
+            )
+        }
         rebuildNetworkProfiles()
+    }
+
+    fun openRoutesTab() {
+        _state.update { it.copy(routesTabRequested = it.routesTabRequested + 1) }
     }
 
     fun closeProfiles() {

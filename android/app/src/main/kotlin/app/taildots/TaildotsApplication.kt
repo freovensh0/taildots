@@ -49,8 +49,18 @@ class TaildotsApplication : Application() {
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { GlobalContext.get().get<app.taildots.vpn.AutoSwitchCoordinator>().start() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching {
-                GlobalContext.get().get<app.taildots.vpn.AutoSwitchCoordinator>().start()
+                val store = GlobalContext.get().get<app.taildots.vpn.VpnStore>()
+                val stateStore = GlobalContext.get().get<app.taildots.vpn.VpnStateStore>()
+                kotlinx.coroutines.flow.combine(store.state, stateStore.state) { s, _ -> s }.collect {
+                    app.taildots.vpn.Widgets.update(applicationContext)
+                    app.taildots.vpn.TileRefresher.requestListening(applicationContext)
+                    val ready = (it as? app.taildots.vpn.VpnStoreState.Ready)?.setup
+                    app.taildots.vpn.ProfileShortcuts.refresh(applicationContext, ready)
+                }
             }
         }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

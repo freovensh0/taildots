@@ -253,6 +253,30 @@ fun MainShell() {
         deepLinkBus.consume(tab)
     }
 
+    val pendingProfile by deepLinkBus.pendingProfile.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingProfile, vpnState.loading, vpnState.profiles) {
+        if (pendingProfile == null && !deepLinkBus.pendingTab.value.isNullOrEmpty() && deepLinkBus.pendingTab.value != NavRoutes.VPN) return@LaunchedEffect
+        val id = pendingProfile
+        if (id == null) {
+            if (deepLinkBus.pendingTab.value == NavRoutes.VPN) {
+                vpnVm.openProfiles()
+                deepLinkBus.consumeProfile(null)
+                deepLinkBus.consume("vpn")
+            }
+            return@LaunchedEffect
+        }
+        if (vpnState.loading || vpnState.profiles.isEmpty()) return@LaunchedEffect
+        val exists = vpnState.profiles.any { it.id == id }
+        vpnVm.openProfiles(highlightProfileId = id.takeIf { exists }, missingProfileNotice = if (exists) null else "That profile is gone.")
+        deepLinkBus.consumeProfile(id)
+        deepLinkBus.consume("vpn")
+    }
+    val pendingRoutes by deepLinkBus.pendingVpnRoutes.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRoutes) {
+        if (!pendingRoutes) return@LaunchedEffect
+        vpnVm.openRoutesTab()
+        deepLinkBus.consumeVpnRoutes()
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -411,6 +435,8 @@ fun MainShell() {
                         onBackupPassphraseChange = settingsVm::onBackupPassphraseChange,
                         onBackupPassphraseConfirmChange = settingsVm::onBackupPassphraseConfirmChange,
                         onBackupKeepCurrentChange = settingsVm::onBackupKeepCurrentChange,
+                        onBackupWeakAcceptChange = settingsVm::onBackupWeakAcceptChange,
+                        onBackupSharedAcceptChange = settingsVm::onBackupSharedAcceptChange,
                         onBackupSeal = settingsVm::sealBackupFile,
                         onBackupSealed = settingsVm::onBackupSealed,
                         onBackupSealFailed = settingsVm::onBackupSealFailed,

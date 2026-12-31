@@ -16,8 +16,8 @@ class NetworkProfilesTest {
         val setup = VpnSetup.fresh()
         return setup.copy(
             routes = listOf(
-                VpnRoute("a", "Route A", ROUTE_KIND_WIREGUARD),
-                VpnRoute("b", "Route B", ROUTE_KIND_WIREGUARD),
+                VpnRoute("a", "Route A", "test"),
+                VpnRoute("b", "Route B", "test"),
                 VpnRoute("nord", "Nord", ROUTE_KIND_PROVIDER, provider = "nord", providerLocation = ProviderLocation("nord", countryCode = "SE", country = "Sweden")),
             ),
             profiles = listOf(

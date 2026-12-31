@@ -1081,4 +1081,20 @@ class VpnViewModelTest {
         assertNull(app.taildots.vpn.AutoSwitch.notSwitched.value)
         h.vm.closeProfiles()
     }
+
+    @Test
+    fun profilesOpenSupportsHighlightMissingNoticeAndRoutesTabRequest() {
+        val h = harness(routeSetup())
+        h.vm.openProfiles(highlightProfileId = "default")
+        assertTrue(h.vm.state.value.profilesVisible)
+        assertEquals("default", h.vm.state.value.profilesUi.highlightedProfileId)
+        assertNull(h.vm.state.value.profileNotice)
+        h.vm.closeProfiles()
+        h.vm.openProfiles(highlightProfileId = null, missingProfileNotice = "That profile is gone.")
+        assertNull(h.vm.state.value.profilesUi.highlightedProfileId)
+        assertEquals("That profile is gone.", h.vm.state.value.profileNotice)
+        val before = h.vm.state.value.routesTabRequested
+        h.vm.openRoutesTab()
+        assertEquals(before + 1, h.vm.state.value.routesTabRequested)
+    }
 }

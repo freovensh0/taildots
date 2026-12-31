@@ -228,7 +228,6 @@ class BackupTest {
         assertTrue(restored.route("s5")!!.socks5!!.needsConfirmation)
         assertFalse(restored.route("s5")!!.socks5!!.allowUdp)
         val badViaCycle = content.copy(routes = content.routes + Backup.BackupRoute("w2", "W2", ROUTE_KIND_WIREGUARD, via = "wg"))
-        // wg is imported and can be an entry, but adding a second route with same name is allowed in content; missing wg details handled elsewhere
         assertNotNull(Backup.validate(badViaCycle) ?: "")
         val secretInName = "My Secret SSID"
         val reason = Backup.validate(content.copy(profiles = content.profiles.map { it.copy(defaultRouteId = "gone-$secretInName") }))

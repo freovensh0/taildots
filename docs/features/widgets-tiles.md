@@ -336,35 +336,35 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Widget glance model tests cover all phases, protects vs connected, Direct-only
+- [x] Widget glance model tests cover all phases, protects vs connected, Direct-only
   and empty setups, route ordering, route label privacy (own server/Tailscale names
   hidden, addresses/app/website/Wi-Fi names never present), usage counts, saved-only
   and unavailable flags, Block assignments not creating rows, held/unreadable setup
   hiding setup content, pause deadline exact/approximate formatting and sanitized
   profile names.
-- [ ] Widget action tests cover Connect/Resume/Pause action selection per state,
+- [x] Widget action tests cover Connect/Resume/Pause action selection per state,
   consent-needed and unready setup opening the app, pause prompt confirm/cancel and
   no-longer-On dismissal, non-exported receiver handling, immutable/unique
   PendingIntents, and system-broadcast-only widget update receiver filtering.
-- [ ] Tile model tests cover main tile active/inactive/subtitle mapping, pending
+- [x] Tile model tests cover main tile active/inactive/subtitle mapping, pending
   Disconnecting timeout, unlock-before-action, empty/unready/profile-active/other
   profile/Blocked/Error states, provider-limit and consent pre-checks, successful
   switch + hand-pick hook, failed switch rollback/no hold, and profile tile
   unavailable labeling.
-- [ ] Shortcut tests cover first-three ordering, stable profile-id shortcut ids,
+- [x] Shortcut tests cover first-three ordering, stable profile-id shortcut ids,
   rename label update, deletion/beyond-three disable, restore stale-id disable,
   intent extras/action, no secrets in extras, and cold-start/onNewIntent routing to
   Profiles highlight without auto-switch or missing-profile notice.
-- [ ] Manifest/resource tests cover four widget providers with correct sizes,
+- [x] Manifest/resource tests cover four widget providers with correct sizes,
   resize modes, home_screen category, `updatePeriodMillis=0`, previews; main and three
   profile tile services with correct permissions/meta; non-exported pause prompt and
   action receiver; no new permissions or dependencies; monochrome quiet-instrument
   assets.
-- [ ] Update coordinator tests cover coalesced redraw on VpnState/setup/profile/
+- [x] Update coordinator tests cover coalesced redraw on VpnState/setup/profile/
   provider/restore events, options height handling, no polling/alarms/network, tile
   collector start/stop requestListeningState, and no secret/name leaks in RemoteViews
   or logs.
-- [ ] Navigation/UI tests cover widget card/route/profile intents, shortcut deep link
+- [x] Navigation/UI tests cover widget card/route/profile intents, shortcut deep link
   highlight/notice, pause prompt activity back/rotation, hidden bottom navigation and
   no unintended profile switch on widget/shortcut launch.
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
