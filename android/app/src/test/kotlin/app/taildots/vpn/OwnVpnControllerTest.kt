@@ -589,4 +589,67 @@ class OwnVpnControllerTest {
         assertEquals(ids.distinct().size, ids.size)
         assertEquals(VpnPhase.On, stateStore.state.value.phase)
     }
+
+    @Test
+    fun routeViaPersistsReferencesRefusesLiveRollsBackAndRestoresBackup() = runBlocking {
+        val h = harness()
+        assertEquals(VpnRouteResult.Success, h.controller.addWireGuardRoute("Home", wgConfig().replace("vpn.example.net", "185.0.0.1")))
+        assertEquals(VpnRouteResult.Success, h.controller.addWireGuardRoute("Office", wgConfig().replace("vpn.example.net", "185.0.0.2")))
+        val routes = h.store.readySetup()!!.routes
+        val entry = routes.first { it.name == "Home" }
+        val exit = routes.first { it.name == "Office" }
+        assertInvalid(h.controller.setRouteVia(exit.id, entry.id, viaNative = true), "multi-hop")
+        assertEquals(VpnRouteResult.Success, h.controller.setRouteVia(exit.id, entry.id))
+        var setup = h.store.readySetup()!!
+        assertEquals(entry.id, setup.route(exit.id)?.via)
+        assertFalse(setup.route(exit.id)?.viaNative == true)
+        assertInvalid(h.controller.removeRoute(entry.id), "Via entry")
+        assertInvalid(h.controller.setRouteVia(entry.id, exit.id), "Via entry")
+        assertEquals(VpnRouteResult.Success, h.controller.setRouteVia(exit.id, null))
+        assertNull(h.store.readySetup()!!.route(exit.id)?.via)
+        assertEquals(VpnRouteResult.Success, h.controller.setRouteVia(exit.id, entry.id))
+        val content = Backup.build(h.store.readySetup()!!, includeKeys = true, appVersion = "0.1.0")
+        val restored = Backup.toSetup(Backup.decode(Backup.encode(content)))
+        assertEquals(entry.id, restored.route(exit.id)?.via)
+
+        val h2 = harness()
+        assertEquals(VpnRouteResult.Success, h2.controller.addWireGuardRoute("Home", wgConfig().replace("vpn.example.net", "185.0.0.1")))
+        assertEquals(VpnRouteResult.Success, h2.controller.addWireGuardRoute("Office", wgConfig().replace("vpn.example.net", "185.0.0.2")))
+        assertEquals(VpnRouteResult.Success, h2.controller.addWireGuardRoute("Other", wgConfig().replace("vpn.example.net", "185.0.0.3")))
+        val r2 = h2.store.readySetup()!!.routes
+        val e2 = r2.first { it.name == "Home" }
+        val o2 = r2.first { it.name == "Other" }
+        val x2 = r2.first { it.name == "Office" }
+        assertEquals(VpnRouteResult.Success, h2.controller.setDefaultRoute(x2.id))
+        assertNull(h2.controller.requestConnect())
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+        assertEquals(VpnRouteResult.Success, h2.controller.setRouteVia(x2.id, e2.id))
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+        assertTrue(h2.engine.started.last().contains("\"detour\":\"r-${e2.id}\""))
+        h2.engine.startFailure = { config -> if (config.contains("\"detour\":\"r-${o2.id}\"")) IllegalStateException("engine failed") else null }
+        val failed = h2.controller.setRouteVia(x2.id, o2.id)
+        assertInvalid(failed, "Via")
+        assertEquals(e2.id, h2.store.readySetup()!!.route(x2.id)?.via)
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+
+        val h3 = harness()
+        assertEquals(VpnRouteResult.Success, h3.controller.addWireGuardRoute("Home", wgConfig().replace("vpn.example.net", "185.0.0.1")))
+        assertEquals(VpnRouteResult.Success, h3.controller.addWireGuardRoute("Office", wgConfig().replace("vpn.example.net", "185.0.0.2")))
+        val r3 = h3.store.readySetup()!!.routes
+        val e3 = r3.first { it.name == "Home" }
+        val x3 = r3.first { it.name == "Office" }
+        assertEquals(VpnRouteResult.Success, h3.controller.setRouteVia(x3.id, e3.id))
+        h3.consent.lockdownValue = false
+        h3.store.update { it.copy(providerAccounts = mapOf("mullvad" to "{}")) }
+        assertEquals(VpnRouteResult.Success, h3.controller.addProviderRoute("Mullvad", "mullvad", app.taildots.vpn.provider.ProviderLocation("mullvad", countryCode = "SE", country = "Sweden"), null, null))
+        val providerRoute = h3.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_PROVIDER }
+        assertEquals(VpnRouteResult.Success, h3.controller.setRouteVia(providerRoute.id, e3.id))
+        val disguise = h3.controller.setProviderOption("mullvad", app.taildots.vpn.provider.DISGUISE_OPT, "shadowsocks")
+        assertTrue(disguise is VpnProviderResult.Invalid)
+        assertEquals(VpnRouteResult.Success, h3.controller.setRouteVia(providerRoute.id, null))
+        val disguiseOk = h3.controller.setProviderOption("mullvad", app.taildots.vpn.provider.DISGUISE_OPT, "shadowsocks")
+        assertEquals(VpnProviderResult.Success, disguiseOk)
+        val viaRefused = h3.controller.setRouteVia(providerRoute.id, e3.id)
+        assertInvalid(viaRefused, "Disguise")
+    }
 }

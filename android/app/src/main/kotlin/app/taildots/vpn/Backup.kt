@@ -295,6 +295,23 @@ object Backup {
             route.via?.let { if (it !in routeIds) return "This backup references a missing Via route." }
             if (route.kind == ROUTE_KIND_PROVIDER && app.taildots.vpn.provider.Providers.get(route.provider) == null) return "This backup uses an unsupported provider."
         }
+        val viaSetup = VpnSetup(
+            routes = content.routes.map { route ->
+                VpnRoute(
+                    id = route.id, name = route.name, kind = route.kind, exitNodeId = route.exitNodeId, exitNodeName = route.exitNodeName,
+                    wg = route.wg, ovpn = route.ovpn, ss = route.ss, socks5 = route.socks5, provider = route.provider,
+                    providerLocation = route.providerLocation, providerProtocol = route.providerProtocol, providerPin = route.providerPin,
+                    providerProtect = route.providerProtect, config = route.config, subscriptionId = route.subscriptionId,
+                    via = route.via, viaNative = route.viaNative,
+                )
+            },
+            profiles = content.profiles,
+            activeProfileId = content.activeProfileId,
+        )
+        content.routes.forEach { route ->
+            val stored = viaSetup.route(route.id) ?: return@forEach
+            Via.viaProblem(viaSetup, stored)?.let { return "This backup has an invalid Via chain: $it" }
+        }
         return null
     }
 

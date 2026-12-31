@@ -246,6 +246,9 @@ data class VpnRouteRow(
     val isDefault: Boolean = false,
     val unavailableReason: String? = null,
     val detail: String? = null,
+    val viaTag: String? = null,
+    val viaSpoken: String = "",
+    val viaBroken: Boolean = false,
 ) {
     val isTailscale: Boolean get() = kind == ROUTE_KIND_TAILNET || kind == ROUTE_KIND_TAILSCALE_EXIT
     val badge: String
@@ -2731,11 +2734,13 @@ class VpnViewModel(
             add(ViaChoiceRow(null, "Straight to the server", selected = route.via == null))
             if (eligible.isNotEmpty()) {
                 eligible.forEach { entry ->
-                    val native = Via.isNativeCapable(route) && Via.isNativeCapable(entry) && route.provider == entry.provider && route.provider != null
+                    val label = Via.labelFor(setup, route, entry)
+                    val native = Via.isNativeCapable(route) && Via.isNativeCapable(entry) && route.provider == entry.provider && route.provider != null &&
+                        !route.providerDeclaredDisguised(setup)
                     add(
                         ViaChoiceRow(
                             routeId = entry.id,
-                            label = entry.name,
+                            label = label,
                             subtitle = if (native) "Connect through another route first" else null,
                             oneTunnel = false,
                             selected = route.via == entry.id && !route.viaNative,
@@ -2745,7 +2750,7 @@ class VpnViewModel(
                         add(
                             ViaChoiceRow(
                                 routeId = entry.id,
-                                label = "${entry.name}, one tunnel",
+                                label = "$label, one tunnel",
                                 subtitle = "Faster; your network can see the exit server",
                                 oneTunnel = true,
                                 selected = route.via == entry.id && route.viaNative,
@@ -2761,11 +2766,16 @@ class VpnViewModel(
                 viaChoices = choices,
                 viaProblem = problem ?: if (eligible.isEmpty() && !Via.isWireGuardExit(route)) {
                     "Only WireGuard routes can use Via"
+                } else if (eligible.isEmpty()) {
+                    "No eligible entry route. Add another WireGuard or provider route first."
                 } else null,
                 viaLabel = Via.label(setup, route),
             )
         }
     }
+
+    private fun VpnRoute.providerDeclaredDisguised(setup: VpnSetup): Boolean =
+        kind == ROUTE_KIND_PROVIDER && provider?.let { ProviderStore.option(setup, it, "disguise")?.let { mode -> mode != "off" } == true } == true
 
     fun dismissRouteVia() {
         _state.update { it.copy(viaDialogRouteId = null, viaChoices = emptyList(), viaProblem = null) }
@@ -4571,9 +4581,17 @@ class VpnViewModel(
         }
         val viaProblem = if (route.via != null) Via.viaProblem(currentSetup ?: VpnSetup.fresh(), route) else null
         if (viaProblem != null) unavailable = viaProblem
-        val viaNote = route.via?.let { currentSetup?.let { setup -> Via.label(setup, route) }.let { label ->
-            if (route.viaNative) "via $label (one tunnel)" else "via ${label ?: "entry"}"
-        } }
+        val setupNow = currentSetup ?: VpnSetup.fresh()
+        val viaTag = Via.tag(route, setupNow.routes)
+        val viaSpoken = Via.spoken(route, setupNow.routes)
+        val viaNote = route.via?.let {
+            val entry = setupNow.route(it)
+            when {
+                entry == null -> "Entry route removed"
+                route.viaNative -> "via ${Via.label(setupNow, route)} (one tunnel)"
+                else -> "via ${Via.label(setupNow, route)}"
+            }
+        }
         if (viaNote != null) detail = listOfNotNull(detail, viaNote).joinToString(" · ")
         val exitName = route.exitNodeName?.takeIf { it.isNotBlank() } ?: peer?.name ?: "Exit node"
         return VpnRouteRow(
@@ -4590,6 +4608,9 @@ class VpnViewModel(
             isDefault = active?.defaultRouteId == route.id,
             unavailableReason = unavailable,
             detail = detail,
+            viaTag = viaTag,
+            viaSpoken = viaSpoken,
+            viaBroken = viaProblem != null,
         )
     }
 

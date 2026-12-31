@@ -22,10 +22,11 @@ object Via {
     fun viaProblem(setup: VpnSetup, route: VpnRoute, entry: VpnRoute? = route.via?.let { setup.route(it) }): String? {
         val entryId = route.via ?: return null
         if (!isWireGuardExit(route)) return "${route.name}: only WireGuard routes can use Via"
+        if (entry == null) return "${route.name}: Entry route removed"
         if (route.viaNative) {
             if (!isNativeCapable(route)) return "${route.name}: this provider doesn't offer one-tunnel multi-hop"
             val provider = route.provider
-            if (entry == null || !isProviderWireGuard(entry) || entry.provider != provider) {
+            if (entry.id == route.id || entry.via != null || !isProviderWireGuard(entry) || entry.provider != provider) {
                 return "${route.name}: one-tunnel multi-hop needs an entry of the same provider"
             }
             if (!isNativeCapable(entry)) return "${route.name}: one-tunnel multi-hop needs an entry of the same provider"
@@ -39,7 +40,6 @@ object Via {
             }
             return null
         }
-        if (entry == null) return "${route.name}: Entry route removed"
         if (entry.id == route.id) return "${route.name}: a route can't go through itself"
         if (entry.via != null) return "${route.name}: its entry already uses a Via"
         if (entry.kind == ROUTE_KIND_SOCKS5) return "${route.name}: a phone proxy can't be a Via entry"
@@ -48,14 +48,25 @@ object Via {
             return "${route.name}: a Shadowsocks entry with a plugin can't be used"
         }
         if (route.kind == ROUTE_KIND_PROVIDER) {
+            val protocol = route.providerProtocol
+            if (protocol == "openvpn_udp" || protocol == "openvpn_tcp") {
+                return "${route.name}: only WireGuard routes can use Via"
+            }
             val provider = route.provider?.let { Providers.get(it) }
-            if (provider?.viaUnsafe == true) return "${route.name}: ${provider.name} routes can't use Via"
+            if (provider?.viaUnsafe == true) return "${route.name}: ${provider.name} routes can't use Via: setting one up contacts its server directly"
         }
         if (providerDisguised(setup, route) || providerDisguised(setup, entry)) {
             return "${route.name}: Disguise doesn't work with Via yet. Turn Disguise off"
         }
-        val endpoint = exitEndpoint(route) ?: return "${route.name}: needs a server address, not a name"
-        if (!isIpv4(endpoint)) return "${route.name}: needs an IPv4 server address"
+        if (route.kind == ROUTE_KIND_PROVIDER) {
+            val pinIp = route.providerPin?.ip?.takeIf { it.isNotBlank() }
+            if (pinIp != null && !isIpv4(pinIp)) return "${route.name}: needs an IPv4 server address to go through another route"
+        } else {
+            val raw = route.wg?.endpoint?.substringBeforeLast(':').orEmpty()
+            if (raw.isEmpty()) return "${route.name}: needs a server address, not a name, to go through another route"
+            if (':' in raw) return "${route.name}: needs an IPv4 server address to go through another route"
+            if (!isIpv4(raw)) return "${route.name}: needs a server address, not a name, to go through another route"
+        }
         return null
     }
 
@@ -72,14 +83,51 @@ object Via {
             entry.id != route.id && entry.via == null &&
                 entry.kind != ROUTE_KIND_SOCKS5 && entry.kind != ROUTE_KIND_TAILSCALE_EXIT &&
                 !(entry.kind == ROUTE_KIND_SHADOWSOCKS && !entry.ss?.plugin.isNullOrBlank()) &&
-                !providerDisguised(setup, entry)
+                !providerDisguised(setup, entry) && !providerDisguised(setup, route)
         }
+
+    private fun entryBase(entry: VpnRoute): String = listOfNotNull(
+        entry.name,
+        entry.provider?.takeIf { entry.kind == ROUTE_KIND_PROVIDER }?.let { Providers.short(it) },
+    ).joinToString(" · ")
+
+    fun labelFor(setup: VpnSetup, route: VpnRoute, entry: VpnRoute): String {
+        val candidates = (eligibleEntries(setup, route).filter { it.id != entry.id } + entry)
+        val names = candidates.associate { it.id to entryBase(it) }.toMutableMap()
+        val base = names[entry.id] ?: entryBase(entry)
+        if (names.values.count { it == base } > 1) {
+            val place = entry.providerLocation?.let { listOfNotNull(it.country, it.city).joinToString(" · ") }
+                ?.takeIf { it.isNotEmpty() }
+                ?: when (entry.kind) {
+                    ROUTE_KIND_WIREGUARD -> "WireGuard"
+                    ROUTE_KIND_SHADOWSOCKS -> "Shadowsocks"
+                    ROUTE_KIND_OPENVPN -> "OpenVPN"
+                    else -> entry.kind
+                }
+            names[entry.id] = "$base · $place"
+        }
+        return names[entry.id] ?: base
+    }
 
     fun label(setup: VpnSetup, route: VpnRoute): String {
         val entry = route.via?.let { setup.route(it) } ?: return if (route.via != null) "Entry route removed" else "Straight to the server"
-        val base = entry.name
-        val collisions = setup.routes.count { it.id != entry.id && it.name.equals(entry.name, true) }
-        return if (collisions > 0) "$base · ${route.providerLocation?.label ?: entry.kind}" else base
+        return labelFor(setup, route, entry)
+    }
+
+    fun tag(route: VpnRoute, routes: List<VpnRoute>): String? = route.via?.let { entryId ->
+        val entry = routes.firstOrNull { it.id == entryId } ?: return@let "?"
+        when {
+            entry.kind == ROUTE_KIND_WIREGUARD -> "WG"
+            entry.kind == ROUTE_KIND_SHADOWSOCKS -> "SS"
+            entry.kind == ROUTE_KIND_OPENVPN -> "OV"
+            entry.kind == ROUTE_KIND_PROVIDER -> Providers.short(entry.provider.orEmpty())
+            else -> entry.name.take(4).uppercase()
+        }
+    }
+
+    fun spoken(route: VpnRoute, routes: List<VpnRoute>): String {
+        val entry = route.via?.let { id -> routes.firstOrNull { it.id == id } } ?: return ""
+        return ", via ${entry.name}${if (route.viaNative) ", one tunnel" else ""}"
     }
 
     fun activeIdsWithEntries(setup: VpnSetup, activeIds: List<String>): List<String> {
@@ -87,7 +135,9 @@ object Via {
         for (id in activeIds) {
             out += id
             val route = setup.route(id) ?: continue
-            if (route.via != null && !route.viaNative) out += route.via
+            if (route.via != null && !route.viaNative) {
+                setup.route(route.via)?.let { out += it.id }
+            }
         }
         return out.toList()
     }

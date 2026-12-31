@@ -177,6 +177,9 @@ class Compiler(
             if (profile.sites.values.any { it == id } && route.kind == ROUTE_KIND_SOCKS5) {
                 throw VpnCompileException("Website rules can't use phone proxy route '${safeRouteName(route)}'.")
             }
+            if (route.via != null) {
+                Via.viaProblem(setup, route)?.let { throw VpnCompileException(it) }
+            }
             val result = when {
                 route.kind == ROUTE_KIND_CONFIG -> try {
                     compileConfig(route, id, tag = "r-$id")
@@ -216,13 +219,38 @@ class Compiler(
             }
             val viaAdjusted = if (route.via != null) {
                 Via.viaProblem(setup, route)?.let { throw VpnCompileException(it) }
+                val resolvedLink = input.providerLinks[id]?.link as? WgProviderLink
+                if (resolvedLink?.disguise != null || resolvedLink?.ss != null) {
+                    throw VpnCompileException("${route.name}: Disguise doesn't work with Via yet. Turn Disguise off")
+                }
+                val entryLink = route.via?.let { entryId -> input.providerLinks[entryId]?.link as? WgProviderLink }
+                if (entryLink?.disguise != null || entryLink?.ss != null) {
+                    throw VpnCompileException("${route.name}: Disguise doesn't work with Via yet. Turn Disguise off")
+                }
                 if (route.viaNative) {
-                    val hop = route.providerPin?.ip?.takeIf { it.isNotBlank() }
-                        ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: no multi-hop forwarding port")
+                    val hopPort = resolvedLink?.hopPort
+                    val hopEntry = resolvedLink?.hopEntry
+                    if (hopPort == null || hopEntry == null) {
+                        throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: no multi-hop forwarding port")
+                    }
+                    val peerHost = resolvedLink.peer.endpoint.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
+                    val peerPort = resolvedLink.peer.endpoint.substringAfterLast(':').toIntOrNull()
+                    if (peerHost != hopEntry || peerPort != hopPort) {
+                        throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: no multi-hop forwarding port")
+                    }
                     result
                 } else {
                     val entryTag = compiled[route.via]?.tag
                         ?: throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: waits for its entry route")
+                    result.endpoints.forEach { endpoint ->
+                        val peers = endpoint["peers"] as? JsonArray ?: return@forEach
+                        peers.forEach { peer ->
+                            val host = ((peer as? JsonObject)?.get("address") as? JsonPrimitive)?.content.orEmpty()
+                            if (host.isNotEmpty() && ipv4("$host/32")?.second != 32) {
+                                throw VpnCompileException("Route '${safeRouteName(route)}' needs an IPv4 server address to go through another route")
+                            }
+                        }
+                    }
                     result.copy(
                         endpoints = result.endpoints.map { endpoint ->
                             val mtu = (endpoint["mtu"] as? JsonPrimitive)?.content?.toIntOrNull()

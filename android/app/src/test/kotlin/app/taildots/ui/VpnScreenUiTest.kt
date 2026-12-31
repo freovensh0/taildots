@@ -1200,6 +1200,77 @@ class VpnScreenUiTest {
         assertEquals(listOf("com.example.alpha" to false, "com.example.beta" to true), overrides)
         assertEquals(1, closed)
     }
+
+    @Test
+    fun viaDialogShowsChoicesOneTunnelSubtitleProblemAndDispatches() {
+        var chosen: Triple<String, String?, Boolean>? = null
+        var dismissed = 0
+        setVpn(
+            baseState().copy(
+                routes = listOf(VpnRouteRow("exit", "Office", "wireguard", detail = "185.0.0.2:51820")),
+                routeCount = 1,
+                viaDialogRouteId = "exit",
+                viaLabel = "Home",
+                viaProblem = "Entry route removed",
+                viaChoices = listOf(
+                    viaChoice(null, "Straight to the server", selected = false),
+                    viaChoice("entry", "Home · WireGuard", subtitle = "Connect through another route first", selected = true),
+                    viaChoice("pe", "Home · IVPN, one tunnel", subtitle = "Faster; your network can see the exit server", oneTunnel = true, selected = false),
+                ),
+            ),
+            flow = app.taildots.ui.vpn.VpnFlowActions(
+                onChooseRouteVia = { route, entry, one -> chosen = Triple(route, entry, one) },
+                onDismissRouteVia = { dismissed++ },
+            ),
+        )
+        compose.onNodeWithTag("vpn_via_dialog").assertExists()
+        compose.onNodeWithTag("vpn_via_problem").assertExists()
+        compose.onNodeWithTag("vpn_via_heading").assertExists()
+        compose.onNodeWithTag("vpn_via_heading").assertTextEquals("Connect through another route first")
+        compose.onNodeWithTag("vpn_via_selected_entry", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("vpn_via_choice_pe_one").performScrollTo().performClick()
+        assertEquals(Triple("exit", "pe", true), chosen)
+        compose.onNodeWithTag("vpn_via_cancel").performScrollTo().performClick()
+        assertEquals(1, dismissed)
+    }
+
+    private fun viaChoice(
+        routeId: String?,
+        label: String,
+        subtitle: String? = null,
+        oneTunnel: Boolean = false,
+        selected: Boolean = false,
+    ) = app.taildots.presentation.vpn.ViaChoiceRow(routeId, label, subtitle, oneTunnel, selected)
+
+    @Test
+    fun routeRowsShowViaTagSpokenAndBrokenTag() {
+        setVpn(
+            baseState().copy(
+                routes = listOf(
+                    VpnRouteRow(
+                        id = "exit", name = "Office", kind = "wireguard", detail = "185.0.0.2:51820",
+                        viaTag = "WG", viaSpoken = ", via Home", viaBroken = false,
+                    ),
+                    VpnRouteRow(
+                        id = "native", name = "Exit", kind = "provider", detail = "IVPN · US",
+                        viaTag = "IVPN", viaSpoken = ", via SE, one tunnel", viaBroken = false,
+                    ),
+                    VpnRouteRow(
+                        id = "broken", name = "Broken", kind = "wireguard", detail = "185.0.0.4:51820",
+                        viaTag = "?", viaSpoken = "", viaBroken = true,
+                        unavailableReason = "Entry route removed",
+                    ),
+                ),
+                routeCount = 3,
+            ),
+        )
+        compose.onNodeWithTag("vpn_route_via_tag_exit", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("vpn_route_via_tag_native", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("vpn_route_via_tag_broken", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("vpn_route_detail_exit").assertExists()
+        compose.onNodeWithTag("vpn_route_unavailable_broken").assertExists()
+        compose.onNodeWithTag("vpn_route_via_broken").assertIsEnabled()
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

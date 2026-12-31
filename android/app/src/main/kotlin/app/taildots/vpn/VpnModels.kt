@@ -107,7 +107,7 @@ data class VpnSetup(
         }
         profile.sites.values.forEach { id -> if (id != DIRECT && id != BLOCK) ids += id }
         DnsRules.activeRouteIds(this).forEach { id -> if (id != DIRECT && id != BLOCK) ids += id }
-        return ids.toList()
+        return Via.activeIdsWithEntries(this, ids.toList())
     }
 
     companion object {

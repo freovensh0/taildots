@@ -8,6 +8,8 @@ import app.taildots.vpn.Compiler
 import app.taildots.vpn.DIRECT
 import app.taildots.vpn.Filters
 import app.taildots.vpn.ROUTE_KIND_PROVIDER
+import app.taildots.vpn.ROUTE_KIND_OPENVPN
+import app.taildots.vpn.OvpnProfile
 import app.taildots.vpn.VpnFilter
 import app.taildots.vpn.FakeAppGateway
 import app.taildots.vpn.FakeRouteCompiler
@@ -854,5 +856,74 @@ class VpnViewModelTest {
         mainRule.runCurrent()
         assertTrue(h.vm.state.value.filterNotApplied)
         assertEquals("Own DNS server · not applied", h.vm.state.value.filterSummary)
+    }
+
+    @Test
+    fun viaFlowShowsEligibleEntriesNativeHopLabelAndBrokenState() {
+        fun providerRoute(id: String, provider: String, country: String, protocol: String? = null, via: String? = null, native: Boolean = false) = VpnRoute(
+            id, id, ROUTE_KIND_PROVIDER, provider = provider,
+            providerLocation = app.taildots.vpn.provider.ProviderLocation(provider, countryCode = country, country = country),
+            providerPin = app.taildots.vpn.provider.ProviderServer("s-$id", "s-$id.example", "185.0.0.${10 + id.length}", "", 0, country = country),
+            providerProtocol = protocol, via = via, viaNative = native,
+        )
+        val wg = WgConf.parse(
+            "[Interface]\nPrivateKey = mF9u0q6f0K4jV1lB8sW2nQ7cR3tY5xZ9aB2cD4eF6gH=\nAddress = 10.5.0.2/32\n[Peer]\nPublicKey = aB3cD4eF6gH7iJ8kL9mN0oP1qR2sT3uV4wX5yZ6aB7c=\nEndpoint = 185.0.0.1:51820\nAllowedIPs = 0.0.0.0/0\n",
+            "Home",
+        )
+        val setup = VpnSetup(
+            routes = listOf(
+                VpnRoute("wg", "Home", ROUTE_KIND_WIREGUARD, wg = wg),
+                providerRoute("iv-se", "ivpn", "SE"),
+                providerRoute("iv-us", "ivpn", "US"),
+                providerRoute("wg-exit", "mullvad", "SE"),
+            ),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "iv-us")),
+            providerAccounts = mapOf("ivpn" to "{}", "mullvad" to "{}"),
+        )
+        val h = harness(setup)
+        h.vm.openRouteVia("iv-us")
+        val choices = h.vm.state.value.viaChoices
+        assertTrue(choices.first().routeId == null && choices.first().selected)
+        assertTrue(choices.any { it.routeId == "wg" && !it.oneTunnel })
+        assertTrue(choices.any { it.routeId == "iv-se" && !it.oneTunnel })
+        val one = choices.first { it.routeId == "iv-se" && it.oneTunnel }
+        assertEquals("Faster; your network can see the exit server", one.subtitle)
+        assertTrue(one.label.endsWith(", one tunnel"))
+        assertTrue(choices.none { it.routeId == "wg-exit" && it.oneTunnel })
+        h.vm.chooseRouteVia("iv-us", "iv-se", oneTunnel = true)
+        mainRule.runCurrent()
+        assertNull(h.vm.state.value.viaDialogRouteId)
+        assertEquals("iv-se", h.store.readySetup()!!.route("iv-us")?.via)
+        assertTrue(h.store.readySetup()!!.route("iv-us")?.viaNative == true)
+        val row = h.vm.state.value.routes.first { it.id == "iv-us" }
+        assertEquals("IVPN", row.viaTag)
+        assertTrue(row.viaSpoken.contains("one tunnel"))
+        assertTrue(row.detail.orEmpty().contains("(one tunnel)"))
+
+        h.vm.openRouteVia("wg")
+        h.vm.chooseRouteVia("wg", "iv-us", oneTunnel = false)
+        mainRule.runCurrent()
+        assertNotNull(h.vm.state.value.viaProblem)
+
+        val brokenSetup = setup.copy(routes = setup.routes.map { if (it.id == "wg") it.copy(via = "gone") else it })
+        val h2 = harness(brokenSetup)
+        val brokenRow = h2.vm.state.value.routes.first { it.id == "wg" }
+        assertEquals("?", brokenRow.viaTag)
+        assertTrue(brokenRow.viaBroken)
+        assertTrue(brokenRow.detail.orEmpty().contains("Entry route removed"))
+        assertTrue(brokenRow.unavailableReason.orEmpty().contains("Entry route removed"))
+        h2.vm.openRouteVia("wg")
+        assertTrue(h2.vm.state.value.viaProblem.orEmpty().contains("Entry route removed"))
+        h2.vm.dismissRouteVia()
+        assertNull(h2.vm.state.value.viaDialogRouteId)
+
+        val openSetup = setup.copy(
+            routes = listOf(VpnRoute("ov", "Open", ROUTE_KIND_OPENVPN, ovpn = OvpnProfile("Open", "client\nremote 185.0.0.9 1194", "u", "p"))),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "ov")),
+        )
+        val h3 = harness(openSetup)
+        h3.vm.openRouteVia("ov")
+        assertTrue(h3.vm.state.value.viaChoices.size == 1)
+        assertTrue(h3.vm.state.value.viaProblem.orEmpty().contains("Only WireGuard"))
     }
 }

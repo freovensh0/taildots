@@ -709,6 +709,13 @@ class VpnController(
             )
         }
         var next = ProviderStore.setOption(setup, providerId, key, value)
+        if (key == app.taildots.vpn.provider.DISGUISE_OPT && value != "off" && value.isNotEmpty()) {
+            val affected = next.routes.filter { it.kind == ROUTE_KIND_PROVIDER && it.provider == providerId && it.via != null }
+            val usedAsEntry = next.routes.filter { r -> r.via != null && next.route(r.via)?.let { e -> e.kind == ROUTE_KIND_PROVIDER && e.provider == providerId } == true }
+            if (affected.isNotEmpty() || usedAsEntry.isNotEmpty()) {
+                return@withLock VpnProviderResult.Invalid("Disguise doesn't work with Via yet. Turn Disguise off or clear the Via first.")
+            }
+        }
         if (providerId == "proton" && key == THIRD_PARTY_OPT) {
             val account = next.providerAccounts[providerId] ?: return@withLock VpnProviderResult.Invalid("Sign in to ${provider.name} first.")
             val updated = runCatching { Proton.withCatalogue(account, value == "on") }.getOrNull()
@@ -772,17 +779,22 @@ class VpnController(
         val validation = VpnRoutes.validateName(rawName, setup, exceptRouteId = routeId)
         if (validation is VpnNameResult.Invalid) return@withLock VpnRouteResult.Invalid(validation.message)
         val name = (validation as VpnNameResult.Valid).name
-        val next = VpnRoutes.update(
-            setup,
-            route.copy(
-                name = name,
-                providerLocation = location,
-                providerProtocol = protocol,
-                providerPin = pin,
-                providerProtect = protect,
-                providerUnavailable = null,
-            ),
+        val updated = route.copy(
+            name = name,
+            providerLocation = location,
+            providerProtocol = protocol,
+            providerPin = pin,
+            providerProtect = protect,
+            providerUnavailable = null,
         )
+        val next = VpnRoutes.update(setup, updated)
+        if (updated.via != null) {
+            Via.viaProblem(next, updated)?.let { return@withLock VpnRouteResult.Invalid(it) }
+        }
+        val referencing = next.routes.filter { it.via == updated.id }
+        referencing.forEach { child ->
+            Via.viaProblem(next, child)?.let { return@withLock VpnRouteResult.Invalid(it) }
+        }
         writeRouteChange(next, reload = true)
     }
 
@@ -1328,7 +1340,8 @@ class VpnController(
         val updated = route.copy(via = viaId, viaNative = viaId != null && viaNative)
         val problem = Via.viaProblem(setup, updated)
         if (problem != null) return@withLock VpnRouteResult.Invalid(problem)
-        writeRouteChange(VpnRoutes.update(setup, updated), reload = true)
+        if (updated == route) return@withLock VpnRouteResult.Success
+        writeLiveRouteChange(setup, VpnRoutes.update(setup, updated), "Via for ${route.name}")
     }
 
     suspend fun setNetworkRule(kind: String, profileId: String?): VpnRouteResult = mutex.withLock {
@@ -1444,7 +1457,11 @@ class VpnController(
         } catch (error: IllegalArgumentException) {
             return@withLock VpnRouteResult.Invalid(safeMessage(error))
         }
-        writeRouteChange(VpnRoutes.update(setup, route.copy(name = name, wg = peer)), reload = true)
+        val next = VpnRoutes.update(setup, route.copy(name = name, wg = peer))
+        val updated = next.route(routeId) ?: route
+        if (updated.via != null) Via.viaProblem(next, updated)?.let { return@withLock VpnRouteResult.Invalid(it) }
+        next.routes.filter { it.via == routeId }.forEach { child -> Via.viaProblem(next, child)?.let { return@withLock VpnRouteResult.Invalid(it) } }
+        writeRouteChange(next, reload = true)
     }
 
     suspend fun updateOpenVpnRoute(

@@ -219,6 +219,7 @@ object VpnApps {
         setup.globalTailnetRouteId(profile)?.let { activeIds += it }
         assignments.values.forEach { id -> if (id != DIRECT) activeIds += id }
         DnsRules.activeRouteIds(setup).forEach { id -> activeIds += id }
+        val withVia = Via.activeIdsWithEntries(setup, activeIds.toList())
 
         return VpnAppPlan(
             installed = if (knownInstalled) installed else stored.keys,
@@ -233,7 +234,7 @@ object VpnApps {
             sharedUidBlocked = sharedUidBlocked,
             blocked = blocked.toSet(),
             blockLan = profile.blockLan,
-            activeRouteIds = activeIds.toList(),
+            activeRouteIds = withVia,
             lockdown = lockdown,
         )
     }
@@ -255,6 +256,7 @@ object VpnApps {
         setup.globalTailnetRouteId(profile)?.let { activeIds += it }
         valid.values.forEach { id -> if (id != DIRECT && id != BLOCK) activeIds += id }
         DnsRules.activeRouteIds(setup).forEach { id -> activeIds += id }
+        val withVia = Via.activeIdsWithEntries(setup, activeIds.toList())
         return VpnAppPlan(
             installed = valid.keys,
             uninstalled = emptySet(),
@@ -268,7 +270,7 @@ object VpnApps {
             sharedUidBlocked = emptyMap(),
             blocked = blockedValid,
             blockLan = profile.blockLan,
-            activeRouteIds = activeIds.toList(),
+            activeRouteIds = withVia,
             lockdown = lockdown,
         )
     }

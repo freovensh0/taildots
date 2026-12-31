@@ -246,23 +246,32 @@ object ProviderStore {
                 l.copy(provider = providerId, pinned = route.providerPin ?: l.pinned, protocol = route.providerProtocol ?: l.protocol)
             }
             val protocol = route.providerProtocol?.takeIf { it != AUTO_PROTOCOL }
+            val hasVia = route.via != null
             val effectiveLoc = loc.copy(protocol = protocol)
             val cacheKey = route.id
             try {
+                val earlyProblem = app.taildots.vpn.Via.viaProblem(setup, route)
+                if (earlyProblem != null) throw ProviderUnsupported(earlyProblem)
+                val disguiseOpt = options(providerId, DISGUISE_OPT)?.takeIf { it != "off" }
+                if (hasVia && disguiseOpt != null) {
+                    throw ProviderUnsupported("${route.name}: Disguise doesn't work with Via yet. Turn Disguise off")
+                }
                 val link = if (!online) {
                     throw IOException("${provider.name} is offline.")
                 } else {
                     val auto = route.providerProtocol == AUTO_PROTOCOL
-                    val effective = if (auto) {
+                    val effective = if (auto && !hasVia) {
                         val tcp = AutoProtocol.onTcp(route.id)
                         effectiveLoc.copy(protocol = if (tcp) "openvpn_tcp" else null)
+                    } else if (auto) {
+                        effectiveLoc.copy(protocol = null)
                     } else effectiveLoc
                     val fresh = try {
                         Providers.withOptions(options) {
                             provider.connect(effective, blob, http) { key -> options(providerId, key) }
                         }
                     } catch (e: ProviderUnsupported) {
-                        if (auto && providerId == "airvpn" && !AutoProtocol.onTcp(route.id)) {
+                        if (!hasVia && auto && providerId == "airvpn" && !AutoProtocol.onTcp(route.id)) {
                             val fallback = Providers.withOptions(options) {
                                 provider.connect(effective.copy(protocol = "openvpn_tcp"), blob, http) { key -> options(providerId, key) }
                             }
@@ -270,7 +279,7 @@ object ProviderStore {
                             fallback
                         } else throw e
                     } catch (e: IOException) {
-                        if (auto && providerId == "airvpn" && !AutoProtocol.onTcp(route.id)) {
+                        if (!hasVia && auto && providerId == "airvpn" && !AutoProtocol.onTcp(route.id)) {
                             val fallback = Providers.withOptions(options) {
                                 provider.connect(effective.copy(protocol = "openvpn_tcp"), blob, http) { key -> options(providerId, key) }
                             }
@@ -306,6 +315,62 @@ object ProviderStore {
                         .let { ResolvedProvider(providerId, it, peerDns(provider, options, it, route.providerProtect), junk, mtu) }
                 } else {
                     ResolvedProvider(providerId, link, null, 0, MTU_MIN)
+                }
+                if (route.viaNative && route.via != null) {
+                    val baseLink = replaced.link as? WgProviderLink
+                        ?: throw ProviderUnsupported("${route.name}: multi-hop works for WireGuard routes only")
+                    val hopPort = baseLink.hopPort
+                        ?: throw ProviderUnsupported("${route.name}: ${baseLink.server.name} doesn't say how to reach it by multi-hop right now. Try again later, or use two tunnels")
+                    val entryRoute = setup.route(route.via)
+                        ?: throw ProviderUnsupported("${route.name}: Entry route removed")
+                    val entryLink = links[entryRoute.id]?.link as? WgProviderLink ?: if (online) {
+                        val entryProvider = entryRoute.provider?.let { Providers.get(it) }
+                            ?: throw ProviderUnsupported("${route.name}: its entry has no provider")
+                        val entryAccount = account(entryRoute.provider)
+                            ?: throw ProviderUnsupported("Sign in to ${entryProvider.name} for ${entryRoute.name}.")
+                        val entryLoc = (entryRoute.providerLocation ?: ProviderLocation(entryRoute.provider)).let { l ->
+                            l.copy(provider = entryRoute.provider, pinned = entryRoute.providerPin ?: l.pinned, protocol = entryRoute.providerProtocol ?: l.protocol)
+                        }
+                        val raw = try {
+                            Providers.withOptions(options) {
+                                entryProvider.connect(entryLoc, entryAccount, http) { key -> options(entryRoute.provider, key) }
+                            }
+                        } catch (e: ProviderNoLongerOffered) {
+                            throw ProviderUnsupported("${route.name}: its entry ${entryRoute.name} is on a server that's no longer offered. Choose another for ${entryRoute.name}")
+                        }
+                        Addr.usable(raw)
+                        if (entryLoc.pinned != null && raw.server.host != entryLoc.pinned!!.host) {
+                            throw ProviderNoLongerOffered(entryLoc.pinned!!)
+                        }
+                        raw as? WgProviderLink
+                            ?: throw ProviderUnsupported("${route.name}: its entry ${entryRoute.name} has no WireGuard server")
+                    } else {
+                        throw ProviderUnsupported("${route.name} waits for ${entryRoute.name}, the route it goes through")
+                    }
+                    if (entryLink.server.ip == baseLink.server.ip) {
+                        throw ProviderUnsupported("${route.name} and its entry are on the same server")
+                    }
+                    val entryCountry = entryLink.server.country.ifEmpty { entryRoute.providerLocation?.countryCode.orEmpty() }
+                    val exitCountry = baseLink.server.country.ifEmpty { route.providerLocation?.countryCode.orEmpty() }
+                    if (entryCountry.isEmpty() || exitCountry.isEmpty() || entryCountry.equals(exitCountry, true)) {
+                        throw ProviderUnsupported("${route.name} and its entry must be in two different countries. Pick servers in two countries")
+                    }
+                    val hopEndpoint = "${entryLink.server.ip}:$hopPort"
+                    val hopped = baseLink.copy(
+                        peer = baseLink.peer.copy(endpoint = hopEndpoint),
+                        hopEntry = entryLink.server.ip,
+                    )
+                    val finalMtu = baseLink.peer.mtu.coerceIn(1280, 1500)
+                    val finalResolved = ResolvedProvider(
+                        providerId,
+                        hopped,
+                        peerDns(provider, options, hopped, route.providerProtect),
+                        replaced.junk,
+                        finalMtu,
+                    )
+                    links[id] = finalResolved
+                    used += "${providerId}|${finalResolved.link.server.ip.ifEmpty { finalResolved.link.server.host }}"
+                    continue
                 }
                 val serverId = "${providerId}|${replaced.link.server.ip.ifEmpty { replaced.link.server.host }}"
                 if (loc.pinned == null && providerId == "mullvad" && serverId in used) {

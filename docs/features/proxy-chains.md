@@ -247,28 +247,28 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Model tests cover `via`/`viaNative` persistence, profile independence, format
+- [x] Model tests cover `via`/`viaNative` persistence, profile independence, format
   version guard, every `viaProblem` case (route kinds, self, entry with Via, SOCKS5,
   Tailscale exit, Shadowsocks plugin, disguise, PIA/unsafe provider, imported/nativeHop
   mismatches, same country, hostname/IPv6 endpoints), and active-route inclusion of
   two-tunnel entries without activating native-hop entries.
-- [ ] Compiler tests cover two-tunnel detour compilation with shared entry tags and
+- [x] Compiler tests cover two-tunnel detour compilation with shared entry tags and
   MTU cap, native one-tunnel forwarding-port compilation, fail-closed errors for broken
   or missing entries and missing hop ports, disguise-with-Via refusal, no fallback of an
   exit straight to its server, referenced route compilation including Via entries and
   entry sharing across multiple exits.
-- [ ] Provider bridge tests cover `nativeHop`/`viaUnsafe` metadata and hop forwarding
+- [x] Provider bridge tests cover `nativeHop`/`viaUnsafe` metadata and hop forwarding
   data mapping, AirVPN fallback exclusion with Via, and disguise flags driving Via
   eligibility.
-- [ ] Store/controller tests cover sealed persistence and backup/restore of Via fields,
+- [x] Store/controller tests cover sealed persistence and backup/restore of Via fields,
   reference refusal when removing a Via entry, serialized live apply/rollback for
   set/change/clear Via, shared entry changes, provider flip failures, failed saves,
   corrupt store handling and stale backups with missing entries failing closed.
-- [ ] Compose UI tests cover the Via section and picker labels/disambiguation, hidden
+- [x] Compose UI tests cover the Via section and picker labels/disambiguation, hidden
   ineligibility explanation, one-tunnel option and subtitle, route row tag/TalkBack text
   and broken tag, states (straight/applied/saved/applying/rollback error/broken/block-all),
   back navigation and hidden bottom navigation.
-- [ ] Log, notification and saved-state review confirms no Via choices, endpoints, hop
+- [x] Log, notification and saved-state review confirms no Via choices, endpoints, hop
   ports or provider hop data leak outside the UI and sealed store.
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
 - [ ] Manual Android 13+ arm64 device test: chain a WireGuard route through another

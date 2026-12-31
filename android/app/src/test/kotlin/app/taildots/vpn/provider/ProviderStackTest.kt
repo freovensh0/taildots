@@ -154,4 +154,106 @@ class ProviderStackTest {
     private companion object {
         const val TEST_KEY = "mF9u0q6f0K4jV1lB8sW2nQ7cR3tY5xZ9aB2cD4eF6gH="
     }
+
+    @Test
+    fun ivpnLinkMapsNativeHopAndDisguiseMetadata() {
+        val list = """
+            {
+              "wireguard": [
+                {
+                  "gateway": "se-gw",
+                  "country_code": "SE",
+                  "country": "Sweden",
+                  "city": "Stockholm",
+                  "hosts": [
+                    {"hostname": "se1.example", "host": "185.0.0.10", "public_key": "$TEST_KEY", "local_ip": "10.0.0.2/32", "multihop_port": 51821, "v2ray": "185.0.0.20", "load": 12.0}
+                  ]
+                }
+              ],
+              "config": {"ports": {"wireguard": [{"type": "UDP", "port": 2049}], "v2ray": {"id": "11111111-2222-3333-4444-555555555555", "wireguard": [{"type": "UDP", "port": 443}]}}}
+            }
+        """.trimIndent()
+        val parsed = Ivpn.parse(list)
+        val account = Ivpn.Account("i-AAAA-BBBB-CCCC", "tok", TEST_KEY, "10.0.0.2", psk = TEST_KEY)
+        val link = Ivpn.link(parsed, ProviderLocation("ivpn", countryCode = "SE", country = "Sweden"), account)
+        assertEquals(51821, link.hopPort)
+        assertNotNull(link.disguise)
+        assertTrue(link.offers("v2ray"))
+        assertEquals("se1.example", link.server.host)
+        assertTrue(Ivpn.nativeHop)
+        assertFalse(Pia.viaUnsafe.not())
+        assertFalse(AirVpn.viaUnsafe)
+    }
+
+    @Test
+    fun providerStoreResolvesNativeHopThroughEntryAndFailsClosedWhenMissing() {
+        val serverJson = """
+            {
+              "wireguard": [
+                {
+                  "gateway": "se-gw", "country_code": "SE", "country": "Sweden", "city": "Stockholm",
+                  "hosts": [{"hostname": "se1.example", "host": "185.0.0.10", "public_key": "$TEST_KEY", "local_ip": "10.0.0.2/32", "multihop_port": 51821, "load": 10.0}]
+                },
+                {
+                  "gateway": "us-gw", "country_code": "US", "country": "United States", "city": "New York",
+                  "hosts": [{"hostname": "us1.example", "host": "185.0.0.11", "public_key": "$TEST_KEY", "local_ip": "10.0.0.2/32", "multihop_port": 51822, "load": 20.0}]
+                }
+              ],
+              "config": {"ports": {"wireguard": [{"type": "UDP", "port": 2049}], "v2ray": {"id": "11111111-2222-3333-4444-555555555555", "wireguard": [{"type": "UDP", "port": 443}]}}}
+            }
+        """.trimIndent()
+        val http = HttpClient(transport { request ->
+            when {
+                request.url.endsWith("/v5/servers.json") -> HttpReply(200, serverJson)
+                else -> HttpReply(404)
+            }
+        })
+        val account = Ivpn.Account("i-AAAA-BBBB-CCCC", "tok", TEST_KEY, "10.0.0.2", psk = TEST_KEY)
+        val blob = kotlinx.serialization.json.Json.encodeToString(Ivpn.Account.serializer(), account)
+        val entry = VpnRoute(
+            "pe", "SE", ROUTE_KIND_PROVIDER, provider = "ivpn",
+            providerLocation = ProviderLocation("ivpn", countryCode = "SE", country = "Sweden"),
+            providerPin = ProviderServer("se1.example", "se1.example", "185.0.0.10", TEST_KEY, 10, "Stockholm", "SE"),
+        )
+        val exit = VpnRoute(
+            "px", "US", ROUTE_KIND_PROVIDER, provider = "ivpn",
+            providerLocation = ProviderLocation("ivpn", countryCode = "US", country = "United States"),
+            providerPin = ProviderServer("us1.example", "us1.example", "185.0.0.11", TEST_KEY, 20, "New York", "US"),
+            via = "pe", viaNative = true,
+        )
+        val setup = VpnSetup(
+            routes = listOf(entry, exit),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "px")),
+            providerAccounts = mapOf("ivpn" to blob),
+        )
+        val plan = ProviderStore.resolve(setup, listOf("pe", "px"), mapOf("ivpn" to blob), http, { _, _ -> "off" })
+        val exitLink = plan.links["px"]?.link as? WgProviderLink
+        assertNotNull(exitLink)
+        assertEquals("185.0.0.10:51822", exitLink!!.peer.endpoint)
+        assertEquals("185.0.0.10", exitLink.hopEntry)
+        assertEquals(51822, exitLink.hopPort)
+        assertTrue(plan.unavailable.isEmpty())
+
+        val missingEntry = setup.copy(routes = listOf(exit))
+        val failed = ProviderStore.resolve(missingEntry, listOf("px"), mapOf("ivpn" to blob), http, { _, _ -> "off" })
+        assertTrue(failed.links.isEmpty())
+        assertTrue(failed.unavailable["px"].orEmpty().contains("Entry route removed"))
+
+        val sameServerEntry = entry.copy(providerPin = exit.providerPin?.copy(ip = "185.0.0.11", host = "us1.example", name = "us1.example"))
+        val same = setup.copy(routes = listOf(sameServerEntry, exit))
+        val samePlan = ProviderStore.resolve(same, listOf("pe", "px"), mapOf("ivpn" to blob), http, { _, _ -> "off" })
+        assertTrue(samePlan.links["px"] == null)
+        assertTrue(samePlan.unavailable["px"].orEmpty().contains("same server"))
+
+        val noPort = serverJson.replace("\"multihop_port\": 51822", "\"multihop_port\": 0")
+        val noPortHttp = HttpClient(transport { request ->
+            when {
+                request.url.endsWith("/v5/servers.json") -> HttpReply(200, noPort)
+                else -> HttpReply(404)
+            }
+        })
+        val noPortPlan = ProviderStore.resolve(setup, listOf("pe", "px"), mapOf("ivpn" to blob), noPortHttp, { _, _ -> "off" })
+        assertTrue(noPortPlan.links["px"] == null)
+        assertTrue(noPortPlan.unavailable["px"].orEmpty().contains("multi-hop"))
+    }
 }

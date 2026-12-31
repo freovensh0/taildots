@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -425,7 +427,18 @@ fun VpnScreen(
                     InfoBanner(message = state.viaProblem, testTag = "vpn_via_problem")
                 }
                 Spacer(Modifier.height(8.dp))
+                var headingShown = false
                 state.viaChoices.forEach { choice ->
+                    if (!headingShown && choice.routeId != null) {
+                        headingShown = true
+                        Text(
+                            text = "Connect through another route first",
+                            style = TaildotsStyles.label,
+                            color = LocalTaildotsColors.current.muted,
+                            modifier = Modifier.testTag("vpn_via_heading"),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -443,7 +456,12 @@ fun VpnScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             if (choice.selected) {
-                                Text(text = "SELECTED", style = TaildotsStyles.label, color = LocalTaildotsColors.current.muted)
+                                Text(
+                                    text = "SELECTED",
+                                    style = TaildotsStyles.label,
+                                    color = LocalTaildotsColors.current.muted,
+                                    modifier = Modifier.testTag("vpn_via_selected_${choice.routeId ?: "straight"}${if (choice.oneTunnel) "_one" else ""}"),
+                                )
                             }
                         }
                         if (choice.subtitle != null) {
@@ -1569,7 +1587,7 @@ private fun RouteRow(
             PillButton(
                 text = "Via",
                 onClick = onVia,
-                enabled = route.kind in setOf(app.taildots.vpn.ROUTE_KIND_WIREGUARD, app.taildots.vpn.ROUTE_KIND_PROVIDER, app.taildots.vpn.ROUTE_KIND_CONFIG) || route.detail?.contains("via ", true) == true,
+                enabled = route.kind in setOf(app.taildots.vpn.ROUTE_KIND_WIREGUARD, app.taildots.vpn.ROUTE_KIND_PROVIDER) || route.viaTag != null || route.unavailableReason?.contains("Via") == true,
                 testTag = "vpn_route_via_${route.id}",
             )
             Spacer(Modifier.size(6.dp))
@@ -1588,14 +1606,32 @@ private fun RouteRow(
         } else {
             route.detail.orEmpty()
         }
-        if (detail.isNotBlank()) {
+        if (detail.isNotBlank() || route.viaTag != null) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = detail,
-                style = TaildotsStyles.bodySmall,
-                color = colors.muted,
-                modifier = Modifier.testTag("vpn_route_detail_${route.id}"),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (detail.isNotBlank()) {
+                    Text(
+                        text = detail,
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.weight(1f).testTag("vpn_route_detail_${route.id}"),
+                    )
+                }
+                route.viaTag?.let { tag ->
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .border(1.dp, if (route.viaBroken || tag == "?") colors.signal else colors.line, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .semantics {
+                                if (route.viaSpoken.isNotEmpty()) contentDescription = route.viaSpoken.trimStart(',', ' ')
+                            }
+                            .testTag("vpn_route_via_tag_${route.id}"),
+                    ) {
+                        Text(text = if (route.viaSpoken.endsWith(", one tunnel")) "··" else tag, style = TaildotsStyles.label, color = if (route.viaBroken || tag == "?") colors.signal else colors.muted)
+                    }
+                }
+            }
         }
         if (route.unavailableReason != null) {
             Spacer(Modifier.height(4.dp))
