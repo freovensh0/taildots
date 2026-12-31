@@ -216,6 +216,9 @@ class MainShellUiTest {
                     appSource = get(),
                 )
             }
+            single { app.taildots.stats.StatsPrefs(context) }
+            single { app.taildots.stats.StatsStore(context) }
+            viewModel { app.taildots.presentation.stats.StatsViewModel(get(), get()) }
         }
         startKoin { modules(koinModule) }
     }

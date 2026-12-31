@@ -722,6 +722,15 @@ fun VpnScreen(
                             .weight(1f)
                             .testTag("vpn_active_profile"),
                     )
+                    Text(
+                        text = "Protection",
+                        style = TaildotsStyles.label,
+                        color = colors.text,
+                        modifier = Modifier
+                            .clickable { flow.onOpenProtection() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("vpn_protection_entry"),
+                    )
                     IconPillButton(
                         icon = R.drawable.ic_settings,
                         contentDescription = "Profiles",
@@ -752,24 +761,6 @@ fun VpnScreen(
                         text = "Default route",
                         onClick = onOpenDefaultPicker,
                         testTag = "vpn_default_route",
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Protection: ${state.filterSummary}",
-                        style = TaildotsStyles.bodySmall,
-                        color = colors.muted,
-                        modifier = Modifier.weight(1f).testTag("vpn_protection_summary"),
-                    )
-                    PillButton(
-                        text = "Protection",
-                        onClick = flow.onOpenProtection,
-                        testTag = "vpn_protection_entry",
                     )
                 }
                 if (state.alwaysOn || state.lockdown) {
