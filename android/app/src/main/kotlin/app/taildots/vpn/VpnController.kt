@@ -98,6 +98,7 @@ data class VpnProviderFacts(
 private data class PendingChallenge(
     val input: Map<String, String>,
     val keep: Map<String, String>,
+    val field: ProviderField,
 )
 
 private data class PendingSlots(
@@ -544,7 +545,7 @@ class VpnController(
                 provider.signIn(allInput, providerHttp, System.currentTimeMillis())
             }
         } catch (e: ProviderChallenge) {
-            pendingChallenges[provider.id] = PendingChallenge(baseInput, e.keep)
+            pendingChallenges[provider.id] = PendingChallenge(baseInput, e.keep, e.field)
             val challengeId = e.keep.entries.firstOrNull { it.key == "captcha_id" }?.value
             return VpnProviderResult.Challenge(provider.id, e.message ?: "More details are needed.", e.field, e.image, challengeId)
         } catch (e: ProviderSlotsFull) {
@@ -577,17 +578,9 @@ class VpnController(
         val setup = store.readySetup() ?: return@withLock unreadableProviderResult()
         val provider = Providers.get(providerId)
             ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
-        val field = pendingChallengeField(providerId, pending, value)
+        val field = pending.field.takeIf { value.isNotEmpty() }
         val allInput = pending.input + pending.keep + if (field != null) mapOf(field.key to value) else emptyMap()
         signInLocked(setup, provider, allInput, pending.input)
-    }
-
-    private fun pendingChallengeField(providerId: String, pending: PendingChallenge, value: String): ProviderField? {
-        val field = when {
-            "captcha_id" in pending.keep -> ProviderField("captcha", "Characters in the picture")
-            else -> ProviderField("confirmation", "Two-factor code", secret = false)
-        }
-        return field.takeIf { value.isNotEmpty() }
     }
 
     suspend fun confirmProviderSlotsFull(providerId: String): VpnProviderResult = mutex.withLock {
@@ -612,7 +605,11 @@ class VpnController(
                 } else route
             },
         )
-        if (updated != setup) store.update { current -> if (current.providerAccounts[providerId] == setup.providerAccounts[providerId]) updated else current }
+        if (updated != setup) store.update { current ->
+            if (current.providerAccounts[providerId] != setup.providerAccounts[providerId]) current
+            else updated.copy(providerAccounts = current.providerAccounts, providerOptions = current.providerOptions,
+                providerCatalogs = current.providerCatalogs, providerSignedOut = current.providerSignedOut)
+        }
     }
 
     suspend fun refreshProvider(providerId: String): VpnProviderResult = mutex.withLock {
@@ -621,17 +618,27 @@ class VpnController(
             ?: return@withLock VpnProviderResult.Invalid("This provider isn't supported.")
         val account = setup.providerAccounts[providerId]
             ?: return@withLock VpnProviderResult.Invalid("Sign in to ${provider.name} first.")
-        val countries = try {
+        val refresh = try {
             Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
-                provider.countries(account, providerHttp)
+                provider.refresh(account, providerHttp)
+            }
+        } catch (e: Throwable) {
+            return@withLock VpnProviderResult.Invalid(providerHttp.explainList(e, provider.name))
+        }
+        val updatedAccount = refresh?.account ?: account
+        val countries = try {
+            refresh?.countries ?: Providers.withOptions({ p, k -> ProviderStore.option(setup, p, k) }) {
+                provider.countries(updatedAccount, providerHttp)
             }
         } catch (e: Throwable) {
             return@withLock VpnProviderResult.Invalid(providerHttp.explainList(e, provider.name))
         }
         val next = ProviderStore.cacheCatalog(setup, providerId, countries)
+            .let { if (updatedAccount != account) it.copy(providerAccounts = it.providerAccounts + (providerId to updatedAccount)) else it }
         when (val saved = store.update { current ->
             if (current.providerAccounts[providerId] != account) current
             else ProviderStore.cacheCatalog(current, providerId, countries)
+                .let { if (updatedAccount != account) it.copy(providerAccounts = it.providerAccounts + (providerId to updatedAccount)) else it }
         }) {
             is VpnStoreResult.SaveFailed -> return@withLock VpnProviderResult.SaveFailed(saved.message)
             is VpnStoreResult.Unreadable -> return@withLock VpnProviderResult.Unreadable(saved.message)

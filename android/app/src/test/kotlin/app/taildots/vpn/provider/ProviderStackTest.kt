@@ -24,7 +24,7 @@ class ProviderStackTest {
             "expressvpn" to listOf("username", "password"),
             "surfshark" to listOf("key"),
             "windscribe" to listOf("config"),
-            "proton" to listOf("key"),
+            "proton" to listOf("username", "password", "code", "key"),
         )
         assertEquals(expected.keys, Providers.all.map { it.id }.toSet())
         expected.forEach { (id, keys) ->

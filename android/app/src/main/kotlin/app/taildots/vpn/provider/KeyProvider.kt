@@ -31,6 +31,8 @@ data class KeyAccount(
     val renewalKeySeen: Boolean = false,
     val protonCatalogue: Boolean = false,
     val protonDirect: String? = null,
+    val protonSession: ProtonSession? = null,
+    val protonEntries: List<Catalog.Entry>? = null,
 )
 
 abstract class KeyProvider : Provider {

@@ -1,6 +1,7 @@
 package app.taildots.vpn.provider
 
 import app.taildots.vpn.WgPeer
+import io.nekohasekai.libbox.Libbox
 import java.io.IOException
 import java.util.Base64
 import java.util.UUID
@@ -54,10 +55,13 @@ object Ivpn : Provider {
     }
 
     internal var kyber: Kyber = object : Kyber {
-        override fun keyPair(): Pair<String, String> =
-            throw ProviderFail("Quantum-safe key generation is unavailable on this device.")
-        override fun psk(private: String, cipher: String): String =
-            throw ProviderFail("Quantum-safe key agreement is unavailable on this device.")
+        override fun keyPair(): Pair<String, String> = runCatching {
+            Libbox.kyber1024KeyPair().split('|').let { if (it.size == 2) it[0] to it[1] else error("bad key pair") }
+        }.getOrElse { throw ProviderFail("Quantum-safe key generation is unavailable on this device.") }
+
+        override fun psk(private: String, cipher: String): String = runCatching {
+            Libbox.kyber1024PSK(private, cipher)
+        }.getOrElse { throw ProviderFail("Quantum-safe key agreement is unavailable on this device.") }
     }
 
     private const val KEM_VERSION = "0.10.0"
@@ -84,7 +88,11 @@ object Ivpn : Provider {
         @SerialName("current_plan") val plan: String = "",
         @SerialName("available_plans") val plans: List<Plan> = emptyList(),
         val limit: Int = 0,
-    )
+    ) {
+        val deviceLimit: Int
+            get() = limit.takeIf { it > 0 } ?: plans.filter { it.name.isNotBlank() && plan.contains(it.name, true) }
+                .maxByOrNull { it.name.length }?.deviceLimit ?: 0
+    }
 
     @Serializable
     private class SessionReply(
@@ -202,7 +210,7 @@ object Ivpn : Provider {
         }
     }
 
-    private val codeField = ProviderField(CODE, "Two-factor code", secret = false, hint = "6 digits")
+    private val codeField = ProviderField(CODE, "Two-factor code", secret = true, hint = "6 digits")
     private val captchaField = ProviderField(CAPTCHA, "Characters in the picture", secret = false)
 
     internal fun session(
@@ -221,7 +229,7 @@ object Ivpn : Provider {
             200 -> Unit
             401 -> throw ProviderAuthException("IVPN doesn't recognise that account ID.")
             602 -> {
-                val limit = o.data?.limit?.takeIf { it > 0 } ?: o.service?.limit?.takeIf { it > 0 }
+                val limit = o.data?.deviceLimit?.takeIf { it > 0 } ?: o.service?.deviceLimit?.takeIf { it > 0 }
                 if (force) throw ProviderAuthException(Limits.full(name, limit, "device"), CLIENT_AREA)
                 throw ProviderSlotsFull(
                     "All ${limit?.let { "$it " }.orEmpty()}IVPN devices are in use.",
@@ -272,7 +280,7 @@ object Ivpn : Provider {
                 privateKey = privateKey,
                 ipAddress = address.substringBefore('/'),
                 device = o.device.orEmpty().take(64),
-                limit = o.service?.limit?.takeIf { it > 0 } ?: o.data?.limit?.takeIf { it > 0 } ?: 0,
+                limit = o.service?.deviceLimit?.takeIf { it > 0 } ?: o.data?.deviceLimit?.takeIf { it > 0 } ?: 0,
                 psk = psk,
                 keyAt = now,
                 keySetupUntil = now + keySetup,
@@ -375,7 +383,13 @@ object Ivpn : Provider {
 
     override fun connect(loc: ProviderLocation, account: String, http: HttpClient, options: (String) -> String?): ProviderLink {
         val a = account(account)
-        val list = runCatching { parse(http.get("$API/v5/servers.json")) }.getOrNull()
+        if (a.pending?.unconfirmed == true) throw ProviderAuthException("IVPN couldn't confirm this phone's WireGuard key. Sign in to IVPN again.")
+        val pin = loc.pinned
+        var list = if (pin == null) runCatching { parse(http.get("$API/v5/servers.json")) }.getOrNull()
+        else runCatching { parse(http.get("$API/v5/servers.json")) }.getOrNull()
+        if (list != null && pin != null && list.wireguard.none { g -> g.hosts.any { it.hostname == pin.host } }) {
+            list = parse(http.get("$API/v5/servers.json"))
+        }
         return link(list, loc, a)
     }
 

@@ -134,6 +134,8 @@ data class ProviderDevice(val line: String, val url: String? = null, val used: I
 
 data class ProviderLimit(val unit: String, val perTunnel: Boolean, val value: Int? = null)
 
+data class ProviderRefresh(val account: String, val countries: List<ProviderCountry>)
+
 @Serializable
 data class Vmess(val server: String, val port: Int, val uuid: String) {
     override fun toString(): String = "Vmess(port=$port)"
@@ -258,6 +260,7 @@ interface Provider {
 
     fun signIn(input: Map<String, String>, http: HttpClient, now: Long = System.currentTimeMillis()): String
     fun countries(account: String, http: HttpClient): List<ProviderCountry>
+    fun refresh(account: String, http: HttpClient): ProviderRefresh? = null
     fun connect(loc: ProviderLocation, account: String, http: HttpClient, options: (String) -> String? = { null }): ProviderLink
     fun servers(loc: ProviderLocation, account: String, http: HttpClient, limit: Int = 20): List<ProviderServer> = emptyList()
     fun signOut(account: String, http: HttpClient): Boolean = true

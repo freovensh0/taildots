@@ -30,6 +30,9 @@ for patch in "$ROOT"/tools/libbox/*.patch; do
 done
 shopt -u nullglob
 
+# Proton's SRP proof and IVPN's Round-3 Kyber-1024 key exchange are built into libbox so
+# provider sign-in never needs another Android dependency.
+
 BIN="$WORK/bin"
 rm -rf "$BIN" && mkdir -p "$BIN"
 export GOTOOLCHAIN=go1.26.11

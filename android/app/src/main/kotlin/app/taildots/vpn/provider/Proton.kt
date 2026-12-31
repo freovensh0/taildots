@@ -5,6 +5,7 @@ import app.taildots.vpn.WgPeer
 import app.taildots.vpn.validWgKey
 import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import kotlinx.serialization.Serializable
 
 // Derived from Unbraid Proton, GPL-3.0-or-later.
@@ -16,8 +17,13 @@ internal const val PROTON_CONFIGURED = "protonConfigured"
 open class ProtonVpn(private val free: Boolean) : KeyProvider() {
     override val id = if (free) "proton-free" else "proton"
     override val name = if (free) "Proton VPN Free" else "Proton VPN"
-    override val fields = listOf(ProviderField("key", "WireGuard config", hint = "Paste the whole downloaded .conf file", file = true))
-    override val help = "At account.protonvpn.com, open Downloads, WireGuard configuration. Select the server you want and download its .conf file. Paste or open the whole file. This account uses the server in that file. For extra servers, import their configs under Your own servers."
+    override val fields = listOf(
+        ProviderField("username", "Email or username", secret = false, hint = "Proton account email or username"),
+        ProviderField("password", "Password", hint = "Proton account password"),
+        ProviderField("code", "Two-factor code", secret = true, hint = "6 digits, if two-factor authentication is on"),
+        ProviderField("key", "WireGuard config", hint = "Paste the whole downloaded .conf file", file = true),
+    )
+    override val help = "Sign in with your Proton account to read Proton's own server list, or paste the whole WireGuard .conf downloaded from account.protonvpn.com under Downloads. An account sign-in also needs the .conf from that page to give this phone its WireGuard key. Your password is never saved."
     internal val reimport = "Sign out of $name in Settings, then sign in with the whole WireGuard .conf downloaded from Proton for this server"
     override val blockingNote = if (free) "None on the Free plan. Use taildots's Protection filter instead"
         else "NetShield is chosen when you make a config at Proton. Or use taildots's Protection filter instead"
@@ -34,12 +40,91 @@ open class ProtonVpn(private val free: Boolean) : KeyProvider() {
     override val defaultPort = 51820
     override val listSource = if (free) "protonvpn-free" else "protonvpn"
 
+    internal var auth = ProtonAuth()
+
     override fun signIn(input: Map<String, String>, http: HttpClient, now: Long): String {
+        val username = input["username"].orEmpty().trim()
+        val password = input["password"].orEmpty()
+        if (username.isNotEmpty() || password.isNotEmpty()) return directSignIn(input, username, password, http, now)
         val text = input["key"].orEmpty().trim()
         val catalogue = input[PROTON_CATALOGUE] == "true"
         require(catalogue || '[' in text) { "Choose the whole WireGuard .conf from Proton. It contains the server's public key and endpoint." }
         val blob = super.signIn(input, http, now).let { keyJson.encodeToString(KeyAccount.serializer(), keyAccount(it)) }
         return if (catalogue) withCatalogue(blob, true) else blob
+    }
+
+    private fun directSignIn(input: Map<String, String>, username: String, password: String, http: HttpClient, now: Long): String {
+        val keyText = input["key"].orEmpty().trim()
+        require('[' in keyText) {
+            "Choose the whole WireGuard .conf from Proton. It contains this phone's key, address and the server endpoint."
+        }
+        val base = keyAccount(super.signIn(input, http, now))
+        val bytes = password.toByteArray(Charsets.UTF_8)
+        val step = try {
+            auth.signIn(username, bytes, http)
+        } finally {
+            bytes.fill(0)
+        }
+        val session = when (step) {
+            is ProtonAuth.Step.NeedCode -> {
+                val code = input["code"].orEmpty().trim()
+                if (code.isEmpty()) {
+                    throw ProviderChallenge(
+                        "Two-factor authentication is on for this account. Enter the code from your authenticator app.",
+                        codeField,
+                    )
+                }
+                auth.verifyCode(step.session, code, http)
+            }
+            is ProtonAuth.Step.Authorized -> step.session
+        }
+        val rows = try {
+            auth.catalogue(session, free, http).takeIf { it.isNotEmpty() }
+                ?: throw ProviderFail("Proton returned no WireGuard servers for this plan.")
+        } catch (e: Exception) {
+            runCatching { auth.revoke(session, http) }
+            throw e
+        }
+        val id = UUID.randomUUID().toString()
+        val saved = base.copy(
+            protonDirect = id,
+            protonSession = session,
+            protonEntries = rows,
+            protonCatalogue = input[PROTON_CATALOGUE] == "true",
+            keyAt = now,
+        )
+        return keyJson.encodeToString(KeyAccount.serializer(), saved)
+    }
+
+    private val codeField = ProviderField("code", "Two-factor code", secret = true, hint = "6 digits")
+
+    override fun signOut(account: String, http: HttpClient): Boolean {
+        val a = runCatching { keyAccount(account) }.getOrNull() ?: return true
+        val session = a.protonSession ?: return true
+        return runCatching {
+            auth.revoke(session, http)
+            true
+        }.getOrDefault(false)
+    }
+
+    override fun revoked(account: String, http: HttpClient): Boolean {
+        val a = runCatching { keyAccount(account) }.getOrNull() ?: return false
+        val session = a.protonSession ?: return false
+        return runCatching { !auth.probe(session, http) }.getOrDefault(false)
+    }
+
+    override fun refresh(account: String, http: HttpClient): ProviderRefresh? {
+        val a = runCatching { keyAccount(account) }.getOrNull() ?: return null
+        val session = a.protonSession ?: return null
+        var current = session
+        val rows = try {
+            auth.catalogue(current, free, http)
+        } catch (e: ProviderAuthException) {
+            current = auth.renew(current, http)
+            auth.catalogue(current, free, http)
+        }
+        val updated = keyJson.encodeToString(KeyAccount.serializer(), a.copy(protonSession = current, protonEntries = rows))
+        return ProviderRefresh(updated, Catalog.countries(listed(rows, http)))
     }
 
     internal fun usesCatalogue(blob: String) = runCatching { keyAccount(blob).protonCatalogue }.getOrDefault(false)
@@ -74,8 +159,12 @@ open class ProtonVpn(private val free: Boolean) : KeyProvider() {
 
     private fun key(a: KeyAccount) = a.publicKey?.takeIf(::validWgKey) ?: throw ProviderUnsupported(reimport)
 
-    override fun entries(a: KeyAccount, http: HttpClient): List<Catalog.Entry> =
-        filtered(Catalog.fetch(http, "protonvpn", "wireguard"))
+    override fun entries(a: KeyAccount, http: HttpClient): List<Catalog.Entry> {
+        a.protonEntries?.let { return listed(it, http) }
+        val session = a.protonSession
+        if (a.protonDirect != null && session != null) return listed(auth.catalogue(session, free, http), http)
+        return filtered(Catalog.fetch(http, "protonvpn", "wireguard"))
+    }
 
     internal fun filtered(all: List<Catalog.Entry>) = all.filter { e ->
         val n = e.serverName.orEmpty()
@@ -94,7 +183,11 @@ open class ProtonVpn(private val free: Boolean) : KeyProvider() {
 
     override fun countries(account: String, http: HttpClient): List<ProviderCountry> {
         val a = keyAccount(account)
-        return if (a.protonCatalogue) Catalog.countries(listed(entries(a, http), http)) else configCountries(a)
+        return when {
+            a.protonDirect != null -> Catalog.countries(entries(a, http))
+            a.protonCatalogue -> Catalog.countries(listed(entries(a, http), http))
+            else -> configCountries(a)
+        }
     }
 
     internal fun configCountries(a: KeyAccount): List<ProviderCountry> {
@@ -123,15 +216,18 @@ open class ProtonVpn(private val free: Boolean) : KeyProvider() {
     }
 
     private fun catalogueRoute(loc: ProviderLocation, a: KeyAccount): Boolean {
-        if (!a.protonCatalogue || loc.group == PROTON_DIRECT) return false
+        if (loc.group == PROTON_DIRECT) return a.protonDirect != null
+        if (loc.group == PROTON_CATALOGUE) return a.protonCatalogue
+        if (a.protonDirect != null && a.configIp == null) return true
+        if (!a.protonCatalogue) return false
         val original = configured(a)
-        return loc.group == PROTON_CATALOGUE || !matches(loc, original) || a.publicKey == null ||
+        return !matches(loc, original) || a.publicKey == null ||
             loc.pinned?.let { original == null || !samePin(it, original) } == true
     }
 
-    private fun listed(all: List<Catalog.Entry>, http: HttpClient) = filtered(all).filter { row ->
+    private fun listed(all: List<Catalog.Entry>, http: HttpClient) = all.filter { row ->
         !row.serverName.isNullOrBlank() && row.hostname.isNotBlank() && row.ipv4?.let(Addr::server) == true &&
-            row.wgpubkey?.let(::validWgKey) == true && (!free || "-FREE#" in row.serverName)
+            row.wgpubkey?.let(::validWgKey) == true && (!free || row.free || "-FREE#" in row.serverName)
     }
 
     private fun catalogueMatches(loc: ProviderLocation, s: ProviderServer): Boolean {
@@ -207,21 +303,32 @@ open class ProtonVpn(private val free: Boolean) : KeyProvider() {
 
     override fun trusts(link: ProviderLink, account: String): Boolean = runCatching {
         val a = keyAccount(account)
-        link is WgProviderLink && (a.protonCatalogue && cataloguePeer(link, a) || verifiedLink(link.server, a) == link)
+        link is WgProviderLink && ((a.protonDirect != null || a.protonCatalogue) && cataloguePeer(link, a) || verifiedLink(link.server, a) == link)
     }.getOrDefault(false)
 
     private fun cataloguePeer(link: WgProviderLink, a: KeyAccount): Boolean = link.server.let { s ->
-        standard(s.name) && (!free || "-FREE#" in s.name) && validWgKey(s.publicKey) && peer(s, a) == link
+        standard(s.name) && (!free || s.name.contains("-FREE#") || (a.protonEntries?.any { e -> e.serverName == s.name && e.free } == true)) &&
+            validWgKey(s.publicKey) && peer(s, a) == link
     }
 
-    override fun options(account: String, http: HttpClient): List<ProviderOpt> = listOf(
-        ProviderOpt(
-            THIRD_PARTY_OPT,
-            "Third-party server list",
-            "Uses the gluetun server list to reach Proton servers outside the configuration file. Off by default; warns before enabling.",
-            listOf(ProviderChoice("off", "Off"), ProviderChoice("on", "On")),
-        ),
-    )
+    override fun options(account: String, http: HttpClient): List<ProviderOpt> {
+        val direct = runCatching { keyAccount(account).protonDirect != null }.getOrDefault(false)
+        return if (direct) listOf(
+            ProviderOpt(
+                THIRD_PARTY_OPT,
+                "Third-party server list",
+                "Off while this Proton account uses Proton's own server list.",
+                listOf(ProviderChoice("off", "Off")),
+            ),
+        ) else listOf(
+            ProviderOpt(
+                THIRD_PARTY_OPT,
+                "Third-party server list",
+                "Uses the gluetun server list to reach Proton servers outside the configuration file. Off by default; warns before enabling.",
+                listOf(ProviderChoice("off", "Off"), ProviderChoice("on", "On")),
+            ),
+        )
+    }
 }
 
 object Proton : ProtonVpn(false)
