@@ -986,6 +986,13 @@ class VpnController(
         }
     }
 
+    private fun matchFor(
+        oldFingerprint: String?,
+        current: Map<String, app.taildots.vpn.config.SubscriptionEntry>,
+        matches: Map<String, app.taildots.vpn.config.SubscriptionEntry>,
+    ): app.taildots.vpn.config.SubscriptionEntry? =
+        oldFingerprint?.let { current[it] ?: matches[it] }
+
     suspend fun refreshSubscription(subscriptionId: String, confirmInsecure: Boolean = false): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
         val source = setup.subscriptions.firstOrNull { it.id == subscriptionId }
@@ -1010,11 +1017,12 @@ class VpnController(
             updated = accepted
         }
         val currentByFingerprint = updated.entries.associateBy { it.fingerprint }
-        val removed = source.entries.filter { it.fingerprint !in currentByFingerprint }
-        val routes = setup.routes.map { route ->
+        val matches = Subscriptions.matched(source, updated.copy(entries = if (updated.pending.isNotEmpty()) updated.pending else updated.entries))
+        val routes = setup.routes.mapNotNull { route ->
             if (route.kind != ROUTE_KIND_CONFIG || route.subscriptionId != source.id) route
             else {
-                val match = currentByFingerprint[route.config?.fingerprint]
+                val old = route.config?.fingerprint
+                val match = matchFor(old, currentByFingerprint, matches)
                 when {
                     match == null -> route.copy(configUnavailable = "No longer in this subscription.")
                     match.config.insecure && route.config?.insecure != true && !confirmInsecure ->

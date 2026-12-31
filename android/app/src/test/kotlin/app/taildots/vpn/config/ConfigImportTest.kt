@@ -202,6 +202,42 @@ class ConfigImportTest {
         assertFalse(noChange.pendingInsecure)
     }
 
+
+    @Test
+    fun subscriptionUpdateMatchesChangedConfigByStableIdentity() {
+        val old = Subscriptions.parse("trojan://pass@host.example:443?security=tls&sni=host.example#Old").entries.single()
+        val changed = Subscriptions.parse("trojan://pass@host.example:443?security=tls&sni=other.example#New").entries.single()
+        assertFalse(old.fingerprint == changed.fingerprint)
+        val base = SubscriptionSource("id", "Sub", "https://example.com", 1L, entries = listOf(old))
+        val fetched = base.copy(entries = listOf(changed), updatedAt = 2L)
+        val matches = Subscriptions.matched(base, fetched)
+        assertEquals(changed.fingerprint, matches[old.fingerprint]?.fingerprint)
+        val merged = Subscriptions.withFetched(base, fetched)
+        assertEquals(listOf("Old"), merged.entries.map { it.label })
+        assertEquals(changed.fingerprint, merged.entries.single().fingerprint)
+        assertFalse(merged.pendingInsecure)
+    }
+
+    @Test
+    fun subscriptionFetchRejectsTooLargeContentLengthAndInvalidLinks() {
+        val http = HttpClient(HttpClient.Transport { req ->
+            when {
+                req.url.endsWith("/big") -> HttpReply(200, "trojan://pass@host.example:443?security=tls", mapOf("Content-Length" to "3000000"))
+                req.url.endsWith("/bad") -> HttpReply(200, "\"trojan://pass@host.example:443?security=tls&bad=1")
+                else -> HttpReply(200, "trojan://pass@host.example:443?security=tls")
+            }
+        })
+        try {
+            Subscriptions.fetch("https://example.com/big", http = http)
+            fail("Expected size rejection")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message.orEmpty().contains("too large"))
+        }
+        val bad = Subscriptions.parse("trojan://pass@host.example:443?security=tls\nhttps://not-a-link")
+        assertEquals(1, bad.entries.size)
+        assertEquals(1, bad.rejected)
+    }
+
     @Test
     fun configRouteCompilesAndUnreferencedUnavailableDoesNotBlock() {
         val cfg = ConfigImport.parseLink("vless://$uuid@a.example:443?security=tls&sni=a.example")

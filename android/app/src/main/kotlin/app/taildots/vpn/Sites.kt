@@ -181,6 +181,14 @@ object Sites {
             if (sites.isEmpty()) null else "${profile.name} (websites: ${sites.take(3).joinToString(", ")}${if (sites.size > 3) " and ${sites.size - 3} more" else ""})"
         }
 
+    fun shadowReason(setup: VpnSetup, key: String, tailscaleMagic: String? = null): String? {
+        val bare = baseKey(key)
+        val ts = listOfNotNull("ts.net", tailscaleMagic?.trim()?.trim('.')?.takeIf { it.isNotEmpty() })
+        if (ts.any { under(bare, it) }) return "Tailscale answers this name already"
+        val local = setup.dnsRules.firstOrNull { under(bare, it.names) } ?: return null
+        return "A local DNS rule for ${local.names} answers this name"
+    }
+
     /** [sites], most specific first, grouped into consecutive runs sharing a route. */
     fun runs(sites: Map<String, String>): List<Pair<String, List<String>>> =
         sites.entries.sortedWith(compareBy({ -it.key.count { c -> c == '.' } }, { it.value }, { it.key }))

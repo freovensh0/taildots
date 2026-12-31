@@ -4020,7 +4020,12 @@ private fun ConfigLinkDialog(
 ) {
     val colors = LocalTaildotsColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val captureDir = remember { java.io.File(context.cacheDir, "qr").apply { mkdirs() } }
+    val captureDir = remember {
+        java.io.File(context.cacheDir, "qr").apply {
+            mkdirs()
+            QrDecode.cleanAbandoned(this)
+        }
+    }
     var captureFile by remember { mutableStateOf<java.io.File?>(null) }
     val takePicture = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
@@ -4197,6 +4202,15 @@ private fun SubscriptionFlow(
                             style = TaildotsStyles.bodySmall,
                             color = colors.muted,
                             modifier = Modifier.testTag("vpn_subscription_meta"),
+                        )
+                    }
+                    if (state.subscriptionRejected > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${state.subscriptionRejected} line${if (state.subscriptionRejected == 1) "" else "s"} rejected.",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("vpn_subscription_rejected"),
                         )
                     }
                     if (state.subscriptionPendingInsecure) {

@@ -34,6 +34,7 @@ data class SubscriptionSource(
     val entries: List<SubscriptionEntry> = emptyList(),
     val pending: List<SubscriptionEntry> = emptyList(),
     val pendingInsecure: Boolean = false,
+    val rejected: Int = 0,
 )
 
 data class ParsedSubscription(
@@ -95,6 +96,8 @@ object Subscriptions {
             return SubscriptionSource(id, name, safe, updatedAt = now, etag = validators.first, lastModified = validators.second)
         }
         require(reply.code in 200..299) { "The subscription returned an error (${reply.code})." }
+        val declared = reply.headers.entries.firstOrNull { it.key.equals("Content-Length", true) }?.value?.trim()?.toLongOrNull()
+        require(declared == null || declared <= MAX_BODY) { "The subscription is too large." }
         require(reply.body.toByteArray(Charsets.UTF_8).size <= MAX_BODY) { "The subscription is too large." }
         val parsed = parse(reply.body)
         return SubscriptionSource(
@@ -105,6 +108,7 @@ object Subscriptions {
             etag = reply.headers.entries.firstOrNull { it.key.equals("ETag", true) }?.value,
             lastModified = reply.headers.entries.firstOrNull { it.key.equals("Last-Modified", true) }?.value,
             entries = parsed.entries,
+            rejected = parsed.rejected,
         )
     }
 
@@ -178,9 +182,13 @@ object Subscriptions {
     }
 
     private fun entry(cfg: ImportedConfig): SubscriptionEntry {
+        ConfigImport.outbound("check", cfg)
         val label = ConfigImport.sanitizeName(cfg.remark, cfg.protocol, cfg.server)
         return SubscriptionEntry(cfg.fingerprint, cfg.protocol, label, cfg)
     }
+
+    internal fun identity(cfg: ImportedConfig): String =
+        "${cfg.protocol}|${cfg.server}|${cfg.port}|${cfg.credential}"
 
     private fun fromSingBox(obj: JsonObject, type: String): ImportedConfig {
         fun s(key: String): String? = (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
@@ -232,12 +240,31 @@ object Subscriptions {
         return cfg.copy(fingerprint = ConfigImport.fingerprint(cfg))
     }
 
-    fun withFetched(current: SubscriptionSource, fetched: SubscriptionSource, now: Long = System.currentTimeMillis()): SubscriptionSource {
-        val existing = current.entries.associateBy { it.fingerprint }
-        val updated = fetched.entries.map { entry ->
-            existing[entry.fingerprint]?.let { entry.copy(label = it.label) } ?: entry
+    internal fun matched(current: SubscriptionSource, fetched: SubscriptionSource): Map<String, SubscriptionEntry> {
+        val byFingerprint = current.entries.associateBy { it.fingerprint }
+        val byIdentity = current.entries.groupBy { identity(it.config) }
+        val ordered = fetched.entries.sortedBy { it.fingerprint }
+        val map = LinkedHashMap<String, SubscriptionEntry>()
+        for (new in ordered) {
+            val old = byFingerprint[new.fingerprint]
+                ?: byIdentity[identity(new.config)]?.firstOrNull { it.fingerprint !in map }
+            if (old != null) map[old.fingerprint] = new
         }
-        val pendingInsecure = updated.filter { it.config.insecure && existing[it.fingerprint]?.config?.insecure != true }
+        return map
+    }
+
+    fun withFetched(current: SubscriptionSource, fetched: SubscriptionSource, now: Long = System.currentTimeMillis()): SubscriptionSource {
+        val rejected = fetched.rejected
+        val oldByFingerprint = current.entries.associateBy { it.fingerprint }
+        val matches = matched(current, fetched)
+        val oldForNew = matches.entries.associate { (old, new) -> new.fingerprint to oldByFingerprint[old] }
+        val updated = fetched.entries.map { entry ->
+            oldForNew[entry.fingerprint]?.let { entry.copy(label = it.label) } ?: entry
+        }
+        val pendingInsecure = updated.filter { new ->
+            val old = oldForNew[new.fingerprint]
+            new.config.insecure && old?.config?.insecure != true
+        }
         val pending = if (pendingInsecure.isEmpty()) emptyList() else pendingInsecure
         return current.copy(
             updatedAt = if (fetched.updatedAt > 0) fetched.updatedAt else now,
@@ -247,6 +274,7 @@ object Subscriptions {
             entries = if (pending.isEmpty()) updated else current.entries,
             pending = pending,
             pendingInsecure = pending.isNotEmpty(),
+            rejected = rejected,
         )
     }
 }

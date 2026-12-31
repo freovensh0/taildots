@@ -483,6 +483,7 @@ data class VpnUiState(
     val subscriptionPageId: String? = null,
     val subscriptionEntries: List<VpnSubscriptionEntryRow> = emptyList(),
     val subscriptionPendingInsecure: Boolean = false,
+    val subscriptionRejected: Int = 0,
     val sitesVisible: Boolean = false,
     val siteDialogVisible: Boolean = false,
     val siteDialogKey: String? = null,
@@ -1487,6 +1488,7 @@ class VpnViewModel(
                 subscriptionBusy = false,
                 subscriptionEntries = emptyList(),
                 subscriptionPendingInsecure = false,
+                subscriptionRejected = 0,
             )
         }
     }
@@ -1665,6 +1667,7 @@ class VpnViewModel(
             it.copy(
                 subscriptionEntries = entries,
                 subscriptionPendingInsecure = sub.pendingInsecure,
+                subscriptionRejected = sub.rejected,
                 subscriptionError = it.subscriptionError ?: sub.lastError,
             )
         }

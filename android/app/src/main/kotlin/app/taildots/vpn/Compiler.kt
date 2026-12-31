@@ -60,6 +60,7 @@ data class CompileInput(
     val deviceApps: Boolean = false,
     val providerLinks: Map<String, ResolvedProvider> = emptyMap(),
     val providerUnavailable: Map<String, String> = emptyMap(),
+    val fakeBlock: Int = 0,
 )
 
 class Compiler(
@@ -233,6 +234,10 @@ class Compiler(
         val routeRules = buildJsonArray {
             add(obj("inbound" to arr("tun"), "protocol" to "dns", "action" to "hijack-dns"))
             add(obj("inbound" to arr("tun"), "port" to 53, "network" to "udp", "action" to "hijack-dns"))
+            if (profile.sites.isNotEmpty()) {
+                val other = JsonArray((FAKE_RANGES - FAKE_RANGES[Math.floorMod(input.fakeBlock, FAKE_RANGES.size)]).map(::JsonPrimitive))
+                if (other.isNotEmpty()) add(obj("ip_cidr" to other, "action" to "reject", "no_drop" to true))
+            }
             if (blockedPackages.isNotEmpty()) {
                 val names = strings(blockedPackages)
                 add(obj("package_name" to names, "action" to "reject", "no_drop" to true))
@@ -461,7 +466,7 @@ class Compiler(
                 if (profile.sites.isNotEmpty()) {
                     putJsonObject("fakeip") {
                         put("enabled", true)
-                        put("inet4_range", "198.18.0.0/15")
+                        put("inet4_range", FAKE_RANGES[Math.floorMod(input.fakeBlock, FAKE_RANGES.size)])
                         put("inet6_range", "fc00::/18")
                     }
                 }
@@ -794,6 +799,8 @@ class Compiler(
             dnsServers = listOf(obj("type" to "udp", "tag" to dnsTag, "server" to dnsServer, "detour" to tag)),
         )
     }
+
+    private val FAKE_RANGES = (0 until 8).map { i -> "198.${18 + i / 4}.${i % 4 * 64}.0/18" }
 
     private val LOCAL_NETWORKS = listOf(
         "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4",
