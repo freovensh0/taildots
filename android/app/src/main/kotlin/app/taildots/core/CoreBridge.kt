@@ -11,6 +11,7 @@ interface CoreBridge {
     fun statusJSON(): String
     fun tailscaleStatusJSON(): String
     fun tailscaleLoopbackJSON(): String
+    fun tailscaleDnsConfigJSON(): String
     fun setTailscaleExitNode(nodeId: String)
     fun clearTailscaleExitNode()
     fun loginJSON(authKey: String): String
@@ -96,6 +97,7 @@ class GoCoreBridge(private val delegate: Bridge_) : CoreBridge {
     override fun statusJSON(): String = delegate.statusJSON()
     override fun tailscaleStatusJSON(): String = delegate.tailscaleStatusJSON()
     override fun tailscaleLoopbackJSON(): String = delegate.tailscaleLoopbackJSON()
+    override fun tailscaleDnsConfigJSON(): String = delegate.tailscaleDNSConfigJSON()
     override fun setTailscaleExitNode(nodeId: String) = delegate.setTailscaleExitNode(nodeId)
     override fun clearTailscaleExitNode() = delegate.clearTailscaleExitNode()
     override fun loginJSON(authKey: String): String = delegate.loginJSON(authKey)

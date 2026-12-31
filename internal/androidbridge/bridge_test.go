@@ -499,6 +499,10 @@ func TestBridgeTailscaleRouteMethodsAndSecretRedaction(t *testing.T) {
 				ExitNode:       true,
 			}},
 		},
+		TailnetDNSConfigVal: tailnet.TailnetDNSConfig{
+			Available: true, ControlURL: "https://controlplane.tailscale.com", MagicDNSSuffix: "example.ts.net",
+			Routes: []tailnet.DNSRoute{{Domain: "corp.example", Resolvers: []tailnet.DNSResolver{{Addr: "100.64.0.2:53"}}}},
+		},
 		LoopbackVal: tailnet.LoopbackEndpoint{
 			Address:  "127.0.0.1:41000",
 			Username: "tsnet",
@@ -521,6 +525,16 @@ func TestBridgeTailscaleRouteMethodsAndSecretRedaction(t *testing.T) {
 		strings.Contains(rawStatus, "password") ||
 		strings.Contains(rawStatus, "tskey-auth") {
 		t.Fatalf("tailscale status json leaked persistent secret: %s", rawStatus)
+	}
+
+	rawDNS, err := b.TailscaleDNSConfigJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rawDNS, `"controlURL":"https://controlplane.tailscale.com"`) ||
+		!strings.Contains(rawDNS, `"domain":"corp.example"`) ||
+		strings.Contains(rawDNS, "ephemeral-proxy-secret") {
+		t.Fatalf("tailscale dns json = %s", rawDNS)
 	}
 
 	rawLoopback, err := b.TailscaleLoopbackJSON()

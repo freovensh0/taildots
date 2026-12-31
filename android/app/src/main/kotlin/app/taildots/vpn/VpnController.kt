@@ -124,6 +124,8 @@ class VpnController(
     private val idGenerator: () -> String = VpnProfiles::newProfileId,
     private val companion: VpnCompanionGateway? = null,
     private val selfPackage: String = "app.taildots",
+    private val tailscale: TailscaleRouteGateway? = null,
+    private val validationTailnetStatus: () -> app.taildots.core.TailnetStatus? = { null },
 ) {
     private enum class PendingConsent {
         Connect,
@@ -1221,29 +1223,66 @@ class VpnController(
         }
     }
 
-    suspend fun setDnsRule(rawName: String, server: String, viaRouteId: String, originalName: String? = null): VpnRouteResult = mutex.withLock {
+    suspend fun setDnsRule(
+        rawName: String,
+        server: String,
+        viaRouteId: String,
+        originalName: String? = null,
+        tailnetStatus: app.taildots.core.TailnetStatus? = null,
+    ): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
         val canonical = DnsRules.canonical(rawName)
             ?: return@withLock VpnRouteResult.Invalid("Enter a valid name ending, such as lan or home.arpa.")
+        val status = tailnetStatus ?: validationTailnetStatus()
         val rule = DnsRule(canonical, server.trim(), viaRouteId)
-        val validation = DnsRules.validate(rule, setup, originalName)
+        val validation = DnsRules.validate(rule, setup, originalName, status)
         if (validation != null) return@withLock VpnRouteResult.Invalid(validation)
         if (originalName != null && setup.dnsRules.none { it.names == originalName } && setup.dnsRules.size >= DnsRules.MAX) {
             return@withLock VpnRouteResult.Invalid("You can keep up to ${DnsRules.MAX} local names.")
         }
         val next = DnsRules.withRule(setup, rule, originalName)
-        writeRouteChange(next, reload = true)
+        writeLiveRouteChange(setup, next, "Local-name rule for $canonical")
+    }
+
+    suspend fun localNameStatus(
+        rawName: String,
+        server: String,
+        viaRouteId: String,
+        originalName: String? = null,
+        tailnetStatus: app.taildots.core.TailnetStatus? = null,
+    ): String? {
+        val setup = store.readySetup() ?: return "VPN settings can't be read."
+        val canonical = DnsRules.canonical(rawName) ?: return "Enter a valid name ending, such as lan or home.arpa."
+        val status = tailnetStatus ?: validationTailnetStatus()
+        return DnsRules.validate(DnsRule(canonical, server.trim(), viaRouteId), setup, originalName, status)
+    }
+
+    suspend fun localNameDeleteNote(name: String, tailnetStatus: app.taildots.core.TailnetStatus? = null): String? {
+        val setup = store.readySetup() ?: return null
+        val rule = setup.dnsRules.firstOrNull { it.names == name } ?: return null
+        val status = tailnetStatus ?: validationTailnetStatus()
+        return DnsRules.deleteTakeoverNote(rule, setup, status?.isRunning == true, status)
     }
 
     suspend fun removeDnsRule(name: String): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
         if (setup.dnsRules.none { it.names == name }) return@withLock VpnRouteResult.Success
-        writeRouteChange(DnsRules.removeRule(setup, name), reload = true)
+        writeLiveRouteChange(setup, DnsRules.removeRule(setup, name), "Local-name rule for $name")
     }
 
     suspend fun setTailnetDns(enabled: Boolean): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
-        writeRouteChange(setup.copy(tailnetDnsToggle = enabled), reload = true)
+        if (setup.tailnetDnsToggle == enabled) return@withLock VpnRouteResult.Success
+        writeLiveRouteChange(setup, setup.copy(tailnetDnsToggle = enabled), "Tailnet DNS rules")
+    }
+
+    suspend fun refreshTailnetDns(config: String?, status: String, live: Boolean, lost: Boolean = false): VpnRouteResult = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
+        val parsed = TsDns.parse(config)
+        val control = runCatching { tailscale?.status()?.controlUrl }.getOrNull() ?: validationTailnetStatus()?.controlUrl
+        val next = TsDns.publish(setup, parsed, status, live, lost, control)
+        if (next == setup) return@withLock VpnRouteResult.Success
+        writeLiveRouteChange(setup, next, "Tailnet DNS rules")
     }
 
     suspend fun storeTailnetDns(copy: TailnetDns): VpnRouteResult = mutex.withLock {
@@ -1672,6 +1711,30 @@ class VpnController(
         }
         dispatchLocked(VpnAction.Resume)
         return null
+    }
+
+    private suspend fun writeLiveRouteChange(previous: VpnSetup, next: VpnSetup, label: String): VpnRouteResult {
+        val result = store.update { next }
+        return when (result) {
+            is VpnStoreResult.Success -> {
+                val applied = dispatchAppReloadLocked(next)
+                val failure = applied.liveFailure
+                if (failure != null) {
+                    val now = store.readySetup()
+                    if (now == next) {
+                        val rolledBack = store.update { current -> if (current == next) previous else current }
+                        if (rolledBack is VpnStoreResult.SaveFailed || rolledBack is VpnStoreResult.Unreadable) {
+                            return VpnRouteResult.Invalid("$label couldn't be applied: $failure. The previous rules couldn't be saved back.")
+                        }
+                    }
+                    VpnRouteResult.Invalid("$label couldn't be applied: $failure")
+                } else {
+                    VpnRouteResult.Success
+                }
+            }
+            is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
+            is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
+        }
     }
 
     private fun writeRouteChange(next: VpnSetup, reload: Boolean): VpnRouteResult {

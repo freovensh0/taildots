@@ -259,6 +259,14 @@ class FakeTailscaleRouteGateway(
         return loopbackResult
     }
 
+    var dnsConfigResult: String = "{\"available\":false}"
+    var dnsConfigCalls = 0
+
+    override suspend fun dnsConfig(): String {
+        dnsConfigCalls += 1
+        return dnsConfigResult
+    }
+
     override suspend fun setExitNode(nodeId: String) {
         setExitCalls += nodeId
         setExitHandler?.invoke(nodeId)?.let { throw it }

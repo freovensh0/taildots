@@ -100,8 +100,18 @@ class Compiler(
             VpnApps.unchecked(setup, profile, input.lockdown, input.selfPackage)
         }
         appPlan.problems.values.firstOrNull()?.let { throw VpnCompileException(it) }
-        val localRules = DnsRules.effective(setup, tailscale = input.tailscale?.status?.isRunning == true, input.tailscale?.status)
+        val localRules = DnsRules.effective(
+            setup,
+            tailscale = input.tailscale?.status?.isRunning == true,
+            tailnetStatus = input.tailscale?.status,
+        )
         val blockedSites = profile.sites.filterValues { it == BLOCK }
+        val filteredSites = profile.sites
+            .filterValues { it != BLOCK }
+            .filterKeys { site ->
+                val bare = site.removePrefix("*.")
+                localRules.none { DnsRules.under(bare, it.names) } && blockedSites.none { (blocked, _) -> DnsRules.under(bare, blocked.removePrefix("*.")) }
+            }
         val blockedPackages = appPlan.blocked.sorted()
         val blockLan = profile.blockLan
         val filter = setup.filter.server()
@@ -126,9 +136,7 @@ class Compiler(
         profile.sites.values.forEach { id ->
             if (id != DIRECT && id != BLOCK) activeIds += id
         }
-        localRules.forEach { rule ->
-            if (rule.viaRouteId.isNotBlank() && rule.viaRouteId != "tailnet" && setup.route(rule.viaRouteId) != null) activeIds += rule.viaRouteId
-        }
+        DnsRules.activeRouteIds(setup).forEach { activeIds += it }
         val withEntries = linkedSetOf<String>()
         for (id in activeIds) {
             val route = setup.route(id)
@@ -246,32 +254,6 @@ class Compiler(
                     add(obj("package_name" to names, "ip_cidr" to strings(LOCAL_NETWORKS), "action" to "reject"))
                 }
             }
-            if (companionPackages.isNotEmpty()) {
-                add(obj("package_name" to strings(companionPackages), "outbound" to DIRECT))
-            }
-            if (throughDirect.isNotEmpty()) {
-                add(obj("package_name" to strings(throughDirect.sorted()), "outbound" to DIRECT))
-            }
-            for (rule in localRules.sortedByDescending { it.names.length }) {
-                if (rule.server.isBlank() || rule.viaRouteId.isBlank()) {
-                    add(obj("domain" to rule.names, "action" to "reject", "no_drop" to true))
-                    add(obj("domain_suffix" to ".${rule.names}", "action" to "reject", "no_drop" to true))
-                } else if (rule.viaRouteId != "tailnet") {
-                    val tag = compiled[rule.viaRouteId]?.tag
-                    if (tag == null) {
-                        add(obj("domain" to rule.names, "action" to "reject", "no_drop" to true))
-                        add(obj("domain_suffix" to ".${rule.names}", "action" to "reject", "no_drop" to true))
-                    } else {
-                        add(obj("domain" to rule.names, "outbound" to tag))
-                        add(obj("domain_suffix" to ".${rule.names}", "outbound" to tag))
-                    }
-                }
-            }
-            val siteRuns = Sites.runs(profile.sites.filterValues { it != BLOCK }.filterKeys { site -> localRules.none { DnsRules.under(site.removePrefix("*."), it.names) } })
-            for ((target, names) in siteRuns) {
-                val tag = if (target == DIRECT) DIRECT else compiled[target]?.tag ?: continue
-                add(obj("domain_suffix" to strings(names.map { if (it.startsWith("*.")) "." + it.substring(2) else it }), "outbound" to tag))
-            }
             for (site in blockedSites.keys) {
                 if (site.startsWith("*.")) {
                     add(obj("domain_suffix" to ".${site.substring(2)}", "action" to "reject", "no_drop" to true))
@@ -279,6 +261,44 @@ class Compiler(
                     add(obj("domain" to site, "action" to "reject", "no_drop" to true))
                     add(obj("domain_suffix" to site, "action" to "reject", "no_drop" to true))
                 }
+            }
+            if (throughDirect.isNotEmpty()) {
+                add(obj("package_name" to strings(throughDirect.sorted()), "outbound" to DIRECT))
+            }
+            for (rule in localRules.sortedByDescending { it.names.length }) {
+                val server = when {
+                    rule.server.isBlank() || rule.viaRouteId.isBlank() -> null
+                    rule.server == DnsRules.TAILNET_DNS && rule.viaRouteId == DnsRules.VIA_TAILNET ->
+                        if (tailscale == null) null else TS_TAILNET_DNS_TAG
+                    rule.viaRouteId == DnsRules.VIA_TAILNET -> if (tailscale == null) null else "dns-local-${rule.names}"
+                    compiled[rule.viaRouteId] == null -> null
+                    else -> "dns-local-${rule.names}"
+                }
+                val tag = when {
+                    rule.server.isBlank() || rule.viaRouteId.isBlank() -> null
+                    rule.viaRouteId == DnsRules.VIA_TAILNET -> if (tailscale != null) TS_TAG else null
+                    else -> compiled[rule.viaRouteId]?.tag
+                }
+                val blockedUnder = blockedSites.keys.any { site ->
+                    val bare = site.removePrefix("*.")
+                    DnsRules.under(bare, rule.names)
+                }
+                if (tag == null || server == null) {
+                    add(obj("domain" to rule.names, "action" to "reject", "no_drop" to true))
+                    add(obj("domain_suffix" to ".${rule.names}", "action" to "reject", "no_drop" to true))
+                    continue
+                }
+                if (!blockedUnder) {
+                    add(obj("domain" to rule.names, "action" to "resolve", "server" to server))
+                    add(obj("domain_suffix" to ".${rule.names}", "action" to "resolve", "server" to server))
+                }
+                add(obj("domain" to rule.names, "outbound" to tag))
+                add(obj("domain_suffix" to ".${rule.names}", "outbound" to tag))
+            }
+            val siteRuns = Sites.runs(filteredSites)
+            for ((target, names) in siteRuns) {
+                val tag = if (target == DIRECT) DIRECT else compiled[target]?.tag ?: continue
+                add(obj("domain_suffix" to strings(names.map { if (it.startsWith("*.")) "." + it.substring(2) else it }), "outbound" to tag))
             }
             for ((id, packages) in assignments) {
                 val packageNames = JsonArray(packages.sorted().map(::JsonPrimitive))
@@ -328,9 +348,12 @@ class Compiler(
             dnsServers += filterDnsServer("dns-filter", filter, "direct")
         }
         for (rule in localRules) {
-            if (rule.server.isBlank() || rule.viaRouteId.isBlank() || rule.viaRouteId == "tailnet") continue
-            val route = setup.route(rule.viaRouteId) ?: continue
-            val detour = "r-${rule.viaRouteId}"
+            if (rule.server.isBlank() || rule.viaRouteId.isBlank()) continue
+            if (rule.viaRouteId == DnsRules.VIA_TAILNET && rule.server == DnsRules.TAILNET_DNS) continue
+            val detour = if (rule.viaRouteId == DnsRules.VIA_TAILNET) {
+                if (tailscale == null) null else TS_TAG
+            } else compiled[rule.viaRouteId]?.tag
+            if (detour == null) continue
             dnsServers += obj(
                 "type" to "udp",
                 "tag" to "dns-local-${rule.names}",
@@ -354,9 +377,6 @@ class Compiler(
             }
         }
         val dnsRules = buildJsonArray {
-            if (throughDirect.isNotEmpty()) {
-                add(obj("package_name" to strings(throughDirect.sorted()), "server" to (if (filter != null) "dns-filter" else "local")))
-            }
             if (blockedPackages.isNotEmpty()) {
                 add(obj("package_name" to strings(blockedPackages), "action" to "reject"))
             }
@@ -367,6 +387,26 @@ class Compiler(
                     add(obj("domain" to site, "action" to "reject"))
                     add(obj("domain_suffix" to site, "action" to "reject"))
                 }
+            }
+            for (rule in localRules.sortedByDescending { it.names.length }) {
+                val server = when {
+                    rule.server.isBlank() || rule.viaRouteId.isBlank() -> null
+                    rule.server == DnsRules.TAILNET_DNS && rule.viaRouteId == DnsRules.VIA_TAILNET ->
+                        if (tailscale == null) null else TS_TAILNET_DNS_TAG
+                    rule.viaRouteId == DnsRules.VIA_TAILNET -> if (tailscale == null) null else "dns-local-${rule.names}"
+                    compiled[rule.viaRouteId] == null -> null
+                    else -> "dns-local-${rule.names}"
+                }
+                if (server == null) {
+                    add(obj("domain" to rule.names, "action" to "reject"))
+                    add(obj("domain_suffix" to ".${rule.names}", "action" to "reject"))
+                } else {
+                    add(obj("domain" to rule.names, "server" to server))
+                    add(obj("domain_suffix" to ".${rule.names}", "server" to server))
+                }
+            }
+            if (throughDirect.isNotEmpty()) {
+                add(obj("package_name" to strings(throughDirect.sorted()), "server" to (if (filter != null) "dns-filter" else "local")))
             }
             compiled.values.forEach { route -> route.dnsRules.forEach { add(it) } }
             if (companionPackages.isNotEmpty()) {
@@ -395,19 +435,7 @@ class Compiler(
                     }
                 }
             }
-            for (rule in localRules.sortedByDescending { it.names.length }) {
-                if (rule.server.isBlank() || rule.viaRouteId.isBlank()) {
-                    add(obj("domain" to rule.names, "action" to "reject"))
-                    add(obj("domain_suffix" to ".${rule.names}", "action" to "reject"))
-                } else if (rule.viaRouteId == "tailnet") {
-                    add(obj("domain" to rule.names, "server" to TS_TAILNET_DNS_TAG))
-                    add(obj("domain_suffix" to ".${rule.names}", "server" to TS_TAILNET_DNS_TAG))
-                } else {
-                    add(obj("domain" to rule.names, "server" to "dns-local-${rule.names}"))
-                    add(obj("domain_suffix" to ".${rule.names}", "server" to "dns-local-${rule.names}"))
-                }
-            }
-            for ((target, names) in Sites.runs(profile.sites.filterValues { it != BLOCK })) {
+            for ((target, names) in Sites.runs(filteredSites)) {
                 val server = if (target == DIRECT) {
                     if (filter != null && directSitesFiltered) "dns-filter" else "local"
                 } else if (filterRoutes) "dns-r-$target" else dnsTagFor(target)
@@ -866,7 +894,10 @@ class Compiler(
         val setup = input.setup
         val profile = input.profile ?: setup.activeProfile
             ?: throw MissingDefault("No VPN profile is selected. Save or select a profile in VPN.")
-        val activeIds = input.appPlan?.activeRouteIds ?: setup.activeRouteIds(profile)
+        val activeIds = linkedSetOf<String>().apply {
+            addAll(input.appPlan?.activeRouteIds ?: setup.activeRouteIds(profile))
+            addAll(DnsRules.activeRouteIds(setup))
+        }
         val routes = activeIds.mapNotNull { setup.route(it) }
         val tsRoutes = routes.filter { it.kind == ROUTE_KIND_TAILNET || it.kind == ROUTE_KIND_TAILSCALE_EXIT }
         val context = input.tailscale ?: throw VpnCompileException(

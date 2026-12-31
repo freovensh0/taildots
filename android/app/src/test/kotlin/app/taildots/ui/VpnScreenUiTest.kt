@@ -764,6 +764,222 @@ class VpnScreenUiTest {
         assertEquals(1, dismissed)
         assertEquals(0, backed)
     }
+
+
+    @Test
+    fun localNamesScreenShowsRulesTailnetStatesAndDispatchesActions() {
+        var back = 0
+        var add = 0
+        var edit = ""
+        var toggled: Boolean? = null
+        val state = baseState().copy(
+            localNamesVisible = true,
+            localNamesUi = app.taildots.presentation.vpn.LocalNamesUi(
+                rules = listOf(
+                    app.taildots.presentation.vpn.LocalNameRuleRow(
+                        "lan", "192.168.1.1", "wg", "Home", "Applied when taildots is on", false, publicWarning = null,
+                    ),
+                    app.taildots.presentation.vpn.LocalNameRuleRow(
+                        "corp.example", "10.0.0.5", "ts", "Tailnet", "Unavailable: route removed", true, publicWarning = "Every name ending in .example would be answered by this server.",
+                    ),
+                ),
+                routes = listOf("wg" to "Home", "ts" to "Tailnet"),
+                tailnetSummary = "1 rule from your tailnet, all used",
+                hubLine = "2 local names",
+                tailnetDnsEnabled = true,
+                tailnetRows = listOf(
+                    app.taildots.presentation.vpn.TailnetDnsRow("corp.example", "100.64.0.5", "Answered by Tailscale · through Tailscale", false),
+                ),
+                tailnetAvailable = true,
+            ),
+        )
+        setScreen {
+            VpnScreen(
+                state = state,
+                onBack = {},
+                onConnect = {},
+                onDisconnect = {},
+                onOpenPausePicker = {},
+                onDismissPausePicker = {},
+                onPause = {},
+                onResume = {},
+                onTryAgain = {},
+                onRetrySave = {},
+                onOpenReset = {},
+                onDismissReset = {},
+                onConfirmReset = {},
+                onOpenRename = {},
+                onDismissRename = {},
+                onRenameNameChange = {},
+                onConfirmRename = {},
+                onSelectProfile = {},
+                onDeleteProfile = {},
+                onOpenAddRoute = {},
+                onDismissRouteChooser = {},
+                onChooseTailnet = {},
+                onChooseExit = {},
+                onDismissTailnet = {},
+                onTailnetNameChange = {},
+                onConfirmTailnet = {},
+                onDismissExitPicker = {},
+                onRefreshExitNodes = {},
+                onSelectExitNode = {},
+                onDismissExitRoute = {},
+                onExitRouteNameChange = {},
+                onConfirmExitRoute = {},
+                onDismissRouteDialogs = {},
+                onOpenDefaultPicker = {},
+                onDismissDefaultPicker = {},
+                onChooseDefaultRoute = {},
+                onOpenRouteEditor = {},
+                onRemoveRoute = {},
+                flow = app.taildots.ui.vpn.VpnFlowActions(
+                    onLocalNamesBack = { back++ },
+                    onOpenAddLocalName = { add++ },
+                    onOpenEditLocalName = { edit = it },
+                    onSetTailnetDns = { toggled = it },
+                ),
+            )
+        }
+        compose.onNodeWithTag("vpn_local_names_screen").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_local_name_row_lan").performClick()
+        compose.onNodeWithTag("vpn_local_names_add").performClick()
+        compose.onNodeWithTag("vpn_tailnet_dns_toggle").performClick()
+        compose.onNodeWithTag("vpn_tailnet_dns_row_corp.example").assertExists()
+        assertEquals("lan", edit)
+        assertEquals(1, add)
+        assertEquals(false, toggled)
+        compose.onNodeWithTag("vpn_local_names_back").performClick()
+        assertEquals(1, back)
+    }
+
+    @Test
+    fun localNamesNoTunnelLimitAndDialogValidationStates() {
+        setScreen {
+            VpnScreen(
+                state = baseState().copy(localNamesVisible = true, localNamesUi = app.taildots.presentation.vpn.LocalNamesUi()),
+                onBack = {},
+                onConnect = {},
+                onDisconnect = {},
+                onOpenPausePicker = {},
+                onDismissPausePicker = {},
+                onPause = {},
+                onResume = {},
+                onTryAgain = {},
+                onRetrySave = {},
+                onOpenReset = {},
+                onDismissReset = {},
+                onConfirmReset = {},
+                onOpenRename = {},
+                onDismissRename = {},
+                onRenameNameChange = {},
+                onConfirmRename = {},
+                onSelectProfile = {},
+                onDeleteProfile = {},
+                onOpenAddRoute = {},
+                onDismissRouteChooser = {},
+                onChooseTailnet = {},
+                onChooseExit = {},
+                onDismissTailnet = {},
+                onTailnetNameChange = {},
+                onConfirmTailnet = {},
+                onDismissExitPicker = {},
+                onRefreshExitNodes = {},
+                onSelectExitNode = {},
+                onDismissExitRoute = {},
+                onExitRouteNameChange = {},
+                onConfirmExitRoute = {},
+                onDismissRouteDialogs = {},
+                onOpenDefaultPicker = {},
+                onDismissDefaultPicker = {},
+                onChooseDefaultRoute = {},
+                onOpenRouteEditor = {},
+                onRemoveRoute = {},
+                flow = app.taildots.ui.vpn.VpnFlowActions(onOpenRoutesFromLocalNames = {}),
+            )
+        }
+        compose.onNodeWithTag("vpn_local_names_no_tunnel").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_local_names_open_routes").assertIsDisplayed()
+    }
+
+    @Test
+    fun localNameDialogShowsWarningErrorsDeleteNoteAndDispatches() {
+        var saved = 0
+        var removed = 0
+        var via = ""
+        val state = baseState().copy(
+            localNamesVisible = true,
+            localNameDialogVisible = true,
+            localNamesUi = app.taildots.presentation.vpn.LocalNamesUi(
+                original = "example.com",
+                input = "com",
+                server = "192.168.1.1",
+                via = "wg",
+                error = "A rule for every name there is can't be made",
+                warning = "Every name ending in .com would be answered by this server.",
+                routes = listOf("wg" to "Home", "ts" to "Tailnet"),
+            ),
+            localNameSheet = app.taildots.presentation.vpn.LocalNameSheetUi(
+                serverError = "The server isn't reached through that WireGuard route.",
+                deleteNote = "Your rule for lan will answer these names.",
+            ),
+        )
+        setScreen {
+            VpnScreen(
+                state = state,
+                onBack = {},
+                onConnect = {},
+                onDisconnect = {},
+                onOpenPausePicker = {},
+                onDismissPausePicker = {},
+                onPause = {},
+                onResume = {},
+                onTryAgain = {},
+                onRetrySave = {},
+                onOpenReset = {},
+                onDismissReset = {},
+                onConfirmReset = {},
+                onOpenRename = {},
+                onDismissRename = {},
+                onRenameNameChange = {},
+                onConfirmRename = {},
+                onSelectProfile = {},
+                onDeleteProfile = {},
+                onOpenAddRoute = {},
+                onDismissRouteChooser = {},
+                onChooseTailnet = {},
+                onChooseExit = {},
+                onDismissTailnet = {},
+                onTailnetNameChange = {},
+                onConfirmTailnet = {},
+                onDismissExitPicker = {},
+                onRefreshExitNodes = {},
+                onSelectExitNode = {},
+                onDismissExitRoute = {},
+                onExitRouteNameChange = {},
+                onConfirmExitRoute = {},
+                onDismissRouteDialogs = {},
+                onOpenDefaultPicker = {},
+                onDismissDefaultPicker = {},
+                onChooseDefaultRoute = {},
+                onOpenRouteEditor = {},
+                onRemoveRoute = {},
+                flow = app.taildots.ui.vpn.VpnFlowActions(
+                    onSaveLocalName = { saved++ },
+                    onRemoveLocalName = { removed++ },
+                    onSelectLocalNameVia = { via = it },
+                ),
+            )
+        }
+        compose.onNodeWithTag("vpn_local_name_dialog").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_local_name_warning").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_local_name_delete_note").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("vpn_local_name_via_ts").performClick()
+        compose.onNodeWithTag("vpn_local_name_delete").performScrollTo().performClick()
+        assertEquals("ts", via)
+        assertEquals(1, removed)
+        compose.onNodeWithTag("vpn_local_name_save").assertIsNotEnabled()
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

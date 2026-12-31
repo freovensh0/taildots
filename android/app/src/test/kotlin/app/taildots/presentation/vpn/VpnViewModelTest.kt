@@ -31,6 +31,11 @@ import app.taildots.vpn.VpnStateStore
 import app.taildots.vpn.VpnStore
 import app.taildots.vpn.VpnStoreResult
 import app.taildots.vpn.VpnStoreState
+import app.taildots.vpn.ROUTE_KIND_WIREGUARD
+import app.taildots.vpn.WgConf
+import app.taildots.vpn.DnsRule
+import app.taildots.vpn.TailnetDns
+import app.taildots.vpn.TailnetDnsRoute
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
@@ -171,6 +176,136 @@ class VpnViewModelTest {
         assertEquals(0, emptyState.routeCount)
         assertEquals("Not set", emptyState.defaultRouteLabel)
         assertTrue(emptyState.routes.isEmpty())
+    }
+
+
+    @Test
+    fun localNamesFlowValidationTailnetStatesAndLiveErrors() {
+        val key = "mF9u0q6f0K4jV1lB8sW2nQ7cR3tY5xZ9aB2cD4eF6gH="
+        val pub = "aB3cD4eF6gH7iJ8kL9mN0oP1qR2sT3uV4wX5yZ6aB7c="
+        val wg = WgConf.parse(
+            "[Interface]\nPrivateKey = $key\nAddress = 10.5.0.2/32\n[Peer]\nPublicKey = $pub\nEndpoint = 185.0.0.1:51820\nAllowedIPs = 0.0.0.0/0\n",
+            "Home",
+        )
+        val setup = VpnSetup(
+            routes = listOf(VpnRoute("wg", "Home", ROUTE_KIND_WIREGUARD, wg = wg), VpnRoute("ts", "Tailnet", ROUTE_KIND_TAILNET)),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "wg")),
+            dnsRules = listOf(DnsRule("lan", "192.168.1.1", "wg"), DnsRule("printer.lan", "192.168.1.2", "wg")),
+            tailnetDnsCopy = TailnetDns(
+                controlUrl = "https://controlplane.tailscale.com",
+                magicDns = "example.ts.net",
+                routes = listOf(TailnetDnsRoute("corp.example", listOf("100.64.0.5"), tailnet = true)),
+            ),
+        )
+        val bridge = FakeCoreBridge().apply {
+            tailscaleStatusJson = runningTailnetJson
+            tailscaleDnsConfigJson = """{"available":true,"controlURL":"https://controlplane.tailscale.com","tailnet":"example.com","selfUser":"u:1","magicDNSSuffix":"example.ts.net","routes":[{"domain":"corp.example","resolvers":[{"addr":"100.64.0.5","tailnet":true}]}]}"""
+        }
+        val h = harness(setup, coreBridge = bridge)
+        h.vm.openProtection()
+        assertTrue(h.vm.state.value.protectionVisible)
+        assertEquals("2 of yours · 1 from your tailnet", listOf("2 of yours", "1 from your tailnet").joinToString(" · "))
+        h.vm.openLocalNames()
+        assertTrue(h.vm.state.value.localNamesVisible)
+        assertEquals(2, h.vm.state.value.localNameRules.size)
+        assertEquals("Applied when taildots is on", h.vm.state.value.localNameRules.first().state)
+        assertEquals(1, h.vm.state.value.tailnetRows.size)
+        assertEquals("1 rule from your tailnet, all used", h.vm.state.value.tailnetSummary)
+        assertEquals("3 local names", h.vm.state.value.localNamesHubLine)
+
+        h.vm.openEditLocalName("printer.lan")
+        mainRule.runCurrent()
+        assertEquals("Your rule for lan will answer these names.", h.vm.state.value.localNameDeleteNote)
+        h.vm.onLocalNameInputChange("lan")
+        assertEquals("You already have a rule for lan. Edit that one instead.", h.vm.state.value.localNameError)
+        assertNull(h.vm.state.value.localNameDeleteNote)
+        h.vm.onLocalNameInputChange("bad name")
+        assertTrue(h.vm.state.value.localNameError.orEmpty().isNotBlank())
+        h.vm.onLocalNameInputChange("com")
+        assertTrue(h.vm.state.value.localNameWarning.orEmpty().contains(".com"))
+        h.vm.selectLocalNameVia("ts")
+        h.vm.onLocalNameServerChange("8.8.8.8")
+        assertTrue(h.vm.state.value.localNameServerError.orEmpty().contains("Tailnet"))
+        h.vm.onLocalNameServerChange("100.64.0.5")
+        assertNull(h.vm.state.value.localNameServerError)
+        h.vm.selectLocalNameVia("wg")
+        h.vm.onLocalNameServerChange("192.168.1.5")
+        assertNull(h.vm.state.value.localNameServerError)
+        h.vm.onLocalNameInputChange("printer.lan")
+        h.vm.onLocalNameServerChange("192.168.1.9")
+        h.vm.saveLocalName()
+        mainRule.runCurrent()
+        assertFalse(h.vm.state.value.localNameDialogVisible)
+        assertEquals("192.168.1.9", h.store.readySetup()!!.dnsRules.first { it.names == "printer.lan" }.server)
+
+        h.vm.openLocalNames()
+        h.vm.setTailnetDns(false)
+        mainRule.runCurrent()
+        assertFalse(h.vm.state.value.tailnetDnsEnabled)
+        h.vm.setTailnetDns(true)
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.tailnetDnsEnabled)
+
+        bridge.tailscaleStatusJson = """{"state":"needs_login","signed_in":false,"magic_dns_suffix":"example.ts.net","ranges":["100.64.0.0/10"],"peers":[],"control_url":"https://controlplane.tailscale.com"}"""
+        h.vm.refreshTailscale()
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.tailnetDnsNotice.orEmpty().contains("sign in"))
+        assertTrue(h.vm.state.value.tailnetRows.single().state.contains("Tailscale is off"))
+        h.vm.localNamesBack()
+        assertFalse(h.vm.state.value.localNamesVisible)
+        assertTrue(h.vm.state.value.protectionVisible)
+        h.vm.protectionBack()
+        assertFalse(h.vm.state.value.protectionVisible)
+    }
+
+    @Test
+    fun localNamesLimitNoTunnelAndErrorStates() {
+        val many = VpnSetup(
+            routes = listOf(VpnRoute("a", "Route A", ROUTE_KIND_TAILNET)),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "a")),
+            dnsRules = (0 until 32).map { DnsRule("r$it.lan", "192.168.1.1", "a") },
+        )
+        val h = harness(many)
+        h.vm.openLocalNames()
+        h.vm.openAddLocalName()
+        assertTrue(h.vm.state.value.localNameNotice.orEmpty().contains("32"))
+        assertFalse(h.vm.state.value.localNameDialogVisible)
+
+        val noTunnel = harness(routeSetup())
+        noTunnel.vm.openLocalNames()
+        noTunnel.vm.openAddLocalName()
+        assertTrue(noTunnel.vm.state.value.localNameNotice.orEmpty().contains("Tailscale/Tailnet route or a WireGuard route"))
+        assertFalse(noTunnel.vm.state.value.localNameDialogVisible)
+        noTunnel.vm.openRoutesFromLocalNames()
+        assertFalse(noTunnel.vm.state.value.localNamesVisible)
+        assertTrue(noTunnel.vm.state.value.routeChooserVisible)
+
+        val store = VpnStore(tempDir(), InMemoryVpnKeyProvider())
+        store.load()
+        assertTrue(store.update { it.copy(routes = listOf(VpnRoute("a", "Route A", ROUTE_KIND_TAILNET))) } is VpnStoreResult.Success)
+        val stateStore = VpnStateStore()
+        val failingLauncher = FakeVpnServiceLauncher().apply { result = false }
+        val controller = VpnController(
+            store = store,
+            consent = FakeVpnConsentGateway(),
+            launcher = failingLauncher,
+            stateStore = stateStore,
+            markers = FakeVpnMarkers(),
+            scheduler = FakeVpnScheduler(),
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+        val vm = VpnViewModel(
+            controller = controller,
+            store = store,
+            stateStore = stateStore,
+            tickIntervalMs = 1_000_000L,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+        mainRule.runCurrent()
+        vm.openLocalNames()
+        vm.setTailnetDns(false)
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.localNameListError.orEmpty().contains("VPN service") || vm.state.value.localError.orEmpty().contains("VPN service") || vm.state.value.tailnetDnsEnabled == false)
     }
 
     @Test

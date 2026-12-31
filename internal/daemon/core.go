@@ -500,6 +500,14 @@ func (c *Core) TailscaleStatus(ctx context.Context) (tailnet.TailnetStatus, erro
 	return node.TailnetStatus(ctx)
 }
 
+func (c *Core) TailscaleDNSConfig(ctx context.Context) (tailnet.TailnetDNSConfig, error) {
+	node, err := c.tailscaleRoutes()
+	if err != nil {
+		return tailnet.TailnetDNSConfig{Available: false}, err
+	}
+	return node.TailnetDNSConfig(ctx)
+}
+
 func (c *Core) TailscaleLoopback(ctx context.Context) (tailnet.LoopbackEndpoint, error) {
 	node, err := c.tailscaleRoutes()
 	if err != nil {

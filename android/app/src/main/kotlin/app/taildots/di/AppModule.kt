@@ -50,6 +50,8 @@ import app.taildots.vpn.AndroidVpnCompanionGateway
 import app.taildots.vpn.AndroidVpnConsentGateway
 import app.taildots.vpn.AndroidVpnServiceLauncher
 import app.taildots.vpn.Compiler
+import app.taildots.vpn.CoreTailscaleRouteGateway
+import app.taildots.vpn.TailscaleRouteGateway
 import app.taildots.vpn.SharedPrefsVpnPauseMarkers
 import app.taildots.vpn.VpnAppSource
 import app.taildots.vpn.VpnCompanionAppSource
@@ -114,6 +116,7 @@ val appModule: Module = module {
     single { TaildotsNotifier(androidContext()) }
 
     single { Compiler() }
+    single<TailscaleRouteGateway> { CoreTailscaleRouteGateway(get()) }
     single { VpnStateStore() }
     single<VpnClock> { AndroidVpnClock(androidContext()) }
     single {
@@ -140,6 +143,7 @@ val appModule: Module = module {
             ioDispatcher = get(),
             companion = get(),
             selfPackage = androidContext().packageName,
+            tailscale = get(),
         )
     }
 

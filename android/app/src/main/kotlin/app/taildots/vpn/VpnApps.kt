@@ -217,6 +217,7 @@ object VpnApps {
         if (defaultRouteId != null && defaultRouteId != DIRECT) activeIds += defaultRouteId
         setup.globalTailnetRouteId(profile)?.let { activeIds += it }
         assignments.values.forEach { id -> if (id != DIRECT) activeIds += id }
+        DnsRules.activeRouteIds(setup).forEach { id -> activeIds += id }
 
         return VpnAppPlan(
             installed = if (knownInstalled) installed else stored.keys,
@@ -252,6 +253,7 @@ object VpnApps {
         if (defaultRouteId != null && defaultRouteId != DIRECT) activeIds += defaultRouteId
         setup.globalTailnetRouteId(profile)?.let { activeIds += it }
         valid.values.forEach { id -> if (id != DIRECT && id != BLOCK) activeIds += id }
+        DnsRules.activeRouteIds(setup).forEach { id -> activeIds += id }
         return VpnAppPlan(
             installed = valid.keys,
             uninstalled = emptySet(),

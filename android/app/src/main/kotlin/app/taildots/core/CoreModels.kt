@@ -57,6 +57,7 @@ data class TailnetStatus(
     val ranges: List<String> = emptyList(),
     val peers: List<TailnetPeer> = emptyList(),
     val currentExitNodeId: String? = null,
+    val controlUrl: String? = null,
     val error: String? = null,
 ) {
     val isRunning: Boolean get() = signedIn && state == "running"
@@ -267,6 +268,7 @@ internal data class TailnetStatusDto(
     val ranges: List<String> = emptyList(),
     val peers: List<TailnetPeerDto> = emptyList(),
     @SerialName("current_exit_node_id") val currentExitNodeId: String? = null,
+    @SerialName("control_url") val controlUrl: String? = null,
     val error: String? = null,
 )
 
@@ -464,6 +466,7 @@ object CoreJson {
                 )
             },
             currentExitNodeId = dto.currentExitNodeId?.takeIf { it.isNotBlank() },
+            controlUrl = dto.controlUrl?.takeIf { it.isNotBlank() },
             error = dto.error?.takeIf { it.isNotBlank() },
         )
     }

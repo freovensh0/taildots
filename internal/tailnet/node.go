@@ -52,6 +52,7 @@ type TailnetStatus struct {
 	Ranges            []string `json:"ranges"`
 	Peers             []Peer   `json:"peers"`
 	CurrentExitNodeID string   `json:"current_exit_node_id,omitempty"`
+	ControlURL        string   `json:"control_url,omitempty"`
 	Error             string   `json:"error,omitempty"`
 }
 
@@ -67,6 +68,7 @@ var (
 type RouteCapability interface {
 	Loopback(ctx context.Context) (LoopbackEndpoint, error)
 	TailnetStatus(ctx context.Context) (TailnetStatus, error)
+	TailnetDNSConfig(ctx context.Context) (TailnetDNSConfig, error)
 	SetExitNode(ctx context.Context, nodeID string) error
 	ClearExitNode(ctx context.Context) error
 }

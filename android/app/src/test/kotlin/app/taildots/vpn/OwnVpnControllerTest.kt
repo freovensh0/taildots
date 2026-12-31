@@ -3,6 +3,7 @@ package app.taildots.vpn
 import java.io.File
 import java.nio.file.Files
 import java.util.Base64
+import app.taildots.core.TailnetStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -371,6 +372,90 @@ class OwnVpnControllerTest {
         assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
         assertTrue(h.stateStore.state.value.error.orEmpty().contains("Couldn't apply VPN settings"))
         assertEquals("a", h.store.readySetup()!!.activeProfile?.defaultRouteId)
+    }
+
+
+    @Test
+    fun localNameRulesPersistRefuseRouteRemovalValidateAndRefreshTailnetCopy() = runBlocking {
+        val h = harness()
+        assertEquals(VpnRouteResult.Success, h.controller.addWireGuardRoute("Home", wgConfig()))
+        assertEquals(VpnRouteResult.Success, h.controller.addTailnetRoute("Tailnet"))
+        val wg = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_WIREGUARD }
+        val tailnet = h.store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_TAILNET }
+        assertEquals(VpnRouteResult.Success, h.controller.setDnsRule("LAN.", "192.168.1.1", wg.id))
+        val rule = h.store.readySetup()!!.dnsRules.single()
+        assertEquals("lan", rule.names)
+        assertEquals("192.168.1.1", rule.server)
+        assertInvalid(h.controller.setDnsRule("lan", "192.168.1.2", wg.id), "already have a rule")
+        assertEquals(VpnRouteResult.Success, h.controller.setDnsRule("printer.lan", "192.168.1.2", wg.id))
+        assertEquals(2, h.store.readySetup()!!.dnsRules.size)
+        assertInvalid(h.controller.removeRoute(wg.id), "local-name rules")
+        assertEquals(VpnRouteResult.Success, h.controller.setDnsRule("ts.example", "100.64.0.5", tailnet.id, tailnetStatus = TailnetStatus(state = "running", signedIn = true, ranges = listOf("100.64.0.0/10"))))
+        assertInvalid(h.controller.setDnsRule("bad.example", "192.0.2.5", tailnet.id, tailnetStatus = TailnetStatus(state = "running", signedIn = true, ranges = listOf("100.64.0.0/10"))), "Tailnet")
+        assertEquals(VpnRouteResult.Success, h.controller.setDnsRule("corp.example", "100.64.0.5", tailnet.id, tailnetStatus = TailnetStatus(state = "running", signedIn = true, ranges = listOf("100.64.0.0/10"))))
+        assertEquals("Your rule for lan will answer these names.", h.controller.localNameDeleteNote("printer.lan"))
+        assertEquals(VpnRouteResult.Success, h.controller.setTailnetDns(false))
+        assertFalse(h.store.readySetup()!!.tailnetDnsToggle)
+        assertEquals(VpnRouteResult.Success, h.controller.setTailnetDns(true))
+        val report = """{"available":true,"controlURL":"https://controlplane.tailscale.com","tailnet":"example.com","selfUser":"user:1","magicDNSSuffix":"example.ts.net","routes":[{"domain":"corp.example","resolvers":[{"addr":"100.64.0.5","tailnet":true}]}]}"""
+        val gateway = FakeTailscaleRouteGateway(statusResult = TailnetStatus(state = "running", signedIn = true, magicDnsSuffix = "example.ts.net", ranges = listOf("100.64.0.0/10"), controlUrl = "https://controlplane.tailscale.com"))
+        val h2 = harness()
+        val runtimeController = VpnController(
+            store = h2.store,
+            consent = FakeConsentGateway(),
+            launcher = FakeVpnServiceLauncher(),
+            stateStore = h2.stateStore,
+            markers = FakeVpnMarkers(),
+            scheduler = FakeVpnScheduler(),
+            ioDispatcher = Dispatchers.Unconfined,
+            idGenerator = { "route-${idCounter++}" },
+            tailscale = gateway,
+        )
+        assertEquals(VpnRouteResult.Success, runtimeController.refreshTailnetDns(report, "running", live = true))
+        val copy = h2.store.readySetup()!!.tailnetDnsCopy!!
+        assertEquals("https://controlplane.tailscale.com", copy.controlUrl)
+        assertEquals(listOf("corp.example"), copy.routes.map { it.names })
+        val doubt = runtimeController.refreshTailnetDns(report, "needs_login", live = true, lost = true)
+        assertEquals(VpnRouteResult.Success, doubt)
+        assertFalse(h2.store.readySetup()!!.tailnetDnsCopy!!.confirmed)
+        assertEquals(VpnRouteResult.Success, runtimeController.refreshTailnetDns(null, "running", live = true))
+        assertNull(runtimeController.discardStaleTailnetDns("https://other.example").let { h2.store.readySetup()!!.tailnetDnsCopy })
+
+        val dir = tempDir()
+        val keys = InMemoryVpnKeyProvider()
+        val store = VpnStore(dir, keys)
+        store.load()
+        val sealed = store.update { setup ->
+            setup.copy(dnsRules = listOf(DnsRule("lan", "192.168.1.1", "wg")), tailnetDnsCopy = copy)
+        }
+        assertTrue(sealed is VpnStoreResult.Success)
+        val raw = String(File(dir, "setup.bin").readBytes(), Charsets.ISO_8859_1)
+        assertFalse(raw.contains("192.168.1.1"))
+        assertFalse(raw.contains("corp.example"))
+        val reopened = VpnStore(dir, keys).load() as VpnStoreState.Ready
+        assertEquals("lan", reopened.setup.dnsRules.single().names)
+        assertEquals("corp.example", reopened.setup.tailnetDnsCopy!!.routes.single().names)
+    }
+
+    @Test
+    fun localNameLiveApplyRollbackKeepsPreviousRulesAndReportsSuffix() = runBlocking {
+        val setup = VpnSetup(
+            routes = listOf(
+                VpnRoute("a", "Route A", "test"),
+                VpnRoute("wg", "Home", ROUTE_KIND_WIREGUARD, wg = WgConf.parse(wgConfig(), "Home")),
+            ),
+            profiles = listOf(VpnProfile(INITIAL_PROFILE_ID, "Default", defaultRouteId = "a")),
+            activeProfileId = INITIAL_PROFILE_ID,
+        )
+        val h = harness(setup)
+        assertNull(h.controller.requestConnect())
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        h.engine.startFailure = { config -> if (config.contains("dns-local-lan")) IllegalStateException("engine failed") else null }
+        val failed = h.controller.setDnsRule("lan", "192.168.1.1", "wg")
+        assertInvalid(failed, "lan")
+        assertTrue((failed as VpnRouteResult.Invalid).message.contains("couldn't be applied"))
+        assertTrue(h.store.readySetup()!!.dnsRules.isEmpty())
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
     }
 
     @Test

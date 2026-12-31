@@ -35,6 +35,7 @@ type TSNetNode struct {
 	prefsFunc     func(context.Context) (*ipn.Prefs, error)
 	editPrefsFunc func(context.Context, *ipn.MaskedPrefs) (*ipn.Prefs, error)
 	loopbackFunc  func() (string, string, error)
+	dnsConfigFunc func(context.Context) (TailnetDNSConfig, error)
 }
 
 func newTSNetServer(cfg TSNetConfig) *tsnet.Server {
@@ -330,6 +331,14 @@ func (n *TSNetNode) TailnetStatus(ctx context.Context) (TailnetStatus, error) {
 			prefs = p
 		}
 		out.CurrentExitNodeID = currentExitNodeID(st, prefs)
+		if prefs != nil {
+			out.ControlURL = prefs.ControlURL
+			if out.ControlURL == "" {
+				out.ControlURL = ipn.DefaultControlURL
+			} else if ipn.IsLoginServerSynonym(out.ControlURL) {
+				out.ControlURL = ipn.DefaultControlURL
+			}
+		}
 	}
 	return out, nil
 }
@@ -552,15 +561,18 @@ type MockNode struct {
 	ListenCalls int
 	DialFunc    func(ctx context.Context, addr string) (net.Conn, error)
 
-	LoopbackVal      LoopbackEndpoint
-	LoopbackErr      error
-	LoopbackCalls    int
-	TailnetStatusVal TailnetStatus
-	TailnetStatusErr error
-	SetExitErr       error
-	ClearExitErr     error
-	SetExitCalls     []string
-	ClearExitCalls   int
+	LoopbackVal           LoopbackEndpoint
+	LoopbackErr           error
+	LoopbackCalls         int
+	TailnetStatusVal      TailnetStatus
+	TailnetStatusErr      error
+	TailnetDNSConfigVal   TailnetDNSConfig
+	TailnetDNSConfigErr   error
+	TailnetDNSConfigCalls int
+	SetExitErr            error
+	ClearExitErr          error
+	SetExitCalls          []string
+	ClearExitCalls        int
 }
 
 func (m *MockNode) Start(ctx context.Context) error { return nil }
@@ -659,6 +671,17 @@ func (m *MockNode) TailnetStatus(ctx context.Context) (TailnetStatus, error) {
 	out.Peers = append([]Peer(nil), out.Peers...)
 	out.Ranges = append([]string(nil), out.Ranges...)
 	return out, nil
+}
+
+func (m *MockNode) TailnetDNSConfig(ctx context.Context) (TailnetDNSConfig, error) {
+	_ = ctx
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.TailnetDNSConfigCalls++
+	if m.TailnetDNSConfigErr != nil {
+		return TailnetDNSConfig{}, m.TailnetDNSConfigErr
+	}
+	return m.TailnetDNSConfigVal, nil
 }
 
 func (m *MockNode) SetExitNode(ctx context.Context, nodeID string) error {

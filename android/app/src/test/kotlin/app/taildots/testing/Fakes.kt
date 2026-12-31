@@ -700,6 +700,7 @@ class FakeCoreBridge : CoreBridge {
     var clipboardWrite = ""
     var tailscaleStatusJson = """{"state":"needs_login","signed_in":false,"magic_dns_suffix":"","ranges":["100.64.0.0/10"],"peers":[]}"""
     var tailscaleLoopbackJson = """{"address":"127.0.0.1:41000","username":"tsnet","password":"ephemeral-test-proxy"}"""
+    var tailscaleDnsConfigJson = """{"available":false}"""
     var tailscaleStatusError: Throwable? = null
     var tailscaleLoopbackError: Throwable? = null
     var setExitNodeError: Throwable? = null
@@ -744,6 +745,11 @@ class FakeCoreBridge : CoreBridge {
         calls += "tailscaleLoopback"
         tailscaleLoopbackError?.let { throw it }
         return tailscaleLoopbackJson
+    }
+
+    override fun tailscaleDnsConfigJSON(): String {
+        calls += "tailscaleDnsConfig"
+        return tailscaleDnsConfigJson
     }
 
     override fun setTailscaleExitNode(nodeId: String) {

@@ -522,6 +522,10 @@ func TestCoreTailscaleRouteCapabilityUsesExistingNode(t *testing.T) {
 				ExitNodeOption: true,
 			}},
 		}
+		node.TailnetDNSConfigVal = tailnet.TailnetDNSConfig{
+			Available: true, ControlURL: "https://controlplane.tailscale.com", MagicDNSSuffix: "example.ts.net",
+			Routes: []tailnet.DNSRoute{{Domain: "corp.example", Resolvers: []tailnet.DNSResolver{{Addr: "100.64.0.2:53"}}}},
+		}
 		node.LoopbackVal = tailnet.LoopbackEndpoint{
 			Address:  "127.0.0.1:41000",
 			Username: "tsnet",
@@ -542,6 +546,10 @@ func TestCoreTailscaleRouteCapabilityUsesExistingNode(t *testing.T) {
 	}
 	if err := tc.core.ClearTailscaleExitNode(ctx); err != nil {
 		t.Fatal(err)
+	}
+	dnsCfg, err := tc.core.TailscaleDNSConfig(ctx)
+	if err != nil || !dnsCfg.Available || len(dnsCfg.Routes) != 1 || dnsCfg.Routes[0].Domain != "corp.example" {
+		t.Fatalf("tailscale dns config = %+v err=%v", dnsCfg, err)
 	}
 	if len(tc.node.SetExitCalls) != 1 || tc.node.SetExitCalls[0] != "exit-1" || tc.node.ClearExitCalls != 1 {
 		t.Fatalf("exit calls = %v clear=%d", tc.node.SetExitCalls, tc.node.ClearExitCalls)

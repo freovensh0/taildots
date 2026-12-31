@@ -195,6 +195,20 @@ func (b *Bridge) TailscaleStatusJSON() (string, error) {
 	return jsonString(st)
 }
 
+func (b *Bridge) TailscaleDNSConfigJSON() (string, error) {
+	core, err := b.getCore()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cfg, err := core.TailscaleDNSConfig(ctx)
+	if err != nil {
+		return "", err
+	}
+	return jsonString(cfg)
+}
+
 func (b *Bridge) TailscaleLoopbackJSON() (string, error) {
 	core, err := b.getCore()
 	if err != nil {

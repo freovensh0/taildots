@@ -34,6 +34,7 @@ class TaildotsVpnService : VpnService(), KoinComponent, VpnTunHost {
     private val scheduler: VpnResumeScheduler by inject()
     private val clock: VpnClock by inject()
     private val core: CoreController by inject()
+    private val tailscale: TailscaleRouteGateway by inject()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Channel<VpnIntent>(Channel.UNLIMITED)
@@ -67,7 +68,7 @@ class TaildotsVpnService : VpnService(), KoinComponent, VpnTunHost {
             },
             selfPackage = packageName,
             cacheFile = File(filesDir, "cache.db").path,
-            tailscale = CoreTailscaleRouteGateway(core),
+            tailscale = tailscale,
             companion = AndroidVpnCompanionGateway(applicationContext),
             onStopRequested = {
                 mainHandler.post {

@@ -234,29 +234,29 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Name/server tests cover canonicalization (lowercase, IDN punycode, trailing dots,
+- [x] Name/server tests cover canonicalization (lowercase, IDN punycode, trailing dots,
   single and multi-label names), every refusal (root, localhost, ts.net, arpa outside
   home.arpa, bad labels/length), public-ending warnings, duplicate refusal, 32-rule
   limit and every IPv4 server rejection (Tailscale resolver, broadcast, 0/8, 127/8,
   multicast, IPv6, hostnames, invalid octets).
-- [ ] Placeability and compiler tests cover a rule activating its WireGuard or Tailnet
+- [x] Placeability and compiler tests cover a rule activating its WireGuard or Tailnet
   route, server coverage in tailnet ranges, missing/unavailable route fail-closed,
   most-specific user-rule selection with nesting, strict reject when the tunnel cannot
   answer, no fallback to filter/provider/phone DNS, connection binding to the rule's
   tunnel, Block precedence, website-route shadowing and filter bypass for rule names.
-- [ ] Tailnet import tests (Go and Kotlin) cover DNS-config fetch without logging,
+- [x] Tailnet import tests (Go and Kotlin) cover DNS-config fetch without logging,
   control-server identity match/discard, confirmation loss refusing names, skipped
   MagicDNS/reverse rules, explicit reverse refusal, unusable resolver refusal, user
   rule precedence over tailnet rules and the toggle off behavior.
-- [ ] Store and controller tests cover sealed persistence of rules and the tailnet copy,
+- [x] Store and controller tests cover sealed persistence of rules and the tailnet copy,
   live apply and rollback for add/edit/delete/toggle/refresh, route reference refusal,
   serialized commands, failed saves, corrupt store behavior and no secrets in errors or
   logs.
-- [ ] Compose UI tests cover Protection entry summary, Local names sections and states,
+- [x] Compose UI tests cover Protection entry summary, Local names sections and states,
   no-tunnel and limit states, add/edit sheet validation, public-ending warning, tunnel
   picker, delete takeover note, read-only tailnet section and sign-in notice, error
   banner, back navigation and hidden bottom navigation.
-- [ ] Log, notification and saved-state review confirms no local names, DNS servers or
+- [x] Log, notification and saved-state review confirms no local names, DNS servers or
   tailnet split-DNS details leak outside the UI and sealed store.
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
 - [ ] Manual Android 13+ arm64 device test on a real tailnet: add a `lan` rule through a

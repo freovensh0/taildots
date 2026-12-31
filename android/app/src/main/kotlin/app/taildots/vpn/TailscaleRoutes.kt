@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 interface TailscaleRouteGateway {
     suspend fun status(): TailnetStatus
     suspend fun loopback(): TailscaleLoopback
+    suspend fun dnsConfig(): String
     suspend fun setExitNode(nodeId: String)
     suspend fun clearExitNode()
 }
@@ -30,6 +31,10 @@ class CoreTailscaleRouteGateway(
     override suspend fun loopback(): TailscaleLoopback = withContext(Dispatchers.IO) {
         val raw = bridge().tailscaleLoopbackJSON()
         CoreJson.parseTailscaleLoopback(raw)
+    }
+
+    override suspend fun dnsConfig(): String = withContext(Dispatchers.IO) {
+        bridge().tailscaleDnsConfigJSON()
     }
 
     override suspend fun setExitNode(nodeId: String) {
