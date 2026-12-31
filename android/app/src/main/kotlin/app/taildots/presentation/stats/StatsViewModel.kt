@@ -35,6 +35,14 @@ data class StatsUiState(
     val speedError: String? = null,
     val deleteConfirm: Boolean = false,
     val notice: String? = null,
+    val flows: List<StatsRow> = emptyList(),
+    val servers: List<StatsRow> = emptyList(),
+    val spans: List<Pair<Long, Long>> = emptyList(),
+    val showMlabConsent: Boolean = false,
+    val meteredConfirm: Boolean = false,
+    val nearestConfirm: Boolean = false,
+    val pendingSelection: SpeedTestSelection? = null,
+    val liveSamples: List<Double> = emptyList(),
 ) {
     val sizeText: String
         get() = when {
@@ -100,6 +108,35 @@ class StatsViewModel(
         refresh()
     }
 
+    fun acceptMlabConsent() {
+        prefs.mlabConsent = true
+        _state.update { it.copy(showMlabConsent = false) }
+        val selection = _state.value.pendingSelection
+        if (selection != null) startSpeedTest(selection, _state.value.pendingSelection?.let { readySet } ?: emptySet(), true)
+    }
+
+    private var readySet: Set<String> = emptySet()
+
+    fun declineMlabConsent() {
+        _state.update { it.copy(showMlabConsent = false, pendingSelection = null, speedError = null) }
+    }
+
+    fun confirmMetered() {
+        _state.update { it.copy(meteredConfirm = false) }
+    }
+
+    fun dismissMetered() {
+        _state.update { it.copy(meteredConfirm = false, pendingSelection = null, speedError = "Speed test cancelled.") }
+    }
+
+    fun confirmNearest() {
+        _state.update { it.copy(nearestConfirm = false) }
+    }
+
+    fun dismissNearest() {
+        _state.update { it.copy(nearestConfirm = false, pendingSelection = null, speedError = "Speed test cancelled.") }
+    }
+
     private fun setRecording(enabled: Boolean) {
         prefs.recording = enabled
         _state.update { it.copy(recording = enabled, notice = if (enabled) null else "Recording off. Saved data remains.") }
@@ -116,8 +153,20 @@ class StatsViewModel(
 
     fun confirmDelete() {
         store.deleteAll()
-        _state.update { it.copy(deleteConfirm = false, notice = "Saved statistics deleted.", history = emptyList(), routes = emptyList(), total = StatsTotal()) }
-        refresh()
+        prefs.mlabUsed = 0
+        _state.update {
+            it.copy(
+                deleteConfirm = false,
+                notice = "Saved statistics deleted.",
+                history = emptyList(),
+                routes = emptyList(),
+                total = StatsTotal(),
+                flows = emptyList(),
+                servers = emptyList(),
+                spans = emptyList(),
+                sizeBytes = 0L,
+            )
+        }
     }
 
     fun startSpeedTest(selection: SpeedTestSelection, readyRoutes: Set<String>, vpnOn: Boolean) {
@@ -130,8 +179,18 @@ class StatsViewModel(
             _state.update { it.copy(speedError = validation) }
             return
         }
+        readySet = readyRoutes
+        if (!prefs.mlabConsent) {
+            _state.update { it.copy(showMlabConsent = true, pendingSelection = selection, speedError = null) }
+            return
+        }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        if (!prefs.takeMlabTest(today, if (selection.combined) selection.routeIds.size else 1)) {
+        val allowance = SpeedTest.validateAllowance(selection, prefs.mlabUsed, prefs.mlabDay, today)
+        if (allowance != null) {
+            _state.update { it.copy(speedError = allowance) }
+            return
+        }
+        if (!prefs.takeMlabTest(today, SpeedTest.allowanceNeeded(selection))) {
             _state.update { it.copy(speedError = "Today's speed-test allowance is used up. Try again tomorrow.") }
             return
         }
@@ -172,6 +231,9 @@ class StatsViewModel(
                 total = store.totals(current.period),
                 routes = store.perExit(current.period),
                 history = if (current.recording || store.sizeBytes() > 0) store.history() else emptyList(),
+                flows = store.flows(current.period),
+                servers = store.serverRows(current.period),
+                spans = store.spans(current.period),
             )
         }
     }

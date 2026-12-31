@@ -133,6 +133,9 @@ data class VpnFlowActions(
     val onDismissDeleteProfile: () -> Unit = {},
     val onConfirmDeleteProfile: () -> Unit = {},
     val onDismissNotSwitched: () -> Unit = {},
+    val onOpenRouteHealth: (String) -> Unit = {},
+    val onDismissRouteHealth: () -> Unit = {},
+    val onCheckRouteHealth: () -> Unit = {},
 ) {
     companion object {
         fun from(vm: VpnViewModel): VpnFlowActions = VpnFlowActions(
@@ -264,6 +267,9 @@ data class VpnFlowActions(
             onDismissDeleteProfile = vm::dismissDeleteProfile,
             onConfirmDeleteProfile = vm::confirmDeleteProfile,
             onDismissNotSwitched = vm::dismissNotSwitched,
+            onOpenRouteHealth = vm::openRouteHealth,
+            onDismissRouteHealth = vm::dismissRouteHealth,
+            onCheckRouteHealth = vm::checkRouteHealthNow,
         )
     }
 }

@@ -54,6 +54,12 @@ fun StatsScreen(
     onStartSpeed: (SpeedTestSelection, Set<String>, Boolean) -> Unit,
     onCancelSpeed: () -> Unit,
     onClearSpeed: () -> Unit,
+    onAcceptMlabConsent: () -> Unit = {},
+    onDeclineMlabConsent: () -> Unit = {},
+    onConfirmMetered: () -> Unit = {},
+    onDismissMetered: () -> Unit = {},
+    onConfirmNearest: () -> Unit = {},
+    onDismissNearest: () -> Unit = {},
     vpnOn: Boolean = false,
     readyRoutes: Set<String> = emptySet(),
 ) {
@@ -205,14 +211,53 @@ fun StatsScreen(
                                                 Text(text = "Sampling live traffic…", style = TaildotsStyles.body, color = colors.text, modifier = Modifier.testTag("stats_live"))
                                             }
                                         }
-                                        "flows" -> EmptyState(title = "No flows yet", body = "App and website-rule byte counts appear here after traffic is recorded.", testTag = "stats_flows_empty")
-                                        "journal" -> EmptyState(title = "No spans yet", body = "Connected and paused spans appear here after the VPN has run.", testTag = "stats_journal_empty")
+                                        "flows" -> {
+                                            if (state.flows.isEmpty()) {
+                                                EmptyState(title = "No flows yet", body = "App and website-rule byte counts appear here after traffic is recorded.", testTag = "stats_flows_empty")
+                                            } else {
+                                                state.flows.forEach { row ->
+                                                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(text = row.label, style = TaildotsStyles.body, color = colors.text, modifier = Modifier.weight(1f))
+                                                        Text(text = "↑ ${formatBytes(row.upload)}  ↓ ${formatBytes(row.download)}", style = TaildotsStyles.bodySmall, color = colors.muted)
+                                                    }
+                                                    Hairline()
+                                                }
+                                            }
+                                        }
+                                        "journal" -> {
+                                            if (state.spans.isEmpty()) {
+                                                EmptyState(title = "No spans yet", body = "Connected and paused spans appear here after the VPN has run.", testTag = "stats_journal_empty")
+                                            } else {
+                                                val total = state.spans.sumOf { (it.second - it.first).coerceAtLeast(0L) }
+                                                Text(
+                                                    text = "Connected time: " + formatDuration(total),
+                                                    style = TaildotsStyles.body,
+                                                    color = colors.text,
+                                                    modifier = Modifier.testTag("stats_journal_total"),
+                                                )
+                                                Spacer(Modifier.height(6.dp))
+                                                state.spans.forEach { (start, end) ->
+                                                    Text(
+                                                        text = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(start)) + " · " + formatDuration((end - start).coerceAtLeast(0L)),
+                                                        style = TaildotsStyles.bodySmall,
+                                                        color = colors.muted,
+                                                    )
+                                                }
+                                            }
+                                        }
                                         "routes" -> {
                                             if (state.routes.isEmpty()) {
                                                 EmptyState(title = "No route usage yet", body = "Route byte counts and check evidence appear here.", testTag = "stats_routes_empty")
                                             } else {
                                                 state.routes.forEach { row ->
                                                     Text(text = "${row.label} · ↑ ${formatBytes(row.upload)} ↓ ${formatBytes(row.download)}", style = TaildotsStyles.body, color = colors.text, modifier = Modifier.padding(vertical = 4.dp))
+                                                }
+                                                if (state.servers.isNotEmpty()) {
+                                                    Spacer(Modifier.height(8.dp))
+                                                    Text(text = "Servers", style = TaildotsStyles.label, color = colors.muted)
+                                                    state.servers.forEach { row ->
+                                                        Text(text = "${row.label} · ${formatBytes(row.download)}", style = TaildotsStyles.bodySmall, color = colors.text, modifier = Modifier.padding(vertical = 2.dp))
+                                                    }
                                                 }
                                             }
                                         }
@@ -290,6 +335,49 @@ fun StatsScreen(
             }
         }
     }
+    if (state.showMlabConsent) {
+        QuietDialog(
+            title = "Speed test with M-Lab?",
+            onDismiss = onDeclineMlabConsent,
+            modifier = Modifier.testTag("stats_mlab_consent_dialog"),
+            actions = {
+                PillButton(text = "Not now", onClick = onDeclineMlabConsent, testTag = "stats_mlab_decline")
+                PillButton(text = "Accept", onClick = onAcceptMlabConsent, style = PillStyle.Active, testTag = "stats_mlab_accept")
+            },
+        ) {
+            Text(
+                text = "M-Lab measures speed by sending and receiving test data. M-Lab publishes results including the exit's public IP address, time, route country, app name taildots and version, and combined route count. M-Lab allows up to ${SpeedTest.DAILY_ALLOWANCE} tests per day. You can cancel at any time.",
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+            )
+        }
+    }
+    if (state.meteredConfirm) {
+        QuietDialog(
+            title = "Metered connection",
+            onDismiss = onDismissMetered,
+            modifier = Modifier.testTag("stats_metered_dialog"),
+            actions = {
+                PillButton(text = "Cancel", onClick = onDismissMetered, testTag = "stats_metered_cancel")
+                PillButton(text = "Continue", onClick = onConfirmMetered, style = PillStyle.Active, testTag = "stats_metered_confirm")
+            },
+        ) {
+            Text(text = "This connection may be metered. A speed test uses mobile data.", style = TaildotsStyles.bodySmall, color = colors.muted)
+        }
+    }
+    if (state.nearestConfirm) {
+        QuietDialog(
+            title = "No server in this country",
+            onDismiss = onDismissNearest,
+            modifier = Modifier.testTag("stats_nearest_dialog"),
+            actions = {
+                PillButton(text = "Cancel", onClick = onDismissNearest, testTag = "stats_nearest_cancel")
+                PillButton(text = "Use nearest server", onClick = onConfirmNearest, style = PillStyle.Active, testTag = "stats_nearest_confirm")
+            },
+        ) {
+            Text(text = "No M-Lab server was found in the route's country. Use the nearest server elsewhere?", style = TaildotsStyles.bodySmall, color = colors.muted)
+        }
+    }
     if (state.showConsent) {
         QuietDialog(
             title = "Record usage statistics?",
@@ -324,6 +412,12 @@ fun StatsScreen(
             )
         }
     }
+}
+
+private fun formatDuration(ms: Long): String {
+    val minutes = ms / 60_000L
+    val hours = minutes / 60L
+    return if (hours > 0) "${hours}h ${minutes % 60}m" else "${minutes}m"
 }
 
 private fun formatBytes(bytes: Long): String = when {

@@ -294,6 +294,8 @@ data class VpnRouteRow(
     val viaTag: String? = null,
     val viaSpoken: String = "",
     val viaBroken: Boolean = false,
+    val healthText: String? = null,
+    val healthLastMs: Long = 0L,
 ) {
     val isTailscale: Boolean get() = kind == ROUTE_KIND_TAILNET || kind == ROUTE_KIND_TAILSCALE_EXIT
     val badge: String
@@ -623,6 +625,12 @@ data class VpnUiState(
     val viaChoices: List<ViaChoiceRow> = emptyList(),
     val viaProblem: String? = null,
     val viaLabel: String = "Straight to the server",
+    val healthDialogRouteId: String? = null,
+    val healthDialogText: String? = null,
+    val healthDialogLastMs: Long = 0L,
+    val healthDialogBusy: Boolean = false,
+    val healthDialogError: String? = null,
+    val healthDialogCanCheck: Boolean = false,
     val profilesUi: NetworkProfilesUi = NetworkProfilesUi(),
     val routesTabRequested: Int = 0,
 ) {
@@ -694,6 +702,8 @@ class VpnViewModel(
     private val appSource: VpnAppSource? = null,
     private val wifiChecks: () -> Triple<Boolean, Boolean, Boolean> = { Triple(false, false, false) },
     private val wifiStatus: () -> WifiStatus = { WifiStatus() },
+    private val healthCheck: (String) -> app.taildots.vpn.HealthStore? = { null },
+    private val checkNow: (String, (String?) -> Unit) -> Unit = { _, done -> done("Health checks are unavailable.") },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VpnUiState())
@@ -3236,6 +3246,52 @@ class VpnViewModel(
         deleteProfile(id)
     }
 
+    fun openRouteHealth(routeId: String) {
+        val store = healthCheck(routeId)
+        val (word, last) = store?.display(routeId) ?: ("Not checked" to 0L)
+        val state = _state.value
+        val row = state.routes.firstOrNull { it.id == routeId }
+        val active = currentSetup?.activeProfile?.let { p -> currentSetup?.activeRouteIds(p)?.contains(routeId) == true } == true
+        val reason = app.taildots.vpn.HealthProbe.canCheck(state.phase, false, active)
+        _state.update {
+            it.copy(
+                healthDialogRouteId = routeId,
+                healthDialogText = word,
+                healthDialogLastMs = last,
+                healthDialogBusy = false,
+                healthDialogError = reason,
+                healthDialogCanCheck = reason == null,
+            )
+        }
+    }
+
+    fun dismissRouteHealth() {
+        _state.update { it.copy(healthDialogRouteId = null, healthDialogError = null, healthDialogBusy = false) }
+    }
+
+    fun checkRouteHealthNow() {
+        val id = _state.value.healthDialogRouteId ?: return
+        _state.update { it.copy(healthDialogBusy = true, healthDialogError = null) }
+        checkNow(id) { error ->
+            mainThread {
+                val store = healthCheck(id)
+                val (word, last) = store?.display(id) ?: ("Not checked" to 0L)
+                _state.update {
+                    it.copy(
+                        healthDialogBusy = false,
+                        healthDialogError = error,
+                        healthDialogText = word,
+                        healthDialogLastMs = last,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun mainThread(block: () -> Unit) {
+        viewModelScope.launch(ioDispatcher) { withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { block() } }
+    }
+
     fun openResetConfirm() {
         _state.update { it.copy(resetConfirmVisible = true) }
     }
@@ -4975,6 +5031,10 @@ class VpnViewModel(
             viaTag = viaTag,
             viaSpoken = viaSpoken,
             viaBroken = viaProblem != null,
+            healthText = healthCheck("").let { store ->
+                if (store == null) null else store.display(route.id).first.takeIf { store.get(route.id).status != app.taildots.vpn.HealthStatus.Unknown }
+            },
+            healthLastMs = healthCheck("")?.get(route.id)?.lastCheckMs ?: 0L,
         )
     }
 

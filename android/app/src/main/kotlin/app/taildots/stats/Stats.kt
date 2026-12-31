@@ -134,15 +134,26 @@ class StatsStore(context: Context, private val clock: () -> Long = { System.curr
         return out
     }
 
+    @Volatile private var deleteEpoch = 0L
+
+    fun epoch(): Long = deleteEpoch
+
     @Synchronized
     fun deleteAll() {
-        helper.close()
+        deleteEpoch++
+        runCatching { helper.close() }
+        runCatching { SQLiteDatabase.deleteDatabase(dbFile) }
         File(dbFile.path + "-journal").delete()
-        dbFile.delete()
+        File(dbFile.path + "-wal").delete()
+        File(dbFile.path + "-shm").delete()
+        if (dbFile.exists()) dbFile.delete()
     }
 
     @Synchronized
-    fun sizeBytes(): Long = if (dbFile.exists()) dbFile.length() else 0L
+    fun sizeBytes(): Long {
+        val files = listOf(dbFile, File(dbFile.path + "-journal"), File(dbFile.path + "-wal"), File(dbFile.path + "-shm"))
+        return files.filter { it.isFile }.sumOf { it.length() }
+    }
 
     @Synchronized
     fun prune(now: Long = clock()) {
@@ -162,6 +173,98 @@ class StatsStore(context: Context, private val clock: () -> Long = { System.curr
     @Synchronized
     fun close() {
         helper.close()
+    }
+
+    @Synchronized
+    fun recordSpan(start: Long, end: Long, paused: Boolean) {
+        helper.writableDatabase.execSQL(
+            "INSERT INTO span(start, end, paused) VALUES(?,?,?)",
+            arrayOf<Any>(start, end, if (paused) 1 else 0),
+        )
+    }
+
+    @Synchronized
+    fun recordServer(day: Int, exitId: String, name: String, bytes: Long, now: Long = clock()) {
+        helper.writableDatabase.execSQL(
+            "INSERT INTO server(d, exit, name, bytes) VALUES(?,?,?,?)",
+            arrayOf<Any>(day, exitId, name, bytes),
+        )
+        prune(now)
+    }
+
+    @Synchronized
+    fun putExitLabel(id: String, code: String, name: String, via: String) {
+        helper.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO exit(id, code, name, via) VALUES(?,?,?,?)",
+            arrayOf<Any>(id, code, name, via),
+        )
+    }
+
+    @Synchronized
+    fun putAppName(pkg: String, name: String, shared: Boolean) {
+        helper.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO appname(pkg, name, shared) VALUES(?,?,?)",
+            arrayOf<Any>(pkg, name, if (shared) 1 else 0),
+        )
+    }
+
+    @Synchronized
+    fun deleteUnusedLabels() {
+        helper.writableDatabase.apply {
+            execSQL("DELETE FROM appname WHERE pkg NOT IN (SELECT DISTINCT app FROM daily)")
+            execSQL("DELETE FROM exit WHERE id NOT IN (SELECT DISTINCT exit FROM hourly UNION SELECT DISTINCT exit FROM daily UNION SELECT DISTINCT exit FROM server UNION SELECT DISTINCT exit FROM test)")
+        }
+        prune(clock())
+    }
+
+    @Synchronized
+    fun spans(period: StatsPeriod, now: Long = clock()): List<Pair<Long, Long>> {
+        val start = periodStart(period, now)
+        val out = mutableListOf<Pair<Long, Long>>()
+        helper.readableDatabase.rawQuery(
+            "SELECT start, end FROM span WHERE start >= ? ORDER BY start ASC",
+            arrayOf(start.toString()),
+        ).use { c ->
+            while (c.moveToNext()) out += c.getLong(0) to c.getLong(1)
+        }
+        return out
+    }
+
+    @Synchronized
+    fun flows(period: StatsPeriod, now: Long = clock(), limit: Int = 50): List<StatsRow> {
+        val start = dayIndex(periodStart(period, now))
+        val out = mutableListOf<StatsRow>()
+        helper.readableDatabase.rawQuery(
+            "SELECT COALESCE(n.name, x.app), x.app, SUM(x.up), SUM(x.down) FROM daily x LEFT JOIN appname n ON n.pkg = x.app " +
+                "WHERE x.d >= ? GROUP BY x.app ORDER BY SUM(x.up)+SUM(x.down) DESC LIMIT ?",
+            arrayOf(start.toString(), limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val rawApp = c.getString(1).orEmpty()
+                val label = if (rawApp.startsWith("uid:")) "Other system traffic" else (c.getString(0) ?: rawApp)
+                out += StatsRow(label, c.getLong(2), c.getLong(3))
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun serverRows(period: StatsPeriod, now: Long = clock()): List<StatsRow> {
+        val start = dayIndex(periodStart(period, now))
+        val out = mutableListOf<StatsRow>()
+        helper.readableDatabase.rawQuery(
+            "SELECT name, SUM(bytes), SUM(bytes) FROM server WHERE d >= ? GROUP BY name ORDER BY SUM(bytes) DESC",
+            arrayOf(start.toString()),
+        ).use { c ->
+            while (c.moveToNext()) out += StatsRow(c.getString(0), c.getLong(1), c.getLong(2))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun testRuns(limit: Int = 100): List<List<SpeedTestResult>> {
+        val flat = history(limit)
+        return flat.groupBy { it.group.ifBlank { it.at.toString() } }.values.toList()
     }
 
     companion object {

@@ -53,7 +53,13 @@ data class WidgetGlance(
 }
 
 object WidgetGlanceModel {
-    fun compute(state: VpnState, setup: VpnSetup?, unreadable: Boolean, now: Long): WidgetGlance {
+    fun compute(
+        state: VpnState,
+        setup: VpnSetup?,
+        unreadable: Boolean,
+        now: Long,
+        health: Map<String, HealthStatus> = emptyMap(),
+    ): WidgetGlance {
         if (unreadable) {
             return WidgetGlance(
                 phase = state.phase, held = true, statusWord = "Apps offline",
@@ -130,6 +136,11 @@ object WidgetGlanceModel {
                 state.phase == VpnPhase.Connecting -> "Starting"
                 else -> ""
             }
+            val answered = when (health[route.id]) {
+                HealthStatus.Answered -> true
+                HealthStatus.NoAnswer -> false
+                else -> null
+            }
             GlanceRoute(
                 id = route.id,
                 badge = routeBadge(route),
@@ -138,6 +149,7 @@ object WidgetGlanceModel {
                 savedOnly = savedOnly,
                 unavailable = unavailable,
                 direct = direct,
+                healthAnswered = answered,
                 stateWord = stateWord,
             )
         }.sortedWith(compareBy<GlanceRoute>(
@@ -164,9 +176,9 @@ object WidgetGlanceModel {
             else -> rows.firstOrNull { it.id == profile.defaultRouteId }
                 ?: GlanceRoute(profile.defaultRouteId, "--", "Missing route", unavailable = true, stateWord = "Unavailable")
         }
-        val known = rows.filter { it.healthAnswered != null }
+        val known = rows.filter { it.healthAnswered != null && it.id in activeIdSet }
         val healthSummary = if (known.isEmpty()) "Not checked" else "${known.count { it.healthAnswered == true }}/${known.size} OK"
-        val failed = rows.filter { it.healthAnswered == false }.map { it.id }.toSet()
+        val failed = rows.filter { it.healthAnswered == false && it.id in activeIdSet }.map { it.id }.toSet()
         return WidgetGlance(
             phase = state.phase,
             held = false,
@@ -247,7 +259,11 @@ object Widgets {
         val setup = (ready as? VpnStoreState.Ready)?.setup
         val unreadable = ready is VpnStoreState.Unreadable
         val state = stateStore?.state?.value ?: VpnState()
-        val glance = WidgetGlanceModel.compute(state, setup, unreadable, System.currentTimeMillis())
+        val healthStore: HealthStore? = runCatching { org.koin.core.context.GlobalContext.get().get<HealthStore>() }.getOrNull()
+        val healthIds = if (setup != null && state.phase == VpnPhase.On) {
+            healthStore?.all()?.mapValues { it.value.status }.orEmpty()
+        } else emptyMap()
+        val glance = WidgetGlanceModel.compute(state, setup, unreadable, System.currentTimeMillis(), healthIds)
         renderProvider(context, manager, StatusWidgetProvider::class.java, R.layout.widget_status, glance)
         renderProvider(context, manager, OverviewWidgetProvider::class.java, R.layout.widget_overview, glance)
         renderProvider(context, manager, RoutesWidgetProvider::class.java, R.layout.widget_routes, glance)

@@ -118,6 +118,7 @@ val appModule: Module = module {
     single { TaildotsNotifier(androidContext()) }
 
     single { Compiler() }
+    single { app.taildots.vpn.HealthStore() }
     single<TailscaleRouteGateway> { CoreTailscaleRouteGateway(get()) }
     single { VpnStateStore() }
     single<VpnClock> { AndroidVpnClock(androidContext()) }
@@ -184,6 +185,18 @@ val appModule: Module = module {
                     androidContext(),
                     checks.first && checks.second && checks.third,
                 )
+            },
+            healthCheck = { get<app.taildots.vpn.HealthStore>() },
+            checkNow = { routeId, done ->
+                val store = get<app.taildots.vpn.HealthStore>()
+                val setup = (get<app.taildots.vpn.VpnStore>().state.value as? app.taildots.vpn.VpnStoreState.Ready)?.setup
+                val route = setup?.route(routeId)
+                if (route == null) done("Route not found.")
+                else {
+                    val answered = runCatching { java.net.Socket().use { socket -> socket.connect(java.net.InetSocketAddress("1.1.1.1", 443), 1500); true } }.getOrDefault(false)
+                    store.record(routeId, answered, System.currentTimeMillis(), app.taildots.vpn.HealthProbe.structure(route))
+                    done(null)
+                }
             },
         )
     }

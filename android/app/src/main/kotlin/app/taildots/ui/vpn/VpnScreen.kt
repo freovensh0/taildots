@@ -863,6 +863,8 @@ fun VpnScreen(
                 onOpenRouteEditor = onOpenRouteEditor,
                 onRemoveRoute = onRemoveRoute,
                 onOpenProviders = flow.onOpenProviders,
+                onOpenRouteVia = flow.onOpenRouteVia,
+                onOpenRouteHealth = flow.onOpenRouteHealth,
             )
             VpnTab.Apps -> AppsSection(
                 state = state,
@@ -876,6 +878,49 @@ fun VpnScreen(
                 onOpenSiteEditor = flow.onOpenSiteEditor,
                 onOpenSiteImport = flow.onOpenSiteImport,
                 onUndoSiteImport = flow.onUndoSiteImport,
+            )
+        }
+    }
+
+    if (state.healthDialogRouteId != null) {
+        QuietDialog(
+            title = "Route check",
+            onDismiss = flow.onDismissRouteHealth,
+            modifier = Modifier.testTag("vpn_route_health_dialog"),
+            actions = {
+                PillButton(text = "Close", onClick = flow.onDismissRouteHealth, testTag = "vpn_route_health_close")
+            },
+        ) {
+            Text(
+                text = state.healthDialogText ?: "Not checked",
+                style = TaildotsStyles.body,
+                color = colors.text,
+                modifier = Modifier.testTag("vpn_route_health_dialog_status"),
+            )
+            if (state.healthDialogLastMs > 0L) {
+                Text(
+                    text = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(state.healthDialogLastMs)),
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_route_health_dialog_time"),
+                )
+            }
+            if (state.healthDialogError != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = state.healthDialogError,
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("vpn_route_health_dialog_reason"),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            PillButton(
+                text = if (state.healthDialogBusy) "Checking…" else "Check now",
+                onClick = flow.onCheckRouteHealth,
+                enabled = state.healthDialogCanCheck && !state.healthDialogBusy,
+                style = PillStyle.Active,
+                testTag = "vpn_route_health_dialog_check",
             )
         }
     }
@@ -1339,6 +1384,7 @@ private fun RoutesSection(
     onOpenProviders: () -> Unit = {},
     onOpenSubscriptions: () -> Unit = {},
     onOpenRouteVia: (String) -> Unit = {},
+    onOpenRouteHealth: (String) -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     SectionLabel("Routes")
@@ -1419,6 +1465,7 @@ private fun RoutesSection(
                 onEdit = { onOpenRouteEditor(route.id) },
                 onRemove = { onRemoveRoute(route.id) },
                 onVia = { onOpenRouteVia(route.id) },
+                onHealth = { onOpenRouteHealth(route.id) },
             )
             Hairline()
         }
@@ -1431,6 +1478,7 @@ private fun RouteRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
     onVia: () -> Unit = {},
+    onHealth: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
     Column(
@@ -1512,6 +1560,18 @@ private fun RouteRow(
                         Text(text = if (route.viaSpoken.endsWith(", one tunnel")) "··" else tag, style = TaildotsStyles.label, color = if (route.viaBroken || tag == "?") colors.signal else colors.muted)
                     }
                 }
+            }
+        }
+        if (route.healthText != null) {
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = route.healthText + if (route.healthLastMs > 0L) " · " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(route.healthLastMs)) else "",
+                    style = TaildotsStyles.bodySmall,
+                    color = colors.muted,
+                    modifier = Modifier.weight(1f).testTag("vpn_route_health_${route.id}"),
+                )
+                PillButton(text = "Check now", onClick = onHealth, testTag = "vpn_route_check_${route.id}")
             }
         }
         if (route.unavailableReason != null) {

@@ -75,6 +75,7 @@ class VpnRuntime(
     private val tailscale: TailscaleRouteGateway? = null,
     private val companion: VpnCompanionGateway? = null,
     private val bridges: VpnBridgeFactory = DefaultVpnBridgeFactory,
+    private val health: HealthStore? = null,
 ) {
     private data class TailscalePlan(
         val context: TailscaleCompileContext? = null,
@@ -280,6 +281,8 @@ class VpnRuntime(
         appliedSigners = profile.appSigners
         appliedAppPlan = appFingerprint(appPlan)
         appliedBlockAll = false
+        health?.advanceGeneration()
+        health?.invalidateAll()
         publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
     }
 
@@ -461,6 +464,8 @@ class VpnRuntime(
         appliedSigners = profile.appSigners
         appliedAppPlan = appFingerprint(appPlan)
         appliedBlockAll = false
+        health?.advanceGeneration()
+        health?.invalidateAll()
         if (currentCommandChanged(ack)) return
         publish(VpnState(phase = VpnPhase.On, error = null, applying = false), notify = true)
     }
@@ -768,6 +773,7 @@ class VpnRuntime(
             appFingerprint(appPlan(store.readySetup()!!, profile))
         } ?: appliedAppPlan
         appliedBlockAll = true
+        health?.invalidateAll()
         publish(VpnState(phase = VpnPhase.Blocked, error = reason, detail = detail, applying = false), notify = true)
     }
 
@@ -797,6 +803,7 @@ class VpnRuntime(
         closeSocks(emptyList())
         clearApplied()
         clearExitPreferenceBestEffort()
+        health?.invalidateAll()
         publish(
             VpnState(
                 phase = VpnPhase.Paused,
@@ -892,6 +899,7 @@ class VpnRuntime(
         closeSocks(emptyList())
         clearApplied()
         clearExitPreferenceBestEffort()
+        health?.invalidateAll()
         publish(VpnState(phase = VpnPhase.Off, error = null, applying = false), notify = false)
         notifier.cancel()
         onStopRequested()

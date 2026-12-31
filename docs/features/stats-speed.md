@@ -438,24 +438,24 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Stats database tests cover schema creation/retention windows (hourly 9 days,
+- [x] Stats database tests cover schema creation/retention windows (hourly 9 days,
   daily/server/span 400 days, last 100 tests with combined runs counted once and dropped
   whole, nothing over 400 days), local hour/day indices and midnight/week/month periods,
   single-worker ordering, 25-second flush and pause checkpoint, generation dropping old
   callbacks, delete epoch/file/journal removal with recording preserved, corrupt database
   handling and stats-off keeping data.
-- [ ] Collector and label tests cover libbox status/connection reconciliation, deltas,
+- [x] Collector and label tests cover libbox status/connection reconciliation, deltas,
   replays/resubscription baselines, stream retry, app package/first-seen name/shared-UID
   handling, folded `uid:N` **Other system traffic**, website `site:` attribution,
   route/exit mapping, server names, probe/test traffic under `taildots`, no destination
   or DNS query storage, 1-second foreground vs 15-second background sampling, and
   route id plus carrier-digest identity for provider/own/imported/Tailscale/proxy/Via
   including renames, server/provider changes and deleted routes.
-- [ ] Consent/prefs/storage tests cover default off, stats consent accept/decline/toggle
+- [x] Consent/prefs/storage tests cover default off, stats consent accept/decline/toggle
   off/on, delete keeping consent and recording flag, M-Lab consent accept/decline/reask,
   private prefs scope, backup exclusion, and no stats data in `VpnStore`, Room, backup
   output, logs, widgets or notifications.
-- [ ] Ndt7 and speed-test tests cover Locate country/fallback/rate-limit/missing-
+- [x] Ndt7 and speed-test tests cover Locate country/fallback/rate-limit/missing-
   country/nearest-server, five-handshake median ping, 10-second download and upload
   measurement, progress cadence, socket cancellation during every phase, 40/day
   allowance increment on first data/local-day reset/combined per-leg counting,
@@ -466,7 +466,7 @@ Out of scope:
   change non-attribution, stats-off **Not saved**, delete-epoch save refusal, result
   clearing, rotation retention, lifecycle cancel on leave/`onStop` and no background
   notification/service.
-- [ ] Health tests cover all active route kinds, STUN two-server UDP and HTTPS fallback
+- [x] Health tests cover all active route kinds, STUN two-server UDP and HTTPS fallback
   from 3 seconds within an 8-second budget, TCP-only HTTPS, evidence tied to
   engine/network/route structure and cleared on changes/sleep expiry, no checks while
   Off/Paused/asleep, ~60-second jittered rounds, 10/20/60-second failure retries, 30-second
@@ -474,13 +474,13 @@ Out of scope:
   blaming routes, skipped probes during SpeedTest, manual Check now restrictions,
   probe traffic counted under `taildots`, no route moves/disconnects/failover changes,
   and widget `N/M OK`/`Not checked`/warning mark with unchanged ordering.
-- [ ] UI tests cover Settings Statistics row/status/size/toggle/delete confirmation,
+- [x] UI tests cover Settings Statistics row/status/size/toggle/delete confirmation,
   StatsOff/view saved, all seven sections and Day/Week/Month period, empty/no-recording/
   VPN-off states, consent sheets, speed setup/consent/metered/country/combined GO/running/
   cancel/result/history flows, route health rows/detail/Check now, TalkBack summaries,
   localized units, system animation scale, quiet-instrument monochrome rendering,
   in-flow back navigation and hidden bottom navigation.
-- [ ] Privacy and security review confirms statistics/health labels and test metadata
+- [x] Privacy and security review confirms statistics/health labels and test metadata
   never leak to logs, notifications, widgets, `VpnStore`, Room, saved instance state or
   backups; M-Lab requests contain only the disclosed client/time/country/combined-count
   fields; probe/test traffic is visible in totals; and no new dependency, permission,

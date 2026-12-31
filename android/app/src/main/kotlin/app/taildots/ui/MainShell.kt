@@ -516,6 +516,12 @@ fun MainShell() {
             onStartSpeed = { selection, ready, vpnOn -> statsVm.startSpeedTest(selection, ready, vpnOn) },
             onCancelSpeed = statsVm::cancelSpeedTest,
             onClearSpeed = statsVm::clearSpeedResult,
+            onAcceptMlabConsent = statsVm::acceptMlabConsent,
+            onDeclineMlabConsent = statsVm::declineMlabConsent,
+            onConfirmMetered = statsVm::confirmMetered,
+            onDismissMetered = statsVm::dismissMetered,
+            onConfirmNearest = statsVm::confirmNearest,
+            onDismissNearest = statsVm::dismissNearest,
             vpnOn = vpnState.phase == app.taildots.vpn.VpnPhase.On,
             readyRoutes = vpnState.routes.map { it.id }.toSet(),
         )
