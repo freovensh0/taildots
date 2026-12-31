@@ -12,6 +12,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import app.taildots.presentation.devices.DevicesUiState
 import app.taildots.presentation.vpn.VpnExitNodeRow
@@ -125,6 +127,7 @@ class VpnScreenUiTest {
         onChooseDefaultRoute: (String) -> Unit = {},
         onOpenRouteEditor: (String) -> Unit = {},
         onRemoveRoute: (String) -> Unit = {},
+        flow: app.taildots.ui.vpn.VpnFlowActions = app.taildots.ui.vpn.VpnFlowActions(),
     ) {
         setScreen {
             VpnScreen(
@@ -170,6 +173,7 @@ class VpnScreenUiTest {
                 onChooseDefaultRoute = onChooseDefaultRoute,
                 onOpenRouteEditor = onOpenRouteEditor,
                 onRemoveRoute = onRemoveRoute,
+                flow = flow,
             )
         }
     }
@@ -470,8 +474,8 @@ class VpnScreenUiTest {
         )
         compose.onNodeWithTag("vpn_unreadable").assertIsDisplayed()
         compose.onNodeWithText("VPN settings are damaged and can't be read.").assertExists()
-        compose.onNodeWithTag("vpn_try_again").performClick()
-        compose.onNodeWithTag("vpn_reset").performClick()
+        compose.onNodeWithTag("vpn_try_again").performScrollTo().performClick()
+        compose.onNodeWithTag("vpn_reset").performScrollTo().performClick()
         compose.onNodeWithTag("vpn_reset_dialog").assertExists()
         compose.onNodeWithTag("vpn_reset_confirm").performClick()
         compose.onNodeWithTag("vpn_reset_cancel").performClick()
@@ -980,6 +984,222 @@ class VpnScreenUiTest {
         assertEquals(1, removed)
         compose.onNodeWithTag("vpn_local_name_save").assertIsNotEnabled()
     }
+
+    @Test
+    fun protectionEntryAndFilterListShowSummaryAndSelections() {
+        var opened = 0
+        var chosen: String? = "unset"
+        setVpn(
+            baseState().copy(
+                protectionVisible = true,
+                filterSummary = "Quad9 · VPN routes",
+                filterOptions = listOf(
+                    app.taildots.presentation.vpn.FilterOptionRow(null, "None", "Each provider's own blocking, set on its page; Direct apps use the phone's DNS.", false),
+                    app.taildots.presentation.vpn.FilterOptionRow("quad9", "Quad9", "Malware", true),
+                    app.taildots.presentation.vpn.FilterOptionRow("nextdns", "NextDNS", "What your NextDNS profile blocks", false, detail = "Needs setup"),
+                    app.taildots.presentation.vpn.FilterOptionRow("own", "Own DNS server", "https://… (DNS over HTTPS) or tls://… (DNS over TLS)", false),
+                ),
+                filterRoutes = true,
+                filterProviders = listOf("NordVPN"),
+            ),
+            flow = app.taildots.ui.vpn.VpnFlowActions(
+                onOpenProtection = { opened++ },
+                onSelectFilter = { chosen = it },
+            ),
+        )
+        compose.onNodeWithTag("vpn_protection_entry").performScrollTo().performClick()
+        assertEquals(1, opened)
+        compose.onNodeWithTag("vpn_protection_screen").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_protection_current").assertTextEquals("Quad9 · VPN routes")
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_option_none"))
+        compose.onNodeWithTag("vpn_filter_option_none").assertExists()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_option_quad9"))
+        compose.onNodeWithTag("vpn_filter_option_quad9").assertExists()
+        compose.onNodeWithTag("vpn_filter_selected_quad9", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_option_nextdns"))
+        compose.onNodeWithTag("vpn_filter_option_nextdns").assertExists()
+        compose.onNodeWithText("Needs setup").assertExists()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_option_own"))
+        compose.onNodeWithTag("vpn_filter_option_own").assertExists()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_scope_routes_desc"))
+        compose.onNodeWithTag("vpn_filter_scope_routes_desc").assertTextEquals("Replaces each provider's own blocking (NordVPN)")
+        compose.onNodeWithTag("vpn_filter_scope_routes").performClick()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_option_none"))
+        compose.onNodeWithTag("vpn_filter_option_none").performClick()
+        assertEquals(null, chosen)
+    }
+
+    @Test
+    fun protectionScopesDirectExceptionsDialogsAndErrorsDispatch() {
+        val overrides = mutableListOf<Pair<String, Boolean?>>()
+        val routesToggles = mutableListOf<Boolean>()
+        val directToggles = mutableListOf<Boolean>()
+        var pickerOpened = 0
+        var saved = 0
+        var dismissed = 0
+        val state = baseState().copy(
+            protectionVisible = true,
+            filterSummary = "Own DNS server · not applied",
+            filterNotApplied = true,
+            filterError = "DNS filter couldn't be applied: engine failed",
+            filterOptions = listOf(
+                app.taildots.presentation.vpn.FilterOptionRow(null, "None", "Each provider's own blocking.", false),
+                app.taildots.presentation.vpn.FilterOptionRow("own", "Own DNS server", "not encrypted", true),
+            ),
+            filterRoutes = false,
+            filterDirect = true,
+            filterDirectApps = true,
+            filterDirectPkgs = listOf("com.example.alpha"),
+            filterDirectAppRows = listOf(app.taildots.presentation.vpn.FilterAppRow("com.example.alpha", "Alpha", through = true, override = null)),
+            filterDirectNote = "Direct apps pass through taildots for the filter, unless set Outside.",
+            filterPrivateDnsHint = "dns.example",
+            filterValueDialogId = "nextdns",
+            filterValueInput = "bad-id",
+            filterValueError = "Enter a NextDNS profile ID of 1 to 32 letters or digits.",
+            filterBusy = false,
+        )
+        setScreen {
+            VpnScreen(
+                state = state,
+                onBack = {},
+                onConnect = {},
+                onDisconnect = {},
+                onOpenPausePicker = {},
+                onDismissPausePicker = {},
+                onPause = {},
+                onResume = {},
+                onTryAgain = {},
+                onRetrySave = {},
+                onOpenReset = {},
+                onDismissReset = {},
+                onConfirmReset = {},
+                onOpenRename = {},
+                onDismissRename = {},
+                onRenameNameChange = {},
+                onConfirmRename = {},
+                onSelectProfile = {},
+                onDeleteProfile = {},
+                onOpenAddRoute = {},
+                onDismissRouteChooser = {},
+                onChooseTailnet = {},
+                onChooseExit = {},
+                onDismissTailnet = {},
+                onTailnetNameChange = {},
+                onConfirmTailnet = {},
+                onDismissExitPicker = {},
+                onRefreshExitNodes = {},
+                onSelectExitNode = {},
+                onDismissExitRoute = {},
+                onExitRouteNameChange = {},
+                onConfirmExitRoute = {},
+                onDismissRouteDialogs = {},
+                onOpenDefaultPicker = {},
+                onDismissDefaultPicker = {},
+                onChooseDefaultRoute = {},
+                onOpenRouteEditor = {},
+                onRemoveRoute = {},
+                flow = app.taildots.ui.vpn.VpnFlowActions(
+                    onSetFilterRoutes = { routesToggles += it },
+                    onSetFilterDirect = { directToggles += it },
+                    onSetFilterAppOverride = { pkg, through -> overrides += pkg to through },
+                    onOpenFilterAppPicker = { pickerOpened++ },
+                    onSaveFilterValue = { saved++ },
+                    onDismissFilterValue = { dismissed++ },
+                ),
+            )
+        }
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_protection_not_applied"))
+        compose.onNodeWithTag("vpn_protection_not_applied").assertExists()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_protection_error"))
+        compose.onNodeWithTag("vpn_protection_error").assertExists()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_scope_routes"))
+        compose.onNodeWithTag("vpn_filter_scope_routes").performClick()
+        compose.onNodeWithTag("vpn_filter_scope_direct").performClick()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_direct_apps_outside"))
+        compose.onNodeWithTag("vpn_filter_direct_apps_outside").performClick()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_app_toggle_com.example.alpha"))
+        compose.onNodeWithTag("vpn_filter_app_toggle_com.example.alpha").performClick()
+        compose.onNodeWithTag("vpn_protection_screen").performScrollToNode(hasTestTag("vpn_filter_private_dns_hint"))
+        compose.onNodeWithTag("vpn_filter_private_dns_hint").assertExists()
+        compose.onNodeWithTag("vpn_filter_value_dialog").assertExists()
+        compose.onNodeWithText("Enter a NextDNS profile ID of 1 to 32 letters or digits.").assertExists()
+        compose.onNodeWithTag("vpn_filter_value_save").performClick()
+        compose.onNodeWithTag("vpn_filter_value_cancel").performClick()
+        assertEquals(listOf(true), routesToggles)
+        assertEquals(listOf(false), directToggles)
+        assertEquals(listOf("com.example.alpha" to false), overrides)
+        assertEquals(1, saved)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun filterAppPickerShowsRowsEmptyStatesAndBackNavigation() {
+        var closed = 0
+        val overrides = mutableListOf<Pair<String, Boolean?>>()
+        setScreen {
+            VpnScreen(
+                state = baseState().copy(
+                    protectionVisible = true,
+                    filterAppPickerVisible = true,
+                    filterDirectApps = true,
+                    filterAppQuery = "",
+                    filterAppPickerRows = listOf(
+                        app.taildots.presentation.vpn.FilterAppRow("com.example.alpha", "Alpha", through = true, override = null),
+                        app.taildots.presentation.vpn.FilterAppRow("com.example.beta", "Beta", through = false, override = false),
+                    ),
+                ),
+                onBack = {},
+                onConnect = {},
+                onDisconnect = {},
+                onOpenPausePicker = {},
+                onDismissPausePicker = {},
+                onPause = {},
+                onResume = {},
+                onTryAgain = {},
+                onRetrySave = {},
+                onOpenReset = {},
+                onDismissReset = {},
+                onConfirmReset = {},
+                onOpenRename = {},
+                onDismissRename = {},
+                onRenameNameChange = {},
+                onConfirmRename = {},
+                onSelectProfile = {},
+                onDeleteProfile = {},
+                onOpenAddRoute = {},
+                onDismissRouteChooser = {},
+                onChooseTailnet = {},
+                onChooseExit = {},
+                onDismissTailnet = {},
+                onTailnetNameChange = {},
+                onConfirmTailnet = {},
+                onDismissExitPicker = {},
+                onRefreshExitNodes = {},
+                onSelectExitNode = {},
+                onDismissExitRoute = {},
+                onExitRouteNameChange = {},
+                onConfirmExitRoute = {},
+                onDismissRouteDialogs = {},
+                onOpenDefaultPicker = {},
+                onDismissDefaultPicker = {},
+                onChooseDefaultRoute = {},
+                onOpenRouteEditor = {},
+                onRemoveRoute = {},
+                flow = app.taildots.ui.vpn.VpnFlowActions(
+                    onCloseFilterAppPicker = { closed++ },
+                    onSetFilterAppOverride = { pkg, through -> overrides += pkg to through },
+                ),
+            )
+        }
+        compose.onNodeWithTag("vpn_filter_app_picker").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_filter_app_search").assertExists()
+        compose.onNodeWithTag("vpn_filter_picker_pick").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_filter_picker_outside_com.example.alpha").performClick()
+        compose.onNodeWithTag("vpn_filter_picker_through_com.example.beta").performClick()
+        compose.onNodeWithTag("vpn_filter_app_picker_back").performClick()
+        assertEquals(listOf("com.example.alpha" to false, "com.example.beta" to true), overrides)
+        assertEquals(1, closed)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -1121,5 +1341,32 @@ class VpnProviderScreenUiTest {
         compose.onNodeWithTag("vpn_provider_limit").assertIsDisplayed()
         compose.onNodeWithTag("vpn_provider_option_protect").assertIsDisplayed()
         compose.onNodeWithTag("vpn_provider_page_add_route").assertIsDisplayed()
+    }
+
+    @Test
+    fun providerOptionShowsDisabledReasonWhileFilterCoversRoutes() {
+        setScreen(
+            base().copy(
+                providersVisible = true,
+                providerPageId = "mullvad",
+                providerFacts = app.taildots.vpn.VpnProviderFacts(provider = "mullvad"),
+                providerOptions = listOf(
+                    app.taildots.presentation.vpn.VpnProviderOptionUi(
+                        key = "protect",
+                        label = "DNS content blocking",
+                        sub = "Ads, trackers and malware",
+                        choices = listOf(
+                            app.taildots.vpn.provider.ProviderChoice("on", "On"),
+                            app.taildots.vpn.provider.ProviderChoice("off", "Off"),
+                        ),
+                        selected = "off",
+                        disabledReason = "Off while the DNS filter is on for VPN routes",
+                    ),
+                ),
+            ),
+        )
+        compose.onNodeWithTag("vpn_provider_page_mullvad").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_provider_option_disabled_protect").assertExists()
+        compose.onNodeWithTag("vpn_provider_option_protect_on").assertIsNotEnabled()
     }
 }

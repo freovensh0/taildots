@@ -114,20 +114,17 @@ class Compiler(
             }
         val blockedPackages = appPlan.blocked.sorted()
         val blockLan = profile.blockLan
-        val filter = setup.filter.server()
-        if (setup.filter.id != null && setup.filter.id != Filters.OWN && setup.filter.id != "nextdns" && Filters.get(setup.filter.id) == null) {
+        val filterConfig = setup.filter
+        if (filterConfig.id != null && filterConfig.id != Filters.OWN && filterConfig.id != "nextdns" && Filters.get(filterConfig.id) == null) {
             throw VpnCompileException("The DNS filter isn't valid. Choose another filter in Protection.")
         }
-        if (setup.filter.id == "nextdns" && !Filters.validNextDns(setup.filter.value)) {
+        if (filterConfig.id == "nextdns" && !Filters.validNextDns(filterConfig.value)) {
             throw VpnCompileException("The NextDNS profile ID is missing or invalid. Check Protection.")
         }
-        if (setup.filter.id == Filters.OWN && setup.filter.server() == null) {
+        if (filterConfig.id == Filters.OWN && filterConfig.server() == null) {
             throw VpnCompileException("The own DNS server is invalid. Check Protection.")
         }
-        val filterRoutes = filter != null && setup.filter.routes
-        val directFiltered = filter != null && setup.filter.direct && defaultId == DIRECT
-        val throughDirect = appPlan.assignments.filterValues { it == DIRECT }.keys.filter { setup.filter.through(it) }.toSet()
-        val directSitesFiltered = directFiltered || throughDirect.isNotEmpty()
+        val filter = filterConfig.server()
         val activeIds = linkedSetOf<String>()
         if (defaultId != DIRECT) activeIds += defaultId
         appPlan.activeRouteIds.forEach { id ->
@@ -137,6 +134,24 @@ class Compiler(
             if (id != DIRECT && id != BLOCK) activeIds += id
         }
         DnsRules.activeRouteIds(setup).forEach { activeIds += it }
+        val tailnetActive = activeIds.any { setup.route(it)?.kind == ROUTE_KIND_TAILNET }
+        val activeVpnIds = linkedSetOf<String>()
+        activeIds.forEach { id ->
+            val route = setup.route(id) ?: return@forEach
+            if (!route.isTailscale) activeVpnIds += id
+            if (route.via != null && !route.viaNative) {
+                setup.route(route.via)?.takeIf { !it.isTailscale }?.let { activeVpnIds += it.id }
+            }
+        }
+        val filterRoutes = filter != null && filterConfig.routes && activeVpnIds.isNotEmpty()
+        val filterRouteIds = if (filterRoutes) activeVpnIds.toList() else emptyList()
+        val directFiltered = filter != null && filterConfig.direct && defaultId == DIRECT
+        val directAssigned = appPlan.assignments.filterValues { it == DIRECT }.keys
+        val throughDirect = directAssigned.filter { filterConfig.through(it) }.toSet()
+        val directSitesFiltered = directFiltered || throughDirect.isNotEmpty()
+        val directFilterVia = if (filter != null && directSitesFiltered) {
+            directFilterTunnel(setup, filter, activeVpnIds.toList(), tailnetActive, input.tailscale?.status)
+        } else null
         val withEntries = linkedSetOf<String>()
         for (id in activeIds) {
             val route = setup.route(id)
@@ -171,7 +186,7 @@ class Compiler(
                     throw VpnCompileException("Route '${safeRouteName(route)}' can't be used: ${safeReason(error)}")
                 }
                 route.kind == ROUTE_KIND_PROVIDER -> try {
-                    compileProvider(route, id, input)
+                    compileProvider(route, id, input, filterCoversRoute = filterRoutes && id in filterRouteIds)
                 } catch (error: VpnCompileException) {
                     throw error
                 } catch (error: Exception) {
@@ -262,6 +277,9 @@ class Compiler(
                     add(obj("domain_suffix" to site, "action" to "reject", "no_drop" to true))
                 }
             }
+            if (companionPackages.isNotEmpty()) {
+                add(obj("package_name" to strings(companionPackages), "outbound" to DIRECT))
+            }
             if (throughDirect.isNotEmpty()) {
                 add(obj("package_name" to strings(throughDirect.sorted()), "outbound" to DIRECT))
             }
@@ -344,8 +362,12 @@ class Compiler(
         }
         val dnsServers = mutableListOf<JsonObject>()
         dnsServers += obj("type" to "local", "tag" to "local")
-        if (filter != null && directSitesFiltered) {
-            dnsServers += filterDnsServer("dns-filter", filter, "direct")
+        val filterBootServers = HashMap<String, String>()
+        if (filter != null && directFilterVia != null) {
+            dnsServers += filterDnsServer(
+                "dns-filter", filter, directFilterVia.detour, setup,
+                bootTag = directFilterVia.bootTag,
+            )
         }
         for (rule in localRules) {
             if (rule.server.isBlank() || rule.viaRouteId.isBlank()) continue
@@ -361,18 +383,23 @@ class Compiler(
                 "detour" to detour,
             )
         }
-        if (filterRoutes) {
-            for (id in activeIds) {
-                val route = setup.route(id) ?: continue
-               val usesDns = route.kind != ROUTE_KIND_TAILNET && route.kind != ROUTE_KIND_TAILSCALE_EXIT
-                if (usesDns) {
-                    if (Filters.byName(filter!!)) {
-                        val own = obj("type" to "udp", "tag" to "boot-r-$id", "server" to "9.9.9.9", "detour" to "r-$id")
-                        val dnsKindRoute = route.kind
-                        if (dnsKindRoute == ROUTE_KIND_TAILNET) Unit
-                        dnsServers += own
+        if (filterRoutes && filter != null) {
+            for (id in filterRouteIds) {
+                val detour = filterRouteDetour(filter, id, tailnetActive, input.tailscale?.status)
+                if (Filters.byName(filter)) {
+                    val bootTag = if (detour == TS_TAG) {
+                        TS_TAILNET_DNS_TAG
+                    } else {
+                        val tag = "boot-r-$id"
+                        if (filterBootServers[id] != tag) {
+                            filterBootServers[id] = tag
+                            dnsServers += obj("type" to "udp", "tag" to tag, "server" to "9.9.9.9", "detour" to "r-$id")
+                        }
+                        tag
                     }
-                    dnsServers += filterDnsServer("dns-r-$id", filter!!, "r-$id", setup, id)
+                    dnsServers += filterDnsServer("dns-r-$id", filter, detour, setup, id, bootTag = bootTag)
+                } else {
+                    dnsServers += filterDnsServer("dns-r-$id", filter, detour, setup, id)
                 }
             }
         }
@@ -405,9 +432,6 @@ class Compiler(
                     add(obj("domain_suffix" to ".${rule.names}", "server" to server))
                 }
             }
-            if (throughDirect.isNotEmpty()) {
-                add(obj("package_name" to strings(throughDirect.sorted()), "server" to (if (filter != null) "dns-filter" else "local")))
-            }
             compiled.values.forEach { route -> route.dnsRules.forEach { add(it) } }
             if (companionPackages.isNotEmpty()) {
                 add(obj("package_name" to strings(companionPackages), "server" to "local"))
@@ -415,19 +439,22 @@ class Compiler(
             for (id in builtInDnsIds) {
                 val packages = assignments[id].orEmpty().sorted()
                 if (packages.isNotEmpty()) {
-                    add(obj("package_name" to strings(packages), "server" to dnsTagFor(id)))
+                    add(obj("package_name" to strings(packages), "server" to if (filterRoutes) "dns-r-$id" else dnsTagFor(id)))
                 }
                 if (id == defaultId) {
                     dnsFinal = if (filterRoutes) "dns-r-$id" else dnsTagFor(id)
                 }
             }
-            val directPackages = assignments[DIRECT].orEmpty().sorted()
+            val directPackages = assignments[DIRECT].orEmpty().filter { it !in throughDirect }.sorted()
             if (directPackages.isNotEmpty() && defaultId != DIRECT && dnsFinal != "local") {
                 add(obj("package_name" to strings(directPackages), "server" to "local"))
             }
+            if (throughDirect.isNotEmpty()) {
+                add(obj("package_name" to strings(throughDirect.sorted()), "server" to (if (filter != null) "dns-filter" else "local")))
+            }
             if (defaultId == DIRECT && directFiltered) {
                 dnsFinal = "dns-filter"
-                for (id in activeIds) {
+                for (id in builtInDnsIds) {
                     val pkgs = assignments[id].orEmpty().sorted()
                     if (pkgs.isNotEmpty()) {
                         val server = if (filterRoutes) "dns-r-$id" else dnsTagFor(id)
@@ -485,7 +512,11 @@ class Compiler(
                     compiled.values.forEach { route ->
                         route.dnsServers.forEach { server ->
                             val tag = server["tag"]?.let { (it as? JsonPrimitive)?.content }
-                            if (!filterRoutes || tag == null || !tag.startsWith("dns-r-") && !tag.startsWith("dns-ovpn-")) add(server)
+                            val filteredTag = filterRoutes && tag != null && (
+                                (tag.startsWith("dns-r-") && tag.removePrefix("dns-r-") in filterRouteIds) ||
+                                    (tag.startsWith("dns-ovpn-r-") && tag.removePrefix("dns-ovpn-r-") in filterRouteIds)
+                            )
+                            if (!filteredTag) add(server)
                         }
                     }
                     tailscale?.dnsServers?.forEach { add(it) }
@@ -584,12 +615,75 @@ class Compiler(
         )
     }
 
+
+    private data class DirectFilterVia(val detour: String, val bootTag: String)
+
+    private fun isTailnetName(host: String, status: TailnetStatus?): Boolean {
+        val suffix = status?.magicDnsSuffix?.trim('.').orEmpty().lowercase()
+        val domains = listOf("ts.net", "tailscale.com", "tailscale.io") + (if (suffix.isNotEmpty()) listOf(suffix) else emptyList())
+        val lower = host.lowercase()
+        return domains.any { lower == it || lower.endsWith(".$it") }
+    }
+
+    private fun isTailnetAddress(ip: String, status: TailnetStatus?): Boolean {
+        val ranges = listOf("100.64.0.0/10") + status?.ranges.orEmpty()
+        return ranges.any { DnsRules.reaches(ip, listOf(it)) }
+    }
+
+    private fun activeWireGuardFor(setup: VpnSetup, activeIds: List<String>, ip: String): String? =
+        activeIds.firstOrNull { id ->
+            val route = setup.route(id) ?: return@firstOrNull false
+            route.kind == ROUTE_KIND_WIREGUARD && route.wg?.allowedIps.orEmpty().any { DnsRules.reaches(ip, listOf(it)) }
+        }
+
+    private fun filterRouteDetour(filter: FilterDns, routeId: String, tailnetActive: Boolean, status: TailnetStatus?): String {
+        if (Filters.byName(filter)) {
+            if (isTailnetName(filter.ip, status)) {
+                if (!tailnetActive) {
+                    throw VpnCompileException("The DNS filter ${filter.name} lies in your tailnet, but no Tailnet route is active. Check Protection.")
+                }
+                return TS_TAG
+            }
+            return "r-$routeId"
+        }
+        if (isTailnetAddress(filter.ip, status) && tailnetActive) return TS_TAG
+        return "r-$routeId"
+    }
+
+    private fun directFilterTunnel(
+        setup: VpnSetup,
+        filter: FilterDns,
+        activeIds: List<String>,
+        tailnetActive: Boolean,
+        status: TailnetStatus?,
+    ): DirectFilterVia {
+        if (Filters.byName(filter)) {
+            if (isTailnetName(filter.ip, status)) {
+                if (!tailnetActive) {
+                    throw VpnCompileException("The DNS filter ${filter.name} lies in your tailnet, but no Tailnet route is active. Check Protection.")
+                }
+                return DirectFilterVia(TS_TAG, TS_TAILNET_DNS_TAG)
+            }
+            return DirectFilterVia("direct", "local")
+        }
+        if (isTailnetAddress(filter.ip, status) && tailnetActive) return DirectFilterVia(TS_TAG, TS_TAILNET_DNS_TAG)
+        if (DnsRules.isPrivate(filter.ip)) {
+            activeWireGuardFor(setup, activeIds, filter.ip)?.let { id -> return DirectFilterVia("r-$id", "local") }
+            if (isTailnetAddress(filter.ip, status)) {
+                throw VpnCompileException("The DNS filter ${filter.name} lies in your tailnet, but no Tailnet route is active. Check Protection.")
+            }
+            throw VpnCompileException("The DNS filter ${filter.name} lies in a private range no configured tunnel reaches. Check Protection.")
+        }
+        return DirectFilterVia("direct", "local")
+    }
+
     private fun filterDnsServer(
         tag: String,
         d: FilterDns,
         detour: String,
         setup: VpnSetup? = null,
         routeId: String? = null,
+        bootTag: String = if (routeId != null) "boot-r-$routeId" else "local",
     ): JsonObject = buildJsonObject {
         if (d.plain) {
             put("type", "udp")
@@ -608,7 +702,7 @@ class Compiler(
                 put("server_name", d.tls)
             }
         }
-        if (Filters.byName(d)) put("domain_resolver", if (routeId != null) "boot-$detour" else "local")
+        if (Filters.byName(d)) put("domain_resolver", bootTag)
         if (detour != "direct") put("detour", detour)
     }
 
@@ -728,7 +822,7 @@ class Compiler(
         )
     }
 
-    private fun compileProvider(route: VpnRoute, id: String, input: CompileInput): CompiledRoute {
+    private fun compileProvider(route: VpnRoute, id: String, input: CompileInput, filterCoversRoute: Boolean = false): CompiledRoute {
         val tag = "r-$id"
         val resolved = input.providerLinks[id]
             ?: throw VpnCompileException(
@@ -736,7 +830,7 @@ class Compiler(
             )
         val provider = route.provider
             ?: throw VpnCompileException("Route '${safeRouteName(route)}' has no provider.")
-        val enabled = Providers.get(provider)?.let { p ->
+        val enabled = !filterCoversRoute && Providers.get(provider)?.let { p ->
             if (route.providerProtect == false) false else if (route.providerProtect == true) true else
                 ProviderStore.option(input.setup, provider, app.taildots.vpn.provider.PROTECT) != "off"
         } == true

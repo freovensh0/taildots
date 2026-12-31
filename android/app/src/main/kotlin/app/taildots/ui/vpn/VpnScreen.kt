@@ -517,6 +517,11 @@ fun VpnScreen(
                         onRoutesChange = flow.onSetFilterRoutes,
                         onDirectChange = flow.onSetFilterDirect,
                         onDirectAppsChange = flow.onSetFilterDirectApps,
+                        onAppOverride = flow.onSetFilterAppOverride,
+                        onOpenAppPicker = flow.onOpenFilterAppPicker,
+                        onCloseAppPicker = flow.onCloseFilterAppPicker,
+                        onAppQueryChange = flow.onFilterAppQueryChange,
+                        onRetryAppPicker = flow.onRetryFilterAppPicker,
                     )
                 }
             }
@@ -723,15 +728,25 @@ fun VpnScreen(
                             .weight(1f)
                             .testTag("vpn_active_profile"),
                     )
-                    Text(
-                        text = "Protection",
-                        style = TaildotsStyles.label,
-                        color = colors.text,
+                    Column(
+                        horizontalAlignment = Alignment.End,
                         modifier = Modifier
                             .clickable { flow.onOpenProtection() }
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                             .testTag("vpn_protection_entry"),
-                    )
+                    ) {
+                        Text(
+                            text = "Protection",
+                            style = TaildotsStyles.label,
+                            color = colors.text,
+                        )
+                        Text(
+                            text = state.filterSummary,
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("vpn_protection_summary"),
+                        )
+                    }
                     IconPillButton(
                         icon = R.drawable.ic_settings,
                         contentDescription = "Profiles",
@@ -3046,6 +3061,15 @@ private fun AppSelectorRow(
                 modifier = Modifier.testTag("vpn_app_lockdown_${row.packageName}"),
             )
         }
+        row.filterNote?.takeIf { row.assignment == DIRECT }?.let { note ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = note,
+                style = TaildotsStyles.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("vpn_app_filter_${row.packageName}"),
+            )
+        }
     }
 }
 
@@ -3838,13 +3862,17 @@ private fun ProviderOptionRow(
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("vpn_provider_option_${option.key}")) {
         Text(text = option.label, style = TaildotsStyles.body, color = colors.text)
         Text(text = option.sub, style = TaildotsStyles.bodySmall, color = colors.muted)
+        if (option.disabledReason != null) {
+            Spacer(Modifier.height(4.dp))
+            InfoBanner(message = option.disabledReason, testTag = "vpn_provider_option_disabled_${option.key}")
+        }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             option.choices.forEach { choice ->
                 PillButton(
                     text = choice.label,
                     onClick = { onSelect(choice.value) },
-                    enabled = enabled && choice.value != option.selected,
+                    enabled = enabled && option.disabledReason == null && choice.value != option.selected,
                     style = if (choice.value == option.selected) PillStyle.Active else PillStyle.Idle,
                     testTag = "vpn_provider_option_${option.key}_${choice.value}",
                 )
@@ -3931,10 +3959,15 @@ private fun ProviderRouteDialog(
                             PillButton(
                                 text = choice.label,
                                 onClick = { onSelectProtect(choice.value) },
+                                enabled = state.providerRouteProtectDisabled == null,
                                 style = if (state.providerRouteProtect == value) PillStyle.Active else PillStyle.Idle,
                                 testTag = "vpn_provider_route_protect_${choice.value.ifEmpty { "default" }}",
                             )
                         }
+                    }
+                    state.providerRouteProtectDisabled?.let { reason ->
+                        Spacer(Modifier.height(6.dp))
+                        InfoBanner(message = reason, testTag = "vpn_provider_route_protect_disabled")
                     }
                     Spacer(Modifier.height(10.dp))
                 }
@@ -4706,8 +4739,95 @@ private fun ProtectionFlow(
     onRoutesChange: (Boolean) -> Unit,
     onDirectChange: (Boolean) -> Unit,
     onDirectAppsChange: (Boolean) -> Unit,
+    onAppOverride: (String, Boolean?) -> Unit = { _, _ -> },
+    onOpenAppPicker: () -> Unit = {},
+    onCloseAppPicker: () -> Unit = {},
+    onAppQueryChange: (String) -> Unit = {},
+    onRetryAppPicker: () -> Unit = {},
 ) {
     val colors = LocalTaildotsColors.current
+    if (state.filterAppPickerVisible) {
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_filter_app_picker")) {
+            item(key = "picker_header") {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PillButton(text = "Back", onClick = onCloseAppPicker, icon = R.drawable.ic_back, testTag = "vpn_filter_app_picker_back")
+                        DotMatrixTitle(text = "Direct app exceptions", modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Only apps assigned to Direct can be set through or outside taildots for the filter.",
+                        style = TaildotsStyles.bodySmall,
+                        color = colors.muted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    QuietTextField(
+                        value = state.filterAppQuery,
+                        onValueChange = onAppQueryChange,
+                        placeholder = "Search Direct apps",
+                        testTag = "vpn_filter_app_search",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            if (state.filterAppPickerLoading) {
+                item(key = "picker_loading") {
+                    LoadingState(label = "Loading installed apps", testTag = "vpn_filter_app_loading")
+                }
+            }
+            if (state.filterAppPickerError != null) {
+                item(key = "picker_error") {
+                    Column {
+                        ErrorBanner(message = state.filterAppPickerError, testTag = "vpn_filter_app_error")
+                        Spacer(Modifier.height(8.dp))
+                        PillButton(text = "Try again", onClick = onRetryAppPicker, testTag = "vpn_filter_app_retry")
+                    }
+                }
+            }
+            if (!state.filterAppPickerLoading && state.filterAppPickerError == null && state.filterAppPickerRows.isEmpty()) {
+                item(key = "picker_empty") {
+                    EmptyState(
+                        title = "No Direct apps",
+                        body = "Assign apps to Direct in the Apps tab, then choose which ones pass through taildots for the filter.",
+                        testTag = "vpn_filter_app_empty",
+                    )
+                }
+            }
+            items(state.filterAppPickerRows, key = { "filter_" + it.packageName }) { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("vpn_filter_picker_app_${row.packageName}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = row.label, style = TaildotsStyles.body, color = colors.text)
+                        Text(
+                            text = if (row.through) "Through taildots, with this filter" else "Outside taildots, phone DNS",
+                            style = TaildotsStyles.bodySmall,
+                            color = colors.muted,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PillButton(
+                            text = "Outside",
+                            onClick = { onAppOverride(row.packageName, false) },
+                            enabled = !state.filterBusy,
+                            style = if (!row.through) PillStyle.Active else PillStyle.Idle,
+                            testTag = "vpn_filter_picker_outside_${row.packageName}",
+                        )
+                        PillButton(
+                            text = "Through",
+                            onClick = { onAppOverride(row.packageName, true) },
+                            enabled = !state.filterBusy,
+                            style = if (row.through) PillStyle.Active else PillStyle.Idle,
+                            testTag = "vpn_filter_picker_through_${row.packageName}",
+                        )
+                    }
+                }
+                Hairline()
+            }
+        }
+        return
+    }
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("vpn_protection_screen")) {
         item(key = "header") {
             Column {
@@ -4726,9 +4846,15 @@ private fun ProtectionFlow(
                     Spacer(Modifier.height(6.dp))
                     InfoBanner(message = "This filter is selected but no scope applies it yet.", testTag = "vpn_protection_not_applied")
                 }
-                if (state.filterProviderNote != null) {
+                val filterError = state.filterError
+                if (filterError != null) {
                     Spacer(Modifier.height(6.dp))
-                    InfoBanner(message = state.filterProviderNote, testTag = "vpn_protection_provider_note")
+                    ErrorBanner(message = filterError, testTag = "vpn_protection_error")
+                }
+                val providerNote = state.filterProviderNote
+                if (providerNote != null) {
+                    Spacer(Modifier.height(6.dp))
+                    InfoBanner(message = providerNote, testTag = "vpn_protection_provider_note")
                 }
                 Spacer(Modifier.height(12.dp))
                 PillButton(
@@ -4800,7 +4926,11 @@ private fun ProtectionFlow(
                         testTag = "vpn_filter_scope_routes",
                     )
                     Text(
-                        text = "Replaces each provider's own blocking",
+                        text = if (state.filterRoutes) {
+                            "Replaces each provider's own blocking" + if (state.filterProviders.isNotEmpty()) " (${state.filterProviders.joinToString()})" else ""
+                        } else {
+                            "Off · each route uses its provider's own DNS and blocking"
+                        },
                         style = TaildotsStyles.bodySmall,
                         color = colors.muted,
                         modifier = Modifier.testTag("vpn_filter_scope_routes_desc"),
@@ -4844,6 +4974,45 @@ private fun ProtectionFlow(
                         color = colors.muted,
                         modifier = Modifier.testTag("vpn_filter_direct_apps_note"),
                     )
+                    val directNote = state.filterDirectNote
+                    if (directNote != null) {
+                        Spacer(Modifier.height(6.dp))
+                        InfoBanner(message = directNote, testTag = "vpn_filter_direct_note")
+                    }
+                    if (state.filterDirectPkgs.isNotEmpty() && state.filterDirectApps) {
+                        Spacer(Modifier.height(8.dp))
+                        PillButton(
+                            text = "Choose Direct apps",
+                            onClick = onOpenAppPicker,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "vpn_filter_direct_apps_picker",
+                        )
+                    }
+                    if (state.filterDirectAppRows.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(text = "Direct app exceptions", style = TaildotsStyles.label, color = colors.muted)
+                        state.filterDirectAppRows.forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("vpn_filter_app_${row.packageName}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = row.label, style = TaildotsStyles.body, color = colors.text)
+                                    Text(
+                                        text = if (row.through) "Through taildots, with this filter" else "Outside taildots, phone DNS",
+                                        style = TaildotsStyles.bodySmall,
+                                        color = colors.muted,
+                                    )
+                                }
+                                PillButton(
+                                    text = if (row.through) "Outside" else "Through",
+                                    onClick = { onAppOverride(row.packageName, !row.through) },
+                                    enabled = !state.filterBusy,
+                                    testTag = "vpn_filter_app_toggle_${row.packageName}",
+                                )
+                            }
+                        }
+                    }
                     if (state.filterPrivateDnsHint != null) {
                         Spacer(Modifier.height(8.dp))
                         InfoBanner(

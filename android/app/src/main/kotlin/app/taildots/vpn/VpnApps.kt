@@ -149,6 +149,7 @@ object VpnApps {
 
         val defaultRouteId = profile.defaultRouteId?.takeIf { it.isNotBlank() }
         val defaultNeedsVpn = defaultRouteId != null && defaultRouteId != DIRECT
+        val throughFilter = setup.filter.throughPackages(stored)
         val assignments = LinkedHashMap<String, String>(stored)
         val exclusions = LinkedHashSet<String>()
         val sharedUidBlocked = LinkedHashMap<String, List<String>>()
@@ -188,7 +189,7 @@ object VpnApps {
                 val follower = vpnSiblings.first()
                 val followed = stored[follower] ?: defaultRouteId
                 if (followed != null) assignments[pkg] = followed else assignments.remove(pkg)
-            } else if (!lockdown) {
+            } else if (!lockdown && pkg !in throughFilter) {
                 exclusions += pkg
             }
         }

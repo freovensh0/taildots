@@ -220,25 +220,25 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Filter model tests cover every built-in definition, NextDNS profile validation,
+- [x] Filter model tests cover every built-in definition, NextDNS profile validation,
   own-server HTTPS/DoT/plain-IPv4 parsing, port/path/host/scheme rejections, plain
   "not encrypted" state, `through(pkg)` overrides and draft selection behavior
   (first-choice route enabling, None preserving scopes).
-- [ ] Compiler tests cover filter DNS per VPN route tunnel, replacement of provider
+- [x] Compiler tests cover filter DNS per VPN route tunnel, replacement of provider
   DNS/blocking and restoration when off, Direct default filtering only when Direct is
   default, Direct apps outside/through and per-app overrides in package rules and
   excluded packages, website Direct lookups filtered when Direct traffic is filtered,
   fail-closed on invalid/unreachable own hostnames or uncovered filter ranges, and no
   fallback to phone/provider DNS.
-- [ ] Store and controller tests cover sealed persistence, live apply and rollback for
+- [x] Store and controller tests cover sealed persistence, live apply and rollback for
   filter selection/value/scope/app override changes, serialized changes with connection
   and profile commands, unreachable-filter errors, failed saves, paused/disconnected
   behavior and corrupt store handling.
-- [ ] Compose UI tests cover the Protection entry and summary, filter list with
+- [x] Compose UI tests cover the Protection entry and summary, filter list with
   None/presets/NextDNS/own, value dialogs and inline validation, scope toggles, Direct
   apps radio choice and per-app exceptions, provider blocking "off while filter is on"
   state, not-applied and error states, back navigation and hidden bottom navigation.
-- [ ] Log, notification and saved-state review confirms no NextDNS profiles, own-server
+- [x] Log, notification and saved-state review confirms no NextDNS profiles, own-server
   paths, DNS query names or filter secrets leak.
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
 - [ ] Manual Android 13+ arm64 device test: select a public filter and an own DoH server,

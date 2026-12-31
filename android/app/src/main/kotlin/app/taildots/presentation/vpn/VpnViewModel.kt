@@ -156,6 +156,13 @@ data class FilterOptionRow(
     val detail: String? = null,
 )
 
+data class FilterAppRow(
+    val packageName: String,
+    val label: String,
+    val through: Boolean,
+    val override: Boolean?,
+)
+
 data class SiteRuleRow(
     val key: String,
     val target: String,
@@ -191,6 +198,7 @@ data class VpnProviderOptionUi(
     val selected: String,
     val advanced: Boolean = false,
     val allowsCustom: List<IntRange> = emptyList(),
+    val disabledReason: String? = null,
 )
 
 data class VpnProviderChallengeUi(
@@ -284,6 +292,7 @@ data class VpnAppRow(
     val sharedUidNote: String? = null,
     val directInside: Boolean = false,
     val assignable: Boolean = true,
+    val filterNote: String? = null,
 )
 
 data class VpnAppGroup(
@@ -478,6 +487,7 @@ data class VpnUiState(
     val providerRouteProtocol: String? = null,
     val providerRoutePin: ProviderServer? = null,
     val providerRouteProtect: Boolean? = null,
+    val providerRouteProtectDisabled: String? = null,
     val providerRouteError: String? = null,
     val providerRouteChoices: List<ProviderChoice> = emptyList(),
     val providerRouteProtectChoices: List<ProviderChoice> = emptyList(),
@@ -537,7 +547,6 @@ data class VpnUiState(
     val protectionVisible: Boolean = false,
     val filterOptions: List<FilterOptionRow> = emptyList(),
     val filterSummary: String = "Each provider's own blocking",
-    val filterValue: String = "",
     val filterValueDialogId: String? = null,
     val filterValueInput: String = "",
     val filterValueError: String? = null,
@@ -547,7 +556,17 @@ data class VpnUiState(
     val filterNotApplied: Boolean = false,
     val filterPrivateDnsHint: String? = null,
     val filterProviderNote: String? = null,
+    val filterProviders: List<String> = emptyList(),
+    val filterDirectAppRows: List<FilterAppRow> = emptyList(),
+    val filterDirectPkgs: List<String> = emptyList(),
+    val filterDirectNote: String? = null,
+    val filterError: String? = null,
     val filterBusy: Boolean = false,
+    val filterAppPickerVisible: Boolean = false,
+    val filterAppQuery: String = "",
+    val filterAppPickerRows: List<FilterAppRow> = emptyList(),
+    val filterAppPickerLoading: Boolean = false,
+    val filterAppPickerError: String? = null,
     val localNamesVisible: Boolean = false,
     val localNameDialogVisible: Boolean = false,
     val localNameSheet: LocalNameSheetUi = LocalNameSheetUi(),
@@ -927,9 +946,15 @@ class VpnViewModel(
         built += MTU_OPT_UI
         built += JUNK_OPT_UI
         return built.distinctBy { it.key }.map { opt ->
-            val selected = setup?.let { ProviderStore.option(it, providerId, opt.key) } ?: provider.defaults[opt.key] ?: COMMON_DEFAULTS[opt.key] ?: "off"
+            val filterCovers = setup?.let { s -> s.filter.server() != null && s.filter.routes } == true && opt.key == PROTECT
+            val selected = if (filterCovers) "off" else setup?.let { ProviderStore.option(it, providerId, opt.key) } ?: provider.defaults[opt.key] ?: COMMON_DEFAULTS[opt.key] ?: "off"
             val choices = if (opt.choices.isNotEmpty()) opt.choices else listOf(ProviderChoice("on", "On"), ProviderChoice("off", "Off"))
-            VpnProviderOptionUi(opt.key, opt.label, opt.sub, choices, selected, opt.advanced, opt.custom)
+            VpnProviderOptionUi(
+                opt.key, opt.label,
+                if (filterCovers) "Off while the DNS filter is on for VPN routes" else opt.sub,
+                choices, selected, opt.advanced, opt.custom,
+                disabledReason = if (filterCovers) "Off while the DNS filter is on for VPN routes" else null,
+            )
         }
     }
 
@@ -1055,6 +1080,7 @@ class VpnViewModel(
             add(ProviderChoice("", provider.protocol))
             provider.protocols.forEach { p -> add(ProviderChoice(p.key.orEmpty(), p.label)) }
         }
+        val filterCovers = currentSetup?.filter?.server() != null && currentSetup?.filter?.routes == true
         val protectChoices = if (provider.protection != null) {
             listOf(ProviderChoice("", "Default"), ProviderChoice("on", "On"), ProviderChoice("off", "Off"))
         } else emptyList()
@@ -1069,6 +1095,7 @@ class VpnViewModel(
                 providerRouteProtocol = protocol,
                 providerRoutePin = pin,
                 providerRouteProtect = protect,
+                providerRouteProtectDisabled = if (filterCovers && provider.protection != null) "Off while the DNS filter is on for VPN routes; your choice stays saved." else null,
                 providerRouteError = null,
                 providerRouteChoices = protocolChoices,
                 providerRouteProtectChoices = protectChoices,
@@ -2002,16 +2029,20 @@ class VpnViewModel(
                 filterValueDialogId = null,
                 filterValueInput = "",
                 filterValueError = null,
+                filterAppPickerVisible = false,
+                filterAppQuery = "",
+                filterAppPickerError = null,
             )
         }
     }
 
     fun protectionBack() {
         val current = _state.value
-        if (current.filterValueDialogId != null) {
-            _state.update { it.copy(filterValueDialogId = null, filterValueInput = "", filterValueError = null) }
-        } else {
-            closeProtection()
+        when {
+            current.filterValueDialogId != null ->
+                _state.update { it.copy(filterValueDialogId = null, filterValueInput = "", filterValueError = null) }
+            current.filterAppPickerVisible -> closeFilterAppPicker()
+            else -> closeProtection()
         }
     }
 
@@ -2447,6 +2478,11 @@ class VpnViewModel(
         val setup = currentSetup ?: return
         val filter = setup.filter
         val server = filter.server()
+        val active = setup.activeProfile
+        val defaultId = active?.defaultRouteId
+        val assigned = active?.apps.orEmpty()
+        val directPkgs = assigned.filterValues { it == DIRECT }.keys.sorted()
+        val throughPkgs = filter.throughPackages(assigned)
         val options = buildList {
             add(
                 FilterOptionRow(
@@ -2464,7 +2500,8 @@ class VpnViewModel(
                         description = d.blocks,
                         selected = filter.id == d.id,
                         detail = when {
-                            d.id == "nextdns" && filter.id == "nextdns" && filter.value.isNotBlank() -> "Profile saved"
+                            d.id == "nextdns" && filter.id == "nextdns" && filter.value.isBlank() -> "Needs setup"
+                            d.id == "nextdns" && filter.id == "nextdns" -> "Profile saved"
                             d.id == "nextdns" -> "Needs setup"
                             else -> null
                         },
@@ -2476,50 +2513,81 @@ class VpnViewModel(
                     id = Filters.OWN,
                     name = "Own DNS server",
                     description = if (filter.id == Filters.OWN) {
-                        if (server?.plain == true) "not encrypted" else "Custom server saved"
+                        when {
+                            server == null -> "Invalid server"
+                            server.plain -> "not encrypted"
+                            else -> "Custom server saved"
+                        }
                     } else {
-                        "https://… or tls://… or a plain IPv4 address"
+                        "https://… (DNS over HTTPS) or tls://… (DNS over TLS)"
                     },
                     selected = filter.id == Filters.OWN,
                 ),
             )
         }
-        val applied = filter.applied
+        val applied = filter.appliedFor(defaultId, assigned)
         val summary = when {
             filter.id == null -> "Each provider's own blocking"
             server == null -> "not applied"
-            !applied -> "not applied"
-            else -> buildString {
-                append(server.name)
+            !applied -> "${server.name} · not applied"
+            else -> {
                 val scopes = buildList {
                     if (filter.routes) add("VPN routes")
-                    if (filter.direct) add("Direct default")
-                    if (filter.directApps || filter.apps.values.any { it }) add("Direct apps")
+                    if (filter.direct && defaultId == DIRECT) add("Direct default")
+                    if (filter.directApps && directPkgs.isNotEmpty() || filter.apps.any { (pkg, on) -> on && pkg in directPkgs }) add("Direct apps")
                 }
-                if (scopes.isNotEmpty()) append(" · ${scopes.joinToString(" and ")}")
+                listOfNotNull(server.name.takeIf { scopes.isNotEmpty() }, scopes.joinToString(" and ").takeIf { it.isNotEmpty() })
+                    .joinToString(" · ")
+                    .ifEmpty { "${server.name} · not applied" }
             }
         }
-        val hint = when {
-            filter.id == Filters.OWN && filter.direct && !filter.directApps && server != null && server.plain.not() && server.tls != null && !Filters.byName(server) -> server.privateDns
-            filter.id == "nextdns" && server != null && filter.direct && !filter.directApps -> server.privateDns
+        val providerNames = if (filter.routes && server != null) {
+            setup.routes.filter { route ->
+                route.kind == ROUTE_KIND_PROVIDER && route.provider?.let { Providers.get(it)?.protection != null } == true
+            }.mapNotNull { route -> route.provider?.let { Providers.get(it)?.name } }.distinct().sorted()
+        } else emptyList()
+        val providerNote = if (filter.routes && server != null) {
+            "Off while the filter is on for VPN routes" + if (providerNames.isNotEmpty()) " (${providerNames.joinToString(", ")})" else ""
+        } else null
+        val privateDns = server?.privateDns?.takeIf { throughPkgs.isEmpty() }
+        val privateNote = when {
+            privateDns == null -> null
+            throughPkgs.isNotEmpty() -> "Direct apps pass through taildots for the filter; Android's Private DNS stays off for them."
             else -> null
         }
-        val providerNote = if (filter.routes && server != null) {
-            "Off while filter is on for VPN routes"
-        } else null
+        val hint = privateDns?.takeIf { throughPkgs.isEmpty() }
+        val appRows = if (server == null) emptyList() else directPkgs.map { pkg ->
+            FilterAppRow(
+                packageName = pkg,
+                label = installedApps?.firstOrNull { it.packageName == pkg }?.label ?: VpnApps.appLabel(companionGateway, pkg),
+                through = filter.throughAssigned(pkg, assigned),
+                override = filter.apps[pkg],
+            )
+        }
+        val directNote = when {
+            server == null || (directPkgs.isEmpty() && !filter.directApps && filter.apps.isEmpty()) -> null
+            filter.directApps -> "Direct apps pass through taildots for the filter, unless set Outside."
+            filter.apps.values.any { it } -> "Only Direct apps set Through taildots pass through for the filter."
+            else -> "Direct apps stay outside taildots and use the phone's DNS."
+        }
         _state.update {
             it.copy(
                 filterOptions = options,
                 filterSummary = summary,
-                filterValue = if (filter.id == Filters.OWN || filter.id == "nextdns") filter.value else "",
                 filterRoutes = filter.routes,
                 filterDirect = filter.direct,
                 filterDirectApps = filter.directApps,
                 filterNotApplied = filter.id != null && !applied,
                 filterPrivateDnsHint = hint,
                 filterProviderNote = providerNote,
+                filterProviders = providerNames,
+                filterDirectAppRows = appRows,
+                filterDirectPkgs = directPkgs,
+                filterDirectNote = privateNote ?: directNote,
+                filterBusy = false,
             )
         }
+        rebuildFilterAppPicker()
     }
 
     fun selectFilter(id: String?) {
@@ -2536,11 +2604,11 @@ class VpnViewModel(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(filterBusy = true, providerError = null) }
+            _state.update { it.copy(filterBusy = true, filterError = null, providerError = null) }
             val result = withContext(ioDispatcher) { controller.setFilterSelection(id, "") }
             when (result) {
                 is VpnRouteResult.Success -> _state.update { it.copy(filterBusy = false) }
-                is VpnRouteResult.Invalid -> _state.update { it.copy(filterBusy = false, filterValueError = result.message) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(filterBusy = false, filterError = result.message) }
                 is VpnRouteResult.SaveFailed -> _state.update { it.copy(filterBusy = false, localError = result.message) }
                 is VpnRouteResult.Unreadable -> _state.update { it.copy(filterBusy = false, localError = result.message) }
                 else -> _state.update { it.copy(filterBusy = false) }
@@ -2560,7 +2628,7 @@ class VpnViewModel(
         val id = _state.value.filterValueDialogId ?: return
         val value = _state.value.filterValueInput
         viewModelScope.launch {
-            _state.update { it.copy(filterBusy = true, filterValueError = null) }
+            _state.update { it.copy(filterBusy = true, filterValueError = null, filterError = null) }
             val result = withContext(ioDispatcher) { controller.setFilterSelection(id, value) }
             when (result) {
                 is VpnRouteResult.Success -> _state.update { it.copy(filterBusy = false, filterValueDialogId = null, filterValueInput = "", filterValueError = null) }
@@ -2578,18 +2646,80 @@ class VpnViewModel(
 
     fun setFilterDirectApps(through: Boolean) = applyFilterMutation { controller.setFilterDirectApps(through) }
 
+    fun setFilterAppOverride(packageName: String, through: Boolean?) =
+        applyFilterMutation { controller.setFilterAppOverride(packageName, through) }
+
     private fun applyFilterMutation(block: suspend () -> VpnRouteResult) {
         viewModelScope.launch {
-            _state.update { it.copy(filterBusy = true) }
+            _state.update { it.copy(filterBusy = true, filterError = null) }
             val result = withContext(ioDispatcher) { block() }
             when (result) {
                 is VpnRouteResult.Success -> _state.update { it.copy(filterBusy = false) }
-                is VpnRouteResult.Invalid -> _state.update { it.copy(filterBusy = false, localError = result.message) }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(filterBusy = false, filterError = result.message) }
                 is VpnRouteResult.SaveFailed -> _state.update { it.copy(filterBusy = false, localError = result.message) }
                 is VpnRouteResult.Unreadable -> _state.update { it.copy(filterBusy = false, localError = result.message) }
                 else -> _state.update { it.copy(filterBusy = false) }
             }
         }
+    }
+
+    fun openFilterAppPicker() {
+        _state.update { it.copy(filterAppPickerVisible = true, filterAppQuery = "", filterAppPickerError = null) }
+        rebuildFilterAppPicker()
+        if (installedApps == null && appSource != null) loadFilterAppPickerApps()
+    }
+
+    fun closeFilterAppPicker() {
+        _state.update { it.copy(filterAppPickerVisible = false, filterAppQuery = "", filterAppPickerError = null) }
+    }
+
+    fun onFilterAppQueryChange(value: String) {
+        _state.update { it.copy(filterAppQuery = value) }
+        rebuildFilterAppPicker()
+    }
+
+    private fun loadFilterAppPickerApps() {
+        val source = appSource ?: return
+        _state.update { it.copy(filterAppPickerLoading = true, filterAppPickerError = null) }
+        viewModelScope.launch {
+            val apps = runCatching { withContext(ioDispatcher) { source.load() } }.getOrNull()
+            if (apps == null) {
+                _state.update { it.copy(filterAppPickerLoading = false, filterAppPickerError = "Couldn't load installed apps. Try again.") }
+                return@launch
+            }
+            installedApps = apps
+            _state.update { it.copy(filterAppPickerLoading = false, filterAppPickerError = null) }
+            rebuildFilterAppPicker()
+            rebuildApps()
+            rebuildProtection()
+        }
+    }
+
+    fun retryFilterAppPicker() {
+        loadFilterAppPickerApps()
+    }
+
+    private fun rebuildFilterAppPicker() {
+        val ui = _state.value
+        if (!ui.filterAppPickerVisible) return
+        val setup = currentSetup ?: run {
+            _state.update { it.copy(filterAppPickerRows = emptyList()) }
+            return
+        }
+        val active = setup.activeProfile
+        val assigned = active?.apps.orEmpty()
+        val query = ui.filterAppQuery.trim()
+        val rows = assigned.filterValues { it == DIRECT }.keys.map { pkg ->
+            FilterAppRow(
+                packageName = pkg,
+                label = installedApps?.firstOrNull { it.packageName == pkg }?.label ?: VpnApps.appLabel(companionGateway, pkg),
+                through = setup.filter.throughAssigned(pkg, assigned),
+                override = setup.filter.apps[pkg],
+            )
+        }.filter { row ->
+            query.isEmpty() || row.label.contains(query, true) || row.packageName.contains(query, true)
+        }.sortedWith(compareBy({ it.label.lowercase(Locale.US) }, { it.packageName }))
+        _state.update { it.copy(filterAppPickerRows = rows) }
     }
 
     fun openRouteVia(routeId: String) {
@@ -4413,7 +4543,7 @@ class VpnViewModel(
                         route.providerProtocol?.takeIf { it.isNotBlank() }?.let { proto ->
                             provider?.protocols?.firstOrNull { it.key == proto }?.label ?: proto.replace('_', ' ')
                         },
-                    ).joinToString(" · ")
+                    ).joinToString(" · ") + if (filterCoversProvider(currentSetup, route)) " · blocking off while filter is on" else ""
                     unavailable = when {
                         !signedIn -> "Sign in to ${provider?.name ?: "the provider"}."
                         route.providerUnavailable != null -> route.providerUnavailable
@@ -4468,6 +4598,13 @@ class VpnViewModel(
         if (message.isEmpty() || message.length > 240) return "Check its settings."
         if (message.any { it == '\n' || it == '\r' || it.isISOControl() }) return "Check its settings."
         return message
+    }
+
+    private fun filterCoversProvider(setup: VpnSetup?, route: VpnRoute): Boolean {
+        val filter = setup?.filter ?: return false
+        if (route.kind != ROUTE_KIND_PROVIDER || filter.routes.not() || filter.server() == null) return false
+        val provider = route.provider?.let { Providers.get(it) } ?: return false
+        return provider.protection != null
     }
 
     private fun effectiveLockdown(): Boolean = _state.value.lockdown || controller.lockdown()
@@ -4611,6 +4748,9 @@ class VpnViewModel(
                 sharedUidNote = sharedNote,
                 directInside = assignment == DIRECT && (effectiveLockdown() || sharedPackages.isNotEmpty()),
                 assignable = assignable,
+                filterNote = if (assignment == DIRECT && setup.filter.server() != null) {
+                    if (setup.filter.throughAssigned(pkg, active.apps)) "through for DNS filter" else "outside for DNS filter"
+                } else null,
             )
         }.sortedWith(
             compareBy<VpnAppRow>({ !it.installed }, { it.label.lowercase(Locale.US) }, { it.packageName }),

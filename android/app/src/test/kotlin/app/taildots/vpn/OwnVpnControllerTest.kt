@@ -471,4 +471,122 @@ class OwnVpnControllerTest {
         assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
         assertEquals(3, h.store.readySetup()!!.routes.count { it.kind == ROUTE_KIND_TAILNET })
     }
+
+    @Test
+    fun dnsFilterPersistsValidatesAppliesLiveRollsBackAndSerializes() = runBlocking {
+        val h = harness()
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterSelection("quad9"))
+        var filter = h.store.readySetup()!!.filter
+        assertEquals("quad9", filter.id)
+        assertTrue(filter.routes)
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterDirect(true))
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterDirectApps(true))
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterAppOverride(" com.example.direct ", false))
+        filter = h.store.readySetup()!!.filter
+        assertTrue(filter.direct)
+        assertTrue(filter.directApps)
+        assertEquals(mapOf("com.example.direct" to false), filter.apps)
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterAppOverride("com.example.direct", null))
+        assertTrue(h.store.readySetup()!!.filter.apps.isEmpty())
+        assertInvalid(h.controller.setFilterSelection("nextdns", "bad-id"), "NextDNS")
+        assertInvalid(h.controller.setFilterSelection(Filters.OWN, "http://bad"), "https://")
+        assertInvalid(h.controller.setFilterSelection("nope"), "filter")
+        assertInvalid(h.controller.setFilter(VpnFilter(id = "nextdns", value = "")), "NextDNS")
+        assertEquals("quad9", h.store.readySetup()!!.filter.id)
+        assertEquals("Quad9 · VPN routes", h.controller.filterDraftStatus().first)
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterRoutes(false))
+        assertEquals("not applied", h.controller.filterDraftStatus().first)
+        assertEquals(VpnRouteResult.Success, h.controller.setFilterSelection(null))
+        filter = h.store.readySetup()!!.filter
+        assertNull(filter.id)
+        assertTrue(filter.direct)
+        assertTrue(filter.directApps)
+        assertFalse(filter.routes)
+        assertEquals("Each provider's own blocking", h.controller.filterDraftStatus().first)
+
+        val dir = tempDir()
+        val keys = InMemoryVpnKeyProvider()
+        val store = VpnStore(dir, keys)
+        store.load()
+        val setup = VpnSetup(
+            routes = listOf(VpnRoute("a", "Route A", "test")),
+            profiles = listOf(VpnProfile(INITIAL_PROFILE_ID, "Default", defaultRouteId = "a")),
+            filter = VpnFilter(id = Filters.OWN, value = "https://secret.example/private-path", routes = true),
+        )
+        assertTrue(store.update { setup } is VpnStoreResult.Success)
+        val raw = String(File(dir, "setup.bin").readBytes(), Charsets.ISO_8859_1)
+        assertFalse(raw.contains("secret.example"))
+        assertFalse(raw.contains("private-path"))
+        val reopened = VpnStore(dir, keys).load() as VpnStoreState.Ready
+        assertEquals("https://secret.example/private-path", reopened.setup.filter.value)
+
+        val h2 = harness()
+        assertNull(h2.controller.requestConnect())
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+        val before = h2.launcher.commands.size
+        assertEquals(VpnRouteResult.Success, h2.controller.setFilterSelection("quad9"))
+        assertTrue(h2.launcher.commands.size > before)
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+        assertTrue(h2.engine.started.last().contains("\"server\":\"9.9.9.9\""))
+        h2.engine.startFailure = { config -> if (config.contains("\"server\":\"94.140.14.14\"")) IllegalStateException("engine failed") else null }
+        val failed = h2.controller.setFilterSelection("adguard")
+        assertInvalid(failed, "DNS filter")
+        assertEquals("quad9", h2.store.readySetup()!!.filter.id)
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+        h2.engine.startFailure = null
+        h2.controller.pause(PAUSE_MINUTES_5)
+        val pausedCommands = h2.launcher.commands.size
+        assertEquals(VpnRouteResult.Success, h2.controller.setFilterDirect(true))
+        assertEquals(pausedCommands, h2.launcher.commands.size)
+        assertTrue(h2.store.readySetup()!!.filter.direct)
+        assertEquals(VpnPhase.Paused, h2.stateStore.state.value.phase)
+        h2.controller.disconnect()
+        assertEquals(VpnRouteResult.Success, h2.controller.setFilterRoutes(false))
+        assertEquals(VpnPhase.Off, h2.stateStore.state.value.phase)
+        assertFalse(h2.store.readySetup()!!.filter.routes)
+    }
+
+    @Test
+    fun dnsFilterFailedSaveKeepsPreviousAndLiveApplyIsSerializedWithProfile() = runBlocking {
+        var failWrites = false
+        val dir = tempDir()
+        val keys = InMemoryVpnKeyProvider()
+        val store = VpnStore(dir, keys, writer = { target, bytes ->
+            if (failWrites) throw java.io.IOException("disk full")
+            atomicWriteFile(target, bytes)
+        })
+        store.load()
+        val stateStore = VpnStateStore()
+        val markers = FakeVpnMarkers()
+        val scheduler = FakeVpnScheduler()
+        val engine = FakeVpnEngine()
+        val notifier = FakeVpnNotifier()
+        val compiler = Compiler(mapOf("test" to FakeRouteCompiler()))
+        val runtime = VpnRuntime(
+            store, compiler, VpnEngineFactory { engine }, FakeTunHost(), stateStore, notifier, markers, scheduler,
+            FakeVpnClock(), FakeVpnConsentChecker(), FakeVpnFlagsProvider(), "app.taildots", "",
+        )
+        val launcher = FakeVpnServiceLauncher().also { it.wire(runtime) }
+        val controller = VpnController(
+            store, FakeConsentGateway(), launcher, stateStore, markers, scheduler, Dispatchers.Unconfined,
+            idGenerator = { "route-${idCounter++}" },
+        )
+        assertNull(controller.requestConnect())
+        assertEquals(VpnPhase.Blocked, stateStore.state.value.phase)
+        assertEquals(VpnRouteResult.Success, controller.addWireGuardRoute("Home", wgConfig()))
+        val wg = store.readySetup()!!.routes.first { it.kind == ROUTE_KIND_WIREGUARD }
+        assertEquals(VpnRouteResult.Success, controller.setDefaultRoute(wg.id))
+        assertEquals(VpnPhase.On, stateStore.state.value.phase)
+        failWrites = true
+        val failed = controller.setFilterSelection("quad9")
+        assertTrue(failed is VpnRouteResult.SaveFailed)
+        assertNull(store.readySetup()!!.filter.id)
+        failWrites = false
+        assertTrue(controller.retrySave())
+        assertEquals(VpnRouteResult.Success, controller.setFilterSelection("quad9"))
+        val ids = launcher.commands.map { it.commandId }
+        assertEquals(ids.sorted(), ids)
+        assertEquals(ids.distinct().size, ids.size)
+        assertEquals(VpnPhase.On, stateStore.state.value.phase)
+    }
 }

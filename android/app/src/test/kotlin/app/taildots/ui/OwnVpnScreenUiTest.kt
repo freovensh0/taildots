@@ -501,7 +501,7 @@ class OwnVpnScreenUiTest {
         )
         compose.onNodeWithTag("vpn_error").assertIsDisplayed()
         compose.onNodeWithText("Route 'Phone' can't be used: The proxy app isn't installed.").assertIsDisplayed()
-        compose.onNodeWithTag("vpn_applying").assertIsDisplayed()
+        compose.onNodeWithTag("vpn_applying").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("vpn_socks5_dialog").assertIsDisplayed()
         compose.waitForIdle()
         compose.runOnUiThread { backDispatcher?.onBackPressed() }

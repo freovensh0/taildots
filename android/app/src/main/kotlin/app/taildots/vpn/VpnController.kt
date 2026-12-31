@@ -1166,8 +1166,9 @@ class VpnController(
 
     suspend fun setFilter(filter: VpnFilter): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
-        val next = setup.copy(filter = filter)
-        writeRouteChange(next, reload = true)
+        val error = filterProblem(filter)
+        if (error != null) return@withLock VpnRouteResult.Invalid(error)
+        writeLiveRouteChange(setup, setup.copy(filter = filter), "DNS filter")
     }
 
     suspend fun setFilterSelection(id: String?, value: String = ""): VpnRouteResult = mutex.withLock {
@@ -1178,13 +1179,24 @@ class VpnController(
         if (id == Filters.OWN && Filters.own(value) == null) {
             return@withLock VpnRouteResult.Invalid("Enter an https:// or tls:// server or a plain IPv4 address.")
         }
-        val current = setup.filter
-        val nextFilter = if (id == null) {
-            current.copy(id = null)
-        } else {
-            current.copy(id = id, value = if (id == Filters.OWN || id == "nextdns") value.trim() else current.value, routes = if (current.id == null) true else current.routes)
+        if (id != null && id != Filters.OWN && id != "nextdns" && Filters.get(id) == null) {
+            return@withLock VpnRouteResult.Invalid("Choose a DNS filter from the list.")
         }
-        writeRouteChange(setup.copy(filter = nextFilter), reload = true)
+        val next = setup.filter.chosen(id, value)
+        val error = filterProblem(next)
+        if (error != null) return@withLock VpnRouteResult.Invalid(error)
+        writeLiveRouteChange(setup, setup.copy(filter = next), "DNS filter")
+    }
+
+    private fun filterProblem(filter: VpnFilter): String? = when {
+        filter.id == null -> null
+        filter.id == "nextdns" && !Filters.validNextDns(filter.value) ->
+            "Enter a NextDNS profile ID of 1 to 32 letters or digits."
+        filter.id == Filters.OWN && Filters.own(filter.value) == null ->
+            "Enter an https:// or tls:// server or a plain IPv4 address."
+        filter.id != Filters.OWN && filter.id != "nextdns" && Filters.get(filter.id) == null ->
+            "Choose a DNS filter from the list."
+        else -> null
     }
 
     suspend fun setFilterRoutes(enabled: Boolean): VpnRouteResult = setFilterFlag { it.copy(routes = enabled) }
@@ -1194,14 +1206,20 @@ class VpnController(
     suspend fun setFilterDirectApps(through: Boolean): VpnRouteResult = setFilterFlag { it.copy(directApps = through) }
 
     suspend fun setFilterAppOverride(packageName: String, through: Boolean?): VpnRouteResult = setFilterFlag { filter ->
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return@setFilterFlag filter
         val apps = filter.apps.toMutableMap()
-        if (through == null) apps.remove(packageName) else apps[packageName] = through
+        if (through == null) apps.remove(pkg) else apps[pkg] = through
         filter.copy(apps = apps)
     }
 
     private suspend fun setFilterFlag(transform: (VpnFilter) -> VpnFilter): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
-        writeRouteChange(setup.copy(filter = transform(setup.filter)), reload = true)
+        val next = transform(setup.filter)
+        val error = filterProblem(next)
+        if (error != null) return@withLock VpnRouteResult.Invalid(error)
+        if (next == setup.filter) return@withLock VpnRouteResult.Success
+        writeLiveRouteChange(setup, setup.copy(filter = next), "DNS filter")
     }
 
     suspend fun filterDraftStatus(): Pair<String, String?> {
@@ -1211,12 +1229,15 @@ class VpnController(
         return when {
             filter.id == null -> "Each provider's own blocking" to null
             server == null -> "not applied" to null
-            !filter.applied -> "not applied" to null
+            !filter.appliedFor(setup.activeProfile?.defaultRouteId, setup.activeProfile?.apps.orEmpty()) -> "not applied" to null
             else -> {
+                val active = setup.activeProfile
+                val assigned = active?.apps.orEmpty()
+                val directPkgs = assigned.filterValues { it == DIRECT }.keys
                 val scopes = buildList {
                     if (filter.routes) add("VPN routes")
-                    if (filter.direct) add("Direct default")
-                    if (filter.directApps || filter.apps.values.any { it }) add("Direct apps")
+                    if (filter.direct && active?.defaultRouteId == DIRECT) add("Direct default")
+                    if (filter.directApps && directPkgs.isNotEmpty() || filter.apps.any { (pkg, on) -> on && pkg in directPkgs }) add("Direct apps")
                 }.joinToString(" and ")
                 "${server.name} · $scopes" to null
             }

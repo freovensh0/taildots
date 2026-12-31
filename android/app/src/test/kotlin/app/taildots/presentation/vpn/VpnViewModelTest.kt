@@ -5,6 +5,11 @@ import app.taildots.core.CoreBridgeProvider
 import app.taildots.testing.FakeCoreBridge
 import app.taildots.testing.MainDispatcherRule
 import app.taildots.vpn.Compiler
+import app.taildots.vpn.DIRECT
+import app.taildots.vpn.Filters
+import app.taildots.vpn.ROUTE_KIND_PROVIDER
+import app.taildots.vpn.VpnFilter
+import app.taildots.vpn.FakeAppGateway
 import app.taildots.vpn.FakeRouteCompiler
 import app.taildots.vpn.FakeTunHost
 import app.taildots.vpn.FakeVpnClock
@@ -687,5 +692,167 @@ class VpnViewModelTest {
         h.vm.removeRoute(tailnet.id)
         mainRule.runCurrent()
         assertTrue(h.vm.state.value.routes.none { it.id == tailnet.id })
+    }
+
+    @Test
+    fun dnsFilterFlowSelectsDialogScopesExceptionsPickerAndProviderDisabledState() {
+        val setup = VpnSetup(
+            routes = listOf(
+                VpnRoute("a", "Route A", "test"),
+                VpnRoute(
+                    "p-nord", "Nord", ROUTE_KIND_PROVIDER, provider = "nord",
+                    providerLocation = app.taildots.vpn.provider.ProviderLocation("nord", countryCode = "SE", country = "Sweden"),
+                ),
+            ),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "a", apps = mapOf("com.example.alpha" to DIRECT))),
+        )
+        val bridge = FakeCoreBridge().apply { tailscaleStatusJson = runningTailnetJson }
+        val h = harness(setup, coreBridge = bridge)
+        val coreProvider = object : CoreBridgeProvider {
+            override fun current() = bridge
+        }
+        val gateway = FakeAppGateway()
+        val source = app.taildots.vpn.FakeVpnAppSource()
+        val vm = VpnViewModel(
+            controller = h.controller,
+            store = h.store,
+            stateStore = h.stateStore,
+            now = { 1_700_000_000_000L },
+            tickIntervalMs = 1_000_000L,
+            coreProvider = coreProvider,
+            ioDispatcher = Dispatchers.Unconfined,
+            companionGateway = gateway,
+            appSource = source,
+        )
+        mainRule.runCurrent()
+        vm.openProtection()
+        assertTrue(vm.state.value.protectionVisible)
+        assertEquals("Each provider's own blocking", vm.state.value.filterSummary)
+        assertEquals(8, vm.state.value.filterOptions.size)
+        assertEquals("none", vm.state.value.filterOptions.first().id ?: "none")
+        assertTrue(vm.state.value.filterOptions.first().selected)
+
+        vm.selectFilter("nextdns")
+        assertTrue(vm.state.value.filterValueDialogId == "nextdns")
+        vm.onFilterValueChange("bad-id")
+        vm.saveFilterValue()
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.filterValueError.orEmpty().contains("NextDNS"))
+        assertEquals("nextdns", vm.state.value.filterValueDialogId)
+        assertNull(h.store.readySetup()!!.filter.id)
+        vm.dismissFilterValueDialog()
+        assertNull(vm.state.value.filterValueDialogId)
+
+        vm.selectFilter("quad9")
+        mainRule.runCurrent()
+        assertEquals("quad9", h.store.readySetup()!!.filter.id)
+        assertTrue(h.store.readySetup()!!.filter.routes)
+        assertEquals("Quad9 · VPN routes", vm.state.value.filterSummary)
+        assertFalse(vm.state.value.filterNotApplied)
+        assertEquals(listOf("NordVPN"), vm.state.value.filterProviders)
+        assertTrue(vm.state.value.filterProviderNote.orEmpty().contains("Off while the filter is on"))
+        assertTrue(vm.state.value.filterOptions.first { it.id == "quad9" }.selected)
+
+        vm.setFilterRoutes(false)
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.filterNotApplied)
+        assertEquals("Quad9 · not applied", vm.state.value.filterSummary)
+        assertNull(vm.state.value.filterProviderNote)
+
+        vm.setFilterDirect(true)
+        mainRule.runCurrent()
+        assertFalse(vm.state.value.filterDirectApps)
+        vm.setFilterDirectApps(true)
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.filterDirectApps)
+        assertEquals(1, vm.state.value.filterDirectAppRows.size)
+        assertTrue(vm.state.value.filterDirectAppRows.single().through)
+        assertEquals("through for DNS filter", vm.state.value.appsRows.first { it.packageName == "com.example.alpha" }.filterNote)
+
+        vm.openFilterAppPicker()
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.filterAppPickerVisible)
+        assertEquals(1, vm.state.value.filterAppPickerRows.size)
+        vm.setFilterAppOverride("com.example.alpha", false)
+        mainRule.runCurrent()
+        assertFalse(vm.state.value.filterDirectAppRows.single().through)
+        assertEquals("outside for DNS filter", vm.state.value.appsRows.first { it.packageName == "com.example.alpha" }.filterNote)
+        vm.onFilterAppQueryChange("zzz")
+        assertTrue(vm.state.value.filterAppPickerRows.isEmpty())
+        vm.onFilterAppQueryChange("Alpha")
+        assertEquals(1, vm.state.value.filterAppPickerRows.size)
+        vm.protectionBack()
+        assertFalse(vm.state.value.filterAppPickerVisible)
+        assertTrue(vm.state.value.protectionVisible)
+        vm.protectionBack()
+        assertFalse(vm.state.value.protectionVisible)
+
+        vm.setFilterRoutes(true)
+        vm.selectFilter(Filters.OWN)
+        vm.onFilterValueChange("https://dns.example/secret-path")
+        vm.saveFilterValue()
+        mainRule.runCurrent()
+        assertEquals(Filters.OWN, h.store.readySetup()!!.filter.id)
+        assertTrue(h.store.readySetup()!!.filter.routes)
+        assertEquals("Own DNS server · VPN routes and Direct apps", vm.state.value.filterSummary)
+        assertTrue(vm.state.value.filterOptions.first { it.id == Filters.OWN }.selected)
+        assertNull(vm.state.value.filterPrivateDnsHint)
+        assertTrue(vm.state.value.filterDirectNote.orEmpty().contains("pass through taildots"))
+
+        vm.selectFilter(Filters.OWN)
+        assertEquals("https://dns.example/secret-path", vm.state.value.filterValueInput)
+        vm.onFilterValueChange("http://bad")
+        vm.saveFilterValue()
+        mainRule.runCurrent()
+        assertTrue(vm.state.value.filterValueError.orEmpty().contains("https://"))
+        assertTrue(vm.state.value.filterValueError.orEmpty().isNotBlank())
+
+        val providerSetup = setup.copy(
+            routes = setup.routes + VpnRoute(
+                "p-mull", "Mullvad", ROUTE_KIND_PROVIDER, provider = "mullvad",
+                providerLocation = app.taildots.vpn.provider.ProviderLocation("mullvad", countryCode = "SE", country = "Sweden"),
+            ),
+            providerAccounts = mapOf("mullvad" to "{}"),
+            providerCatalogs = mapOf("mullvad" to app.taildots.vpn.provider.ProviderCatalog(emptyList(), 1)),
+        )
+        val h2 = harness(providerSetup)
+        val vm2 = VpnViewModel(
+            controller = h2.controller,
+            store = h2.store,
+            stateStore = h2.stateStore,
+            now = { 1_700_000_000_000L },
+            tickIntervalMs = 1_000_000L,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+        mainRule.runCurrent()
+        vm2.setFilterRoutes(true)
+        vm2.selectFilter("quad9")
+        mainRule.runCurrent()
+        vm2.openProviderPage("mullvad")
+        mainRule.runCurrent()
+        val protect = vm2.state.value.providerOptions.first { it.key == "protect" }
+        assertEquals("off", protect.selected)
+        assertTrue(protect.disabledReason.orEmpty().contains("Off while the DNS filter is on for VPN routes"))
+        vm2.setFilterRoutes(false)
+        mainRule.runCurrent()
+        val restored = vm2.state.value.providerOptions.first { it.key == "protect" }
+        assertNull(restored.disabledReason)
+    }
+
+    @Test
+    fun dnsFilterErrorStatesAndOwnValueNeverLeaksIntoSummary() {
+        val setup = VpnSetup(
+            routes = listOf(VpnRoute("a", "Route A", "test")),
+            profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "a")),
+            filter = VpnFilter(id = Filters.OWN, value = "tls://dns.example", routes = true),
+        )
+        val h = harness(setup)
+        h.vm.openProtection()
+        assertEquals("Own DNS server · VPN routes", h.vm.state.value.filterSummary)
+        assertEquals("dns.example", h.vm.state.value.filterPrivateDnsHint)
+        h.vm.setFilterRoutes(false)
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.filterNotApplied)
+        assertEquals("Own DNS server · not applied", h.vm.state.value.filterSummary)
     }
 }
