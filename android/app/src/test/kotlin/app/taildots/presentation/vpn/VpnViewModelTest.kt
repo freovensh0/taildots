@@ -98,6 +98,8 @@ class VpnViewModelTest {
         corrupt: Boolean = false,
         gatewayIntent: Intent? = null,
         coreBridge: FakeCoreBridge? = null,
+        wifiChecks: () -> Triple<Boolean, Boolean, Boolean> = { Triple(false, false, false) },
+        wifiStatus: () -> app.taildots.vpn.WifiStatus = { app.taildots.vpn.WifiStatus() },
     ): Harness {
         val dir = tempDir()
         val keys = InMemoryVpnKeyProvider()
@@ -160,6 +162,8 @@ class VpnViewModelTest {
             tickIntervalMs = 1_000_000L,
             coreProvider = coreProvider,
             ioDispatcher = Dispatchers.Unconfined,
+            wifiChecks = wifiChecks,
+            wifiStatus = wifiStatus,
         )
         mainRule.runCurrent()
         return Harness(store, controller, consentGateway, stateStore, vm, notifier)
@@ -925,5 +929,156 @@ class VpnViewModelTest {
         h3.vm.openRouteVia("ov")
         assertTrue(h3.vm.state.value.viaChoices.size == 1)
         assertTrue(h3.vm.state.value.viaProblem.orEmpty().contains("Only WireGuard"))
+    }
+
+    @Test
+    fun profilesFlowRulesPickersReassignTypeAddAndDeleteNote() {
+        val base = VpnSetup(
+            routes = listOf(VpnRoute("a", "Route A", "test")),
+            profiles = listOf(
+                VpnProfile("default", "Default", defaultRouteId = "a"),
+                VpnProfile("p-second", "Second", defaultRouteId = "a"),
+                VpnProfile("p-empty", "Empty"),
+            ),
+            activeProfileId = "default",
+        )
+        var checks = Triple(true, true, true)
+        val h = harness(
+            base,
+            wifiChecks = { checks },
+            wifiStatus = { app.taildots.vpn.WifiStatus(wifi = true, name = "Office", secure = true) },
+        )
+        h.vm.openProfiles()
+        assertTrue(h.vm.state.value.profilesVisible)
+        assertTrue(h.vm.state.value.profiles.all { it.ready == (it.id != "p-empty") })
+        h.vm.setPerWifi(true)
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.perWifi)
+        h.vm.openNetworkPicker("wifi")
+        assertEquals("On any other Wi-Fi, switch to", h.vm.state.value.networkPickerTitle)
+        assertEquals(listOf("Don't switch", "Default", "Second"), h.vm.state.value.networkPickerChoices.map { it.first })
+        h.vm.chooseNetworkProfile("p-second")
+        mainRule.runCurrent()
+        assertNull(h.vm.state.value.networkPickerKey)
+        assertEquals("p-second", h.store.readySetup()!!.onNet["wifi"])
+        assertTrue(h.vm.state.value.networkRules.first { it.key == "wifi" }.profileLabel == "Second")
+        h.vm.openNetworkPicker("mobile")
+        assertEquals("On mobile data, switch to", h.vm.state.value.networkPickerTitle)
+        h.vm.chooseNetworkProfile("default")
+        mainRule.runCurrent()
+        assertEquals("default", h.store.readySetup()!!.onNet["mobile"])
+        // add current wifi and remove
+        h.vm.refreshProfilesWifi()
+        assertEquals("Office", h.vm.state.value.addCurrentWifi?.addName)
+        h.vm.addCurrentWifi()
+        assertEquals("On Office, switch to", h.vm.state.value.networkPickerTitle)
+        h.vm.chooseNetworkProfile("p-second")
+        mainRule.runCurrent()
+        assertEquals("p-second", h.store.readySetup()!!.onWifi["Office"])
+        // reassign a named Wi-Fi shows the move confirmation
+        h.vm.openNetworkPicker("wifi:Office")
+        assertEquals("On Office, switch to", h.vm.state.value.networkPickerTitle)
+        h.vm.chooseNetworkProfile("default")
+        assertNotNull(h.vm.state.value.wifiReassign)
+        assertTrue(h.vm.state.value.wifiReassign!!.title.contains("Office"))
+        h.vm.dismissWifiReassign()
+        assertNull(h.vm.state.value.wifiReassign)
+        assertEquals("p-second", h.store.readySetup()!!.onWifi["Office"])
+        h.vm.openNetworkPicker("wifi:Office")
+        h.vm.chooseNetworkProfile("default")
+        assertNotNull(h.vm.state.value.wifiReassign)
+        h.vm.confirmWifiReassign()
+        mainRule.runCurrent()
+        assertEquals("default", h.store.readySetup()!!.onWifi["Office"])
+        // typed name validation and picker
+        h.vm.openTypeWifiName()
+        h.vm.submitTypedWifiName()
+        assertEquals("Type a Wi-Fi name.", h.vm.state.value.wifiTypeError)
+        h.vm.onWifiTypeInputChange("bad\nname")
+        h.vm.submitTypedWifiName()
+        assertEquals("A Wi-Fi name can't have control characters.", h.vm.state.value.wifiTypeError)
+        h.vm.onWifiTypeInputChange("x".repeat(33))
+        h.vm.submitTypedWifiName()
+        assertEquals("A Wi-Fi name is at most 32 bytes.", h.vm.state.value.wifiTypeError)
+        h.vm.onWifiTypeInputChange("Home-5G")
+        h.vm.submitTypedWifiName()
+        assertFalse(h.vm.state.value.wifiTypeDialogVisible)
+        assertEquals("On Home-5G, switch to", h.vm.state.value.networkPickerTitle)
+        h.vm.chooseNetworkProfile("default")
+        mainRule.runCurrent()
+        assertEquals("default", h.store.readySetup()!!.onWifi["Home-5G"])
+        h.vm.removeWifiRule("Home-5G")
+        mainRule.runCurrent()
+        assertNull(h.store.readySetup()!!.onWifi["Home-5G"])
+        // permission missing disables add current with reason
+        checks = Triple(false, true, true)
+        h.vm.refreshProfilesWifi()
+        assertFalse(h.vm.state.value.addCurrentWifi!!.enabled)
+        assertTrue(h.vm.state.value.addCurrentWifi!!.sub.contains("Can't read"))
+        // info dialog and back steps
+        assertNull(h.vm.state.value.wifiReassign)
+        assertFalse(h.vm.state.value.wifiTypeDialogVisible)
+        assertNull(h.vm.state.value.networkPickerKey)
+        assertNull(h.vm.state.value.profileDeleteId)
+        h.vm.openProfilesInfo()
+        assertTrue(h.vm.state.value.profilesInfoVisible)
+        h.vm.profilesBack()
+        assertFalse(h.vm.state.value.profilesInfoVisible)
+        h.vm.openNetworkPicker("wifi")
+        h.vm.profilesBack()
+        assertNull(h.vm.state.value.networkPickerKey)
+        h.vm.openTypeWifiName()
+        h.vm.profilesBack()
+        assertFalse(h.vm.state.value.wifiTypeDialogVisible)
+        // delete note for a profile referenced by rules
+        h.vm.requestDeleteProfile("p-second")
+        assertEquals("p-second", h.vm.state.value.profileDeleteId)
+        assertEquals("Rules pointing to Second will be removed.", h.vm.state.value.profileDeleteNote)
+        h.vm.confirmDeleteProfile()
+        mainRule.runCurrent()
+        assertNull(h.store.readySetup()!!.profiles.firstOrNull { it.id == "p-second" })
+        assertNull(h.store.readySetup()!!.onNet["wifi"])
+        assertEquals("default", h.store.readySetup()!!.onWifi["Office"])
+        h.vm.requestDeleteProfile("p-empty")
+        assertNull(h.vm.state.value.profileDeleteNote)
+        h.vm.dismissDeleteProfile()
+        assertNull(h.vm.state.value.profileDeleteId)
+        h.vm.setNetworkRule("mobile", null)
+        mainRule.runCurrent()
+        assertNull(h.store.readySetup()!!.onNet["mobile"])
+        h.vm.setPerWifi(false)
+        mainRule.runCurrent()
+        assertFalse(h.vm.state.value.perWifi)
+        h.vm.dismissNotSwitched()
+        h.vm.closeProfiles()
+        assertFalse(h.vm.state.value.profilesVisible)
+        assertNull(h.vm.state.value.networkError)
+    }
+
+    @Test
+    fun profileRuleErrorsAndNotSwitchedCardFromFlow() {
+        val base = routeSetup().copy(profiles = routeSetup().profiles + VpnProfile("p-empty", "Empty"))
+        val h = harness(base)
+        h.vm.openProfiles()
+        h.vm.setPerWifi(true)
+        mainRule.runCurrent()
+        h.vm.openNetworkPicker("wifi")
+        h.vm.chooseNetworkProfile("p-empty")
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.networkError.orEmpty().contains("default route"))
+        h.vm.setNetworkRule("wifi", "p-empty")
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.networkError.orEmpty().contains("default route"))
+        h.vm.setWifiRule("Office", "p-empty")
+        mainRule.runCurrent()
+        assertTrue(h.vm.state.value.networkError.orEmpty().contains("default route"))
+        app.taildots.vpn.AutoSwitch.setNotSwitched(app.taildots.vpn.AutoSwitch.NotSwitched("p-second", "Second", "wifi", 1, "Not switched to Second: blocked"))
+        mainRule.runCurrent()
+        assertEquals("Second", h.vm.state.value.notSwitched?.profileName)
+        assertEquals("Not switched to Second: blocked", h.vm.state.value.notSwitched?.reason)
+        h.vm.dismissNotSwitched()
+        assertNull(h.vm.state.value.notSwitched)
+        assertNull(app.taildots.vpn.AutoSwitch.notSwitched.value)
+        h.vm.closeProfiles()
     }
 }

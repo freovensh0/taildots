@@ -6,6 +6,8 @@ import app.taildots.vpn.config.SubscriptionSource
 import app.taildots.vpn.provider.ProviderLocation
 import app.taildots.vpn.provider.ProviderServer
 import java.util.UUID
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 // Derived from Unbraid vpn and data models, GPL-3.0-or-later.
@@ -84,7 +86,11 @@ data class VpnSetup(
     val tailnetDnsToggle: Boolean = true,
     val tailnetDnsCopy: TailnetDns? = null,
     val onNet: Map<String, String> = emptyMap(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val perWifi: Boolean = false,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val onWifi: Map<String, String> = emptyMap(),
 ) {
     val activeProfile: VpnProfile?
@@ -111,7 +117,7 @@ data class VpnSetup(
     }
 
     companion object {
-        const val FORMAT_VERSION = 2
+        const val FORMAT_VERSION = 12
 
         fun defaultProfile(): VpnProfile = VpnProfile(
             id = INITIAL_PROFILE_ID,

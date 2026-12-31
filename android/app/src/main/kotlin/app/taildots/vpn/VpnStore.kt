@@ -254,6 +254,14 @@ class VpnStore(
         ) {
             return setUnreadable(VpnUnreadableReason.Corrupt)
         }
+        if ((setup.perWifi || setup.onWifi.isNotEmpty()) && setup.version < 12) {
+            return setUnreadable(VpnUnreadableReason.Corrupt)
+        }
+        if (setup.onNet.keys.any { it !in NET_KINDS } || setup.onWifi.size > MAX_WIFI_RULES ||
+            setup.onWifi.keys.any { !NetworkProfiles.validWifiName(it) }
+        ) {
+            return setUnreadable(VpnUnreadableReason.Corrupt)
+        }
         pending = null
         _saveError.value = null
         _state.value = VpnStoreState.Ready(setup)

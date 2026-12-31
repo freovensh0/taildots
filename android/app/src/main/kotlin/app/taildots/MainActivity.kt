@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        runCatching { org.koin.core.context.GlobalContext.get().get<app.taildots.vpn.AutoSwitchCoordinator>().onResume() }
         clipboardController.start()
         coreScope.launch {
             coreLifecycleMutex.withLock {

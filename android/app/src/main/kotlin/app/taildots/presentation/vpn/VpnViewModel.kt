@@ -45,6 +45,10 @@ import app.taildots.vpn.DnsRule
 import app.taildots.vpn.DnsRules
 import app.taildots.vpn.Via
 import app.taildots.vpn.NetworkProfiles
+import app.taildots.vpn.AutoSwitch
+import app.taildots.vpn.SwitchRules
+import app.taildots.vpn.WifiNames
+import app.taildots.vpn.WifiStatus
 import app.taildots.vpn.TailnetDns
 import app.taildots.vpn.TsDns
 import app.taildots.vpn.ROUTE_KIND_TAILNET
@@ -94,6 +98,7 @@ data class VpnProfileRow(
     val id: String,
     val name: String,
     val active: Boolean,
+    val ready: Boolean = false,
 )
 
 data class VpnSubscriptionRow(
@@ -118,9 +123,48 @@ data class VpnSubscriptionEntryRow(
 data class NetworkRuleRow(
     val key: String,
     val label: String,
-    val subtitle: String,
+    val subtitle: String?,
     val profileId: String?,
     val profileLabel: String,
+    val kind: String = "",
+    val named: Boolean = false,
+    val ready: Boolean = true,
+)
+
+data class NetworkNotSwitchedUi(
+    val profileId: String,
+    val profileName: String,
+    val reason: String,
+)
+
+data class WifiReassignUi(
+    val name: String,
+    val profileId: String,
+    val title: String,
+    val body: String,
+    val confirm: String,
+)
+
+data class NetworkProfilesUi(
+    val rules: List<NetworkRuleRow> = emptyList(),
+    val perWifi: Boolean = false,
+    val error: String? = null,
+    val visible: Boolean = false,
+    val infoVisible: Boolean = false,
+    val deleteId: String? = null,
+    val deleteNote: String? = null,
+    val pickerKey: String? = null,
+    val pickerTitle: String = "",
+    val pickerChoices: List<Pair<String, String?>> = emptyList(),
+    val pickerCurrent: String? = null,
+    val typeDialogVisible: Boolean = false,
+    val typeInput: String = "",
+    val typeError: String? = null,
+    val reassign: WifiReassignUi? = null,
+    val checks: Triple<Boolean, Boolean, Boolean> = Triple(false, false, false),
+    val status: WifiStatus = WifiStatus(),
+    val addCurrent: app.taildots.vpn.AddCurrentWifiRow? = null,
+    val notSwitched: NetworkNotSwitchedUi? = null,
 )
 
 data class ViaChoiceRow(
@@ -578,11 +622,27 @@ data class VpnUiState(
     val viaChoices: List<ViaChoiceRow> = emptyList(),
     val viaProblem: String? = null,
     val viaLabel: String = "Straight to the server",
-    val networkRules: List<NetworkRuleRow> = emptyList(),
-    val perWifi: Boolean = false,
-    val networkError: String? = null,
-    val networkRulesVisible: Boolean = false,
+    val profilesUi: NetworkProfilesUi = NetworkProfilesUi(),
 ) {
+    val networkRules: List<NetworkRuleRow> get() = profilesUi.rules
+    val perWifi: Boolean get() = profilesUi.perWifi
+    val networkError: String? get() = profilesUi.error
+    val profilesVisible: Boolean get() = profilesUi.visible
+    val profilesInfoVisible: Boolean get() = profilesUi.infoVisible
+    val profileDeleteId: String? get() = profilesUi.deleteId
+    val profileDeleteNote: String? get() = profilesUi.deleteNote
+    val networkPickerKey: String? get() = profilesUi.pickerKey
+    val networkPickerTitle: String get() = profilesUi.pickerTitle
+    val networkPickerChoices: List<Pair<String, String?>> get() = profilesUi.pickerChoices
+    val networkPickerCurrent: String? get() = profilesUi.pickerCurrent
+    val wifiTypeDialogVisible: Boolean get() = profilesUi.typeDialogVisible
+    val wifiTypeInput: String get() = profilesUi.typeInput
+    val wifiTypeError: String? get() = profilesUi.typeError
+    val wifiReassign: WifiReassignUi? get() = profilesUi.reassign
+    val wifiChecks: Triple<Boolean, Boolean, Boolean> get() = profilesUi.checks
+    val wifiStatus: WifiStatus get() = profilesUi.status
+    val addCurrentWifi: app.taildots.vpn.AddCurrentWifiRow? get() = profilesUi.addCurrent
+    val notSwitched: NetworkNotSwitchedUi? get() = profilesUi.notSwitched
     val bannerError: String?
         get() = error ?: localError
     val unreadable: Boolean get() = unreadableMessage != null
@@ -630,6 +690,8 @@ class VpnViewModel(
     private val companionApps: VpnCompanionAppSource? = null,
     private val companionGateway: VpnCompanionGateway? = null,
     private val appSource: VpnAppSource? = null,
+    private val wifiChecks: () -> Triple<Boolean, Boolean, Boolean> = { Triple(false, false, false) },
+    private val wifiStatus: () -> WifiStatus = { WifiStatus() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VpnUiState())
@@ -648,6 +710,19 @@ class VpnViewModel(
         }
         viewModelScope.launch {
             stateStore.state.collect { applyRuntimeState(it) }
+        }
+        viewModelScope.launch {
+            AutoSwitch.notSwitched.collect { card ->
+                _state.update { ui ->
+                    ui.copy(
+                        profilesUi = ui.profilesUi.copy(
+                            notSwitched = card?.let {
+                                NetworkNotSwitchedUi(it.profileId, it.profileName, it.why)
+                            },
+                        ),
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             while (isActive) {
@@ -2795,29 +2870,113 @@ class VpnViewModel(
         }
     }
 
-    fun openNetworkProfiles() {
-        _state.update { it.copy(networkRulesVisible = true, networkError = null) }
+    fun openProfiles() {
+        refreshProfilesWifi()
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(visible = true, infoVisible = false, error = null, pickerKey = null, typeDialogVisible = false, reassign = null)) }
         rebuildNetworkProfiles()
     }
 
+    fun closeProfiles() {
+        _state.update {
+            it.copy(
+                profilesUi = it.profilesUi.copy(
+                    visible = false,
+                    infoVisible = false,
+                    pickerKey = null,
+                    pickerTitle = "",
+                    pickerChoices = emptyList(),
+                    typeDialogVisible = false,
+                    typeInput = "",
+                    typeError = null,
+                    reassign = null,
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun profilesBack() {
+        val current = _state.value
+        val ui = current.profilesUi
+        when {
+            ui.reassign != null -> _state.update { it.copy(profilesUi = it.profilesUi.copy(reassign = null)) }
+            ui.typeDialogVisible -> _state.update { it.copy(profilesUi = it.profilesUi.copy(typeDialogVisible = false, typeInput = "", typeError = null)) }
+            ui.pickerKey != null -> _state.update { it.copy(profilesUi = it.profilesUi.copy(pickerKey = null, pickerTitle = "", pickerChoices = emptyList())) }
+            ui.infoVisible -> _state.update { it.copy(profilesUi = it.profilesUi.copy(infoVisible = false)) }
+            ui.deleteId != null -> _state.update { it.copy(profilesUi = it.profilesUi.copy(deleteId = null, deleteNote = null)) }
+            else -> closeProfiles()
+        }
+    }
+
+    fun openProfilesInfo() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(infoVisible = true)) }
+    }
+
+    fun dismissProfilesInfo() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(infoVisible = false)) }
+    }
+
+    fun refreshProfilesWifi() {
+        val checks = wifiChecks()
+        val status = if (checks.let { it.first && it.second && it.third }) wifiStatus() else WifiStatus()
+        val setup = currentSetup
+        val add = if (setup?.perWifi == true) {
+            SwitchRules.addCurrentWifiRow(status, checks.let { it.first && it.second && it.third })
+        } else null
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(checks = checks, status = status, addCurrent = add)) }
+    }
+
+    fun openNetworkProfiles() {
+        openProfiles()
+    }
+
     fun closeNetworkProfiles() {
-        _state.update { it.copy(networkRulesVisible = false, networkError = null) }
+        closeProfiles()
     }
 
     fun rebuildNetworkProfiles() {
         val setup = currentSetup ?: return
-        val ready = setup.profiles.filter { !it.defaultRouteId.isNullOrBlank() }
-        val name = { id: String? -> setup.profiles.firstOrNull { it.id == id }?.name ?: if (id == null) "Don't switch" else "Missing profile" }
-        val rows = mutableListOf<NetworkRuleRow>()
-        setup.onWifi.toSortedMap(String.CASE_INSENSITIVE_ORDER).forEach { (wifi, profileId) ->
-            rows += NetworkRuleRow("wifi:$wifi", wifi, "Named Wi-Fi", profileId, name(profileId))
+        val rows = SwitchRules.rows(setup).map { row ->
+            val key = when (row.kind) {
+                app.taildots.vpn.SwitchRuleKind.NamedWifi -> "wifi:${row.key}"
+                else -> row.key
+            }
+            val kind = when (row.kind) {
+                app.taildots.vpn.SwitchRuleKind.NamedWifi -> "wifi:${row.key}"
+                app.taildots.vpn.SwitchRuleKind.Wifi -> "wifi"
+                app.taildots.vpn.SwitchRuleKind.Mobile -> "mobile"
+            }
+            NetworkRuleRow(
+                key = key,
+                label = row.title,
+                subtitle = row.sub,
+                profileId = when (row.kind) {
+                    app.taildots.vpn.SwitchRuleKind.NamedWifi -> setup.onWifi[row.key]
+                    app.taildots.vpn.SwitchRuleKind.Wifi -> setup.onNet["wifi"]
+                    app.taildots.vpn.SwitchRuleKind.Mobile -> setup.onNet["mobile"]
+                },
+                profileLabel = row.profile ?: "Don't switch",
+                kind = kind,
+                named = row.kind == app.taildots.vpn.SwitchRuleKind.NamedWifi,
+                ready = when (row.kind) {
+                    app.taildots.vpn.SwitchRuleKind.NamedWifi -> setup.onWifi[row.key]?.let { id -> setup.profiles.firstOrNull { it.id == id }?.let { NetworkProfiles.isReady(it) } } ?: true
+                    app.taildots.vpn.SwitchRuleKind.Wifi -> setup.onNet["wifi"]?.let { id -> setup.profiles.firstOrNull { it.id == id }?.let { NetworkProfiles.isReady(it) } } ?: true
+                    app.taildots.vpn.SwitchRuleKind.Mobile -> setup.onNet["mobile"]?.let { id -> setup.profiles.firstOrNull { it.id == id }?.let { NetworkProfiles.isReady(it) } } ?: true
+                },
+            )
         }
-        rows += NetworkRuleRow("wifi", "On any other Wi-Fi", "Any Wi-Fi, public ones too, and a cable", setup.onNet["wifi"], name(setup.onNet["wifi"]))
-        rows += NetworkRuleRow("mobile", "On mobile data", "Cellular connection", setup.onNet["mobile"], name(setup.onNet["mobile"]))
+        val checks = wifiChecks()
+        val canRead = checks.let { it.first && it.second && it.third }
+        val status = if (canRead) wifiStatus() else WifiStatus()
         _state.update {
             it.copy(
-                networkRules = rows,
-                perWifi = setup.perWifi,
+                profilesUi = it.profilesUi.copy(
+                    rules = rows,
+                    perWifi = setup.perWifi,
+                    checks = checks,
+                    status = status,
+                    addCurrent = if (setup.perWifi) SwitchRules.addCurrentWifiRow(status, canRead) else null,
+                ),
             )
         }
     }
@@ -2826,34 +2985,202 @@ class VpnViewModel(
         viewModelScope.launch {
             val result = controller.setPerWifi(enabled)
             when (result) {
-                is VpnRouteResult.Success -> _state.update { it.copy(perWifi = enabled) }
-                is VpnRouteResult.Invalid -> _state.update { it.copy(networkError = result.message) }
+                is VpnRouteResult.Success -> {
+                    _state.update { it.copy(profilesUi = it.profilesUi.copy(perWifi = enabled, error = null)) }
+                    refreshProfilesWifi()
+                    rebuildNetworkProfiles()
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(profilesUi = it.profilesUi.copy(error = result.message)) }
                 is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
                 is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
                 else -> Unit
             }
         }
+    }
+
+    fun openNetworkPicker(key: String) {
+        val setup = currentSetup ?: return
+        val named = key.startsWith("wifi:")
+        val kind = if (named) "wifi" else key
+        val name = if (named) key.removePrefix("wifi:") else null
+        val currentId = if (named) setup.onWifi[name] else setup.onNet[kind]
+        val title = when {
+            named -> SwitchRules.wifiPickerTitle(name.orEmpty())
+            else -> SwitchRules.onNetPickerTitle(kind, setup.perWifi)
+        }
+        val choices = listOf("Don't switch" to null) + SwitchRules.pickerProfiles(setup).map { profileName ->
+            profileName to setup.profiles.firstOrNull { it.name == profileName }?.id
+        }
+        _state.update {
+            it.copy(
+                profilesUi = it.profilesUi.copy(
+                    pickerKey = key,
+                    pickerTitle = title,
+                    pickerChoices = choices,
+                    pickerCurrent = currentId,
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun dismissNetworkPicker() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(pickerKey = null, pickerTitle = "", pickerChoices = emptyList())) }
+    }
+
+    fun chooseNetworkProfile(profileId: String?) {
+        val key = _state.value.networkPickerKey ?: return
+        val setup = currentSetup ?: return
+        if (key.startsWith("wifi:")) {
+            val name = key.removePrefix("wifi:")
+            if (profileId != null) {
+                val prompt = NetworkProfiles.reassignPrompt(setup, name, profileId)
+                if (prompt != null) {
+                    _state.update {
+                        it.copy(
+                            profilesUi = it.profilesUi.copy(
+                                pickerKey = null,
+                                pickerTitle = "",
+                                pickerChoices = emptyList(),
+                                reassign = WifiReassignUi(name, profileId, prompt.title, prompt.body, prompt.confirm),
+                            ),
+                        )
+                    }
+                    return
+                }
+            }
+            saveWifiRule(name, profileId)
+        } else {
+            val kind = if (key == "wifi") "wifi" else "mobile"
+            _state.update { it.copy(profilesUi = it.profilesUi.copy(pickerKey = null, pickerTitle = "", pickerChoices = emptyList())) }
+            viewModelScope.launch {
+                val result = controller.setNetworkRule(kind, profileId)
+                when (result) {
+                    is VpnRouteResult.Success -> {
+                        _state.update { it.copy(profilesUi = it.profilesUi.copy(error = null)) }
+                        rebuildNetworkProfiles()
+                    }
+                    is VpnRouteResult.Invalid -> _state.update { it.copy(profilesUi = it.profilesUi.copy(error = result.message)) }
+                    is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                    is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun confirmWifiReassign() {
+        val prompt = _state.value.wifiReassign ?: return
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(reassign = null)) }
+        saveWifiRule(prompt.name, prompt.profileId)
+    }
+
+    fun dismissWifiReassign() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(reassign = null)) }
+    }
+
+    private fun saveWifiRule(name: String, profileId: String?) {
+        viewModelScope.launch {
+            val result = controller.setWifiRule(name, profileId)
+            when (result) {
+                is VpnRouteResult.Success -> {
+                    _state.update { it.copy(profilesUi = it.profilesUi.copy(error = null, pickerKey = null, pickerTitle = "", pickerChoices = emptyList())) }
+                    rebuildNetworkProfiles()
+                }
+                is VpnRouteResult.Invalid -> {
+                    val setup = currentSetup
+                    val message = if (setup != null) NetworkProfiles.saveError(setup, name).takeIf { it != NetworkProfiles.WIFI_NAME_INVALID } ?: result.message else result.message
+                    _state.update { it.copy(profilesUi = it.profilesUi.copy(error = message)) }
+                }
+                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
+                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
+                else -> Unit
+            }
+        }
+    }
+
+    fun openTypeWifiName() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(typeDialogVisible = true, typeInput = "", typeError = null, error = null)) }
+    }
+
+    fun dismissTypeWifiName() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(typeDialogVisible = false, typeInput = "", typeError = null)) }
+    }
+
+    fun onWifiTypeInputChange(value: String) {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(typeInput = value, typeError = null)) }
+    }
+
+    fun submitTypedWifiName() {
+        val raw = _state.value.wifiTypeInput
+        val checked = NetworkProfiles.typedWifiName(raw)
+        if (checked.name == null) {
+            _state.update { it.copy(profilesUi = it.profilesUi.copy(typeError = checked.error ?: NetworkProfiles.WIFI_NAME_BLANK)) }
+            return
+        }
+        val setup = currentSetup ?: return
+        if (checked.name !in setup.onWifi && setup.onWifi.size >= app.taildots.vpn.MAX_WIFI_RULES) {
+            _state.update { it.copy(profilesUi = it.profilesUi.copy(typeError = NetworkProfiles.WIFI_RULES_FULL)) }
+            return
+        }
+        val name = checked.name
+        _state.update {
+            it.copy(
+                profilesUi = it.profilesUi.copy(
+                    typeDialogVisible = false,
+                    typeInput = "",
+                    typeError = null,
+                    pickerKey = "wifi:$name",
+                    pickerTitle = SwitchRules.wifiPickerTitle(name),
+                    pickerChoices = listOf("Don't switch" to null) + SwitchRules.pickerProfiles(setup).map { profileName ->
+                        profileName to setup.profiles.firstOrNull { it.name == profileName }?.id
+                    },
+                    pickerCurrent = setup.onWifi[name],
+                ),
+            )
+        }
+    }
+
+    fun addCurrentWifi() {
+        val add = _state.value.addCurrentWifi ?: return
+        val name = add.addName ?: return
+        val setup = currentSetup ?: return
+        if (name !in setup.onWifi && setup.onWifi.size >= app.taildots.vpn.MAX_WIFI_RULES) {
+            _state.update { it.copy(profilesUi = it.profilesUi.copy(error = NetworkProfiles.WIFI_RULES_FULL)) }
+            return
+        }
+        _state.update {
+            it.copy(
+                profilesUi = it.profilesUi.copy(
+                    pickerKey = "wifi:$name",
+                    pickerTitle = SwitchRules.wifiPickerTitle(name),
+                    pickerChoices = listOf("Don't switch" to null) + SwitchRules.pickerProfiles(setup).map { profileName ->
+                        profileName to setup.profiles.firstOrNull { it.name == profileName }?.id
+                    },
+                    pickerCurrent = setup.onWifi[name],
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun removeWifiRule(name: String) {
+        saveWifiRule(name, null)
+    }
+
+    fun setWifiRule(name: String, profileId: String?) {
+        saveWifiRule(name, profileId)
     }
 
     fun setNetworkRule(kind: String, profileId: String?) {
         viewModelScope.launch {
             val result = controller.setNetworkRule(kind, profileId)
             when (result) {
-                is VpnRouteResult.Success -> _state.update { it.copy(networkError = null) }
-                is VpnRouteResult.Invalid -> _state.update { it.copy(networkError = result.message) }
-                is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
-                is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
-                else -> Unit
-            }
-        }
-    }
-
-    fun setWifiRule(name: String, profileId: String?) {
-        viewModelScope.launch {
-            val result = controller.setWifiRule(name, profileId)
-            when (result) {
-                is VpnRouteResult.Success -> _state.update { it.copy(networkError = null) }
-                is VpnRouteResult.Invalid -> _state.update { it.copy(networkError = result.message) }
+                is VpnRouteResult.Success -> {
+                    _state.update { it.copy(profilesUi = it.profilesUi.copy(error = null)) }
+                    rebuildNetworkProfiles()
+                }
+                is VpnRouteResult.Invalid -> _state.update { it.copy(profilesUi = it.profilesUi.copy(error = result.message)) }
                 is VpnRouteResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
                 is VpnRouteResult.Unreadable -> _state.update { it.copy(localError = result.message) }
                 else -> Unit
@@ -2864,12 +3191,38 @@ class VpnViewModel(
     fun autoSwitchProfile(profileId: String) {
         viewModelScope.launch {
             when (val result = controller.autoSwitchProfile(profileId)) {
-                is VpnProfileResult.Success -> _state.update { it.copy(networkError = null) }
-                is VpnProfileResult.Invalid -> _state.update { it.copy(networkError = result.message) }
+                is VpnProfileResult.Success -> _state.update { it.copy(profilesUi = it.profilesUi.copy(error = null)) }
+                is VpnProfileResult.Invalid -> _state.update { it.copy(profilesUi = it.profilesUi.copy(error = result.message)) }
                 is VpnProfileResult.SaveFailed -> _state.update { it.copy(localError = result.message) }
                 is VpnProfileResult.Unreadable -> _state.update { it.copy(localError = result.message) }
             }
         }
+    }
+
+    fun dismissNotSwitched() {
+        AutoSwitch.clearNotSwitched()
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(notSwitched = null)) }
+    }
+
+    fun requestDeleteProfile(profileId: String) {
+        val setup = currentSetup ?: return
+        val profile = setup.profiles.firstOrNull { it.id == profileId } ?: return
+        val refs = buildList {
+            if (setup.onNet.values.any { it == profileId }) add("network rules")
+            if (setup.onWifi.values.any { it == profileId }) add("Wi-Fi rules")
+        }
+        val note = if (refs.isEmpty()) null else "Rules pointing to ${profile.name} will be removed."
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(deleteId = profileId, deleteNote = note), profileNotice = null) }
+    }
+
+    fun dismissDeleteProfile() {
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(deleteId = null, deleteNote = null)) }
+    }
+
+    fun confirmDeleteProfile() {
+        val id = _state.value.profileDeleteId ?: return
+        _state.update { it.copy(profilesUi = it.profilesUi.copy(deleteId = null, deleteNote = null)) }
+        deleteProfile(id)
     }
 
     fun openResetConfirm() {
@@ -4928,6 +5281,7 @@ class VpnViewModel(
                                 id = profile.id,
                                 name = profile.name,
                                 active = profile.id == setup.activeProfileId,
+                                ready = NetworkProfiles.isReady(profile),
                             )
                         },
                     )

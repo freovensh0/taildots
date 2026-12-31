@@ -553,4 +553,134 @@ class VpnControllerTest {
         assertEquals(1, gateway.statusCalls.size)
         assertTrue(h.launcher.commands.all { it.action == VpnAction.Connect })
     }
+
+    @Test
+    fun networkRulesPreviewProfilesAndAutoSwitchOutcomes() = runBlocking {
+        val base = routeSetup()
+        val h = harness(base)
+        assertEquals(VpnRouteResult.Success, h.controller.setNetworkRule("wifi", "p-second"))
+        assertEquals(VpnRouteResult.Success, h.controller.setNetworkRule("mobile", "default"))
+        assertEquals("p-second", h.store.readySetup()!!.onNet["wifi"])
+        assertEquals(VpnRouteResult.Success, h.controller.setNetworkRule("other", "default"))
+        assertTrue(h.controller.setNetworkRule("wifi", "missing") is VpnRouteResult.Invalid)
+        assertEquals(VpnRouteResult.Success, h.controller.setWifiRule("Office", "p-second"))
+        assertTrue(h.controller.setWifiRule("Office", "missing") is VpnRouteResult.Invalid)
+        assertTrue(h.controller.setWifiRule("bad\nname", "default") is VpnRouteResult.Invalid)
+        assertTrue(h.controller.setPerWifi(true) is VpnRouteResult.Success)
+        assertEquals("p-second", h.store.readySetup()!!.onWifi["Office"])
+        assertTrue(h.store.readySetup()!!.perWifi)
+        assertTrue(h.controller.renameProfile("p-second", "Office") is VpnProfileResult.Success)
+        assertEquals("p-second", h.store.readySetup()!!.onNet["wifi"])
+        assertEquals("p-second", h.store.readySetup()!!.onWifi["Office"])
+        assertEquals(VpnProfileResult.Success, h.controller.selectProfile("default"))
+        assertTrue(h.controller.deleteProfile("p-second") is VpnProfileResult.Success)
+        assertNull(h.store.readySetup()!!.onNet["wifi"])
+        assertNull(h.store.readySetup()!!.onWifi["Office"])
+        assertEquals(VpnRouteResult.Success, h.controller.setPerWifi(false))
+    }
+
+    @Test
+    fun autoSwitchLiveApplyRollbackNotSwitchedProviderLimitAndGuard() = runBlocking {
+        val base = routeSetup()
+        val providerSetup = base.copy(
+            routes = base.routes + listOf(
+                VpnRoute(
+                    "n1", "Nord One", ROUTE_KIND_PROVIDER, provider = "nord",
+                    providerLocation = app.taildots.vpn.provider.ProviderLocation("nord", countryCode = "SE", country = "Sweden"),
+                ),
+                VpnRoute(
+                    "n2", "Nord Two", ROUTE_KIND_PROVIDER, provider = "nord",
+                    providerLocation = app.taildots.vpn.provider.ProviderLocation("nord", countryCode = "SE", country = "Sweden"),
+                ),
+            ),
+            profiles = base.profiles + VpnProfile("p-provider", "Provider", defaultRouteId = "n1", apps = mapOf("com.x" to "n2")),
+            providerAccounts = mapOf("nord" to "1234567890"),
+            providerOptions = mapOf("nord" to mapOf("limit" to "1")),
+        )
+        val h = harness(providerSetup)
+        assertNull(h.controller.requestConnect())
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        assertEquals(AutoSwitchOutcome.Success, h.controller.autoSwitchToProfile("p-second") { true })
+        assertEquals("p-second", h.store.readySetup()!!.activeProfileId)
+        assertEquals(VpnPhase.On, h.stateStore.state.value.phase)
+        val blocked = h.controller.autoSwitchToProfile("p-provider") { true }
+        assertTrue(blocked is AutoSwitchOutcome.Blocked)
+        assertTrue((blocked as AutoSwitchOutcome.Blocked).reason.contains("connections"))
+        assertEquals("p-second", h.store.readySetup()!!.activeProfileId)
+
+        val h2 = harness(providerSetup)
+        h2.controller.requestConnect()
+        h2.engine.validateFailure = { config -> if (config.contains("r-b")) IllegalStateException("bad route") else null }
+        val failed = h2.controller.autoSwitchToProfile("p-second") { true }
+        assertTrue(failed is AutoSwitchOutcome.Failed)
+        assertEquals(INITIAL_PROFILE_ID, h2.store.readySetup()!!.activeProfileId)
+        assertEquals(VpnPhase.On, h2.stateStore.state.value.phase)
+
+        val h3 = harness(providerSetup)
+        h3.controller.requestConnect()
+        val cancelled = h3.controller.autoSwitchToProfile("p-second") { false }
+        assertEquals(AutoSwitchOutcome.Cancelled, cancelled)
+        assertEquals(INITIAL_PROFILE_ID, h3.store.readySetup()!!.activeProfileId)
+        assertEquals(AutoSwitchOutcome.Failed("x").blockedAll, false)
+
+        val h4 = harness(providerSetup)
+        h4.controller.requestConnect()
+        h4.engine.startFailure = { config -> if (config.contains("r-b")) IllegalStateException("engine down") else null }
+        h4.engine.validateFailure = { config -> if (config.contains("r-b")) IllegalStateException("bad route") else null }
+        val rolledBack = h4.controller.autoSwitchToProfile("p-second") { true }
+        assertTrue(rolledBack is AutoSwitchOutcome.Failed)
+        assertEquals(INITIAL_PROFILE_ID, h4.store.readySetup()!!.activeProfileId)
+
+        val h5 = harness(providerSetup)
+        assertEquals(AutoSwitchOutcome.Success, h5.controller.autoSwitchToProfile(INITIAL_PROFILE_ID) { true })
+
+        val h6 = harness(providerSetup.copy(profiles = providerSetup.profiles.map { if (it.id == "p-second") it.copy(defaultRouteId = null) else it }))
+        val unready = h6.controller.autoSwitchToProfile("p-second") { true }
+        assertTrue(unready is AutoSwitchOutcome.Blocked)
+        assertTrue((unready as AutoSwitchOutcome.Blocked).reason.contains("default route"))
+        assertTrue(h6.controller.autoSwitchToProfile("gone") { true } is AutoSwitchOutcome.Blocked)
+
+        val h7 = harness(providerSetup)
+        assertNull(h7.controller.requestConnect())
+        assertEquals(VpnPhase.On, h7.stateStore.state.value.phase)
+        h7.engine.startFailure = { config -> if (config.contains("r-b") || config.contains("r-a")) IllegalStateException("always") else null }
+        h7.engine.validateFailure = { config -> if (config.contains("r-b")) IllegalStateException("always") else null }
+        val stillBlocked = h7.controller.autoSwitchToProfile("p-second") { true }
+        assertTrue(stillBlocked is AutoSwitchOutcome.Failed)
+        assertTrue((stillBlocked as AutoSwitchOutcome.Failed).blockedAll)
+    }
+
+    @Test
+    fun restoreAndResetClearAutoSwitchStateAndSaveFailuresKeepProfile() = runBlocking {
+        val h = harness(routeSetup())
+        AutoSwitch.resetMemory()
+        AutoSwitch.setNotSwitched(AutoSwitch.NotSwitched("p-second", "Second", "wifi", 1, "x"))
+        val content = Backup.build(
+            VpnSetup(
+                routes = listOf(VpnRoute("a", "Route A", "test"), VpnRoute("b", "Route B", "test")),
+                profiles = listOf(VpnProfile("default", "Default", defaultRouteId = "a"), VpnProfile("p-second", "Second", "b".let { "test" }.let { "b" })),
+                activeProfileId = "default",
+                onNet = mapOf("wifi" to "p-second"),
+            ),
+            includeKeys = true,
+            appVersion = "0.4.0",
+        )
+        assertEquals(VpnRouteResult.Success, h.controller.restoreBackup(content))
+        assertNull(AutoSwitch.notSwitched.value)
+        assertEquals("p-second", h.store.readySetup()!!.onNet["wifi"])
+        AutoSwitch.setNotSwitched(AutoSwitch.NotSwitched("p-second", "Second", "wifi", 1, "x"))
+        assertTrue(h.controller.resetSettings() is VpnStoreResult.Success)
+        assertNull(AutoSwitch.notSwitched.value)
+
+        var fail = false
+        val h2 = harness(routeSetup(), writer = { target, bytes ->
+            if (fail) throw java.io.IOException("disk")
+            atomicWriteFile(target, bytes)
+        })
+        h2.controller.requestConnect()
+        fail = true
+        val failed = h2.controller.autoSwitchToProfile("p-second") { true }
+        assertTrue(failed is AutoSwitchOutcome.Failed)
+        assertEquals(INITIAL_PROFILE_ID, h2.store.readySetup()!!.activeProfileId)
+    }
 }

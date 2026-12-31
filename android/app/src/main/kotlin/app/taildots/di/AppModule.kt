@@ -69,6 +69,8 @@ import app.taildots.stats.StatsPrefs
 import app.taildots.presentation.stats.StatsViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
@@ -144,6 +146,16 @@ val appModule: Module = module {
             companion = get(),
             selfPackage = androidContext().packageName,
             tailscale = get(),
+            ownNetwork = { app.taildots.vpn.AutoSwitch.readOwnNetworkFrom(androidContext()) },
+        )
+    }
+    single {
+        app.taildots.vpn.AutoSwitchCoordinator(
+            context = androidContext(),
+            store = get(),
+            stateStore = get(),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            switchProfile = { profileId, guard -> get<VpnController>().autoSwitchToProfile(profileId, guard) },
         )
     }
 
@@ -165,6 +177,14 @@ val appModule: Module = module {
             companionApps = get(),
             companionGateway = get(),
             appSource = get(),
+            wifiChecks = { app.taildots.vpn.WifiNames.readChecks(androidContext(), true) },
+            wifiStatus = {
+                val checks = app.taildots.vpn.WifiNames.readChecks(androidContext(), true)
+                app.taildots.vpn.SwitchRules.readCurrentWifi(
+                    androidContext(),
+                    checks.first && checks.second && checks.third,
+                )
+            },
         )
     }
 }

@@ -291,32 +291,32 @@ Out of scope:
 
 ## Done criteria
 
-- [ ] Model tests cover `onNet`/`perWifi`/`onWifi` persistence and omission defaults,
+- [x] Model tests cover `onNet`/`perWifi`/`onWifi` persistence and omission defaults,
   profile rename keeping rules, profile deletion removing rules, ready-profile checks,
   64-name limit, verbatim Wi-Fi name validation and reason messages, reassignment
   handling and setup format version bump.
-- [ ] Wi-Fi reader tests cover quoted/unquoted SSID parsing, `<unknown ssid>` and
+- [x] Wi-Fi reader tests cover quoted/unquoted SSID parsing, `<unknown ssid>` and
   control/UTF-8 length rejections, security-type allow-list, cache dropping on
   permission/location loss, named-key selection with named rule precedence, open network
   fallback to any-Wi-Fi rule and secure-only matching.
-- [ ] AutoSwitch model tests cover settle delay, connected-only and foreground-only
+- [x] AutoSwitch model tests cover settle delay, connected-only and foreground-only
   gating, network loss/rejoin/new handles, decision voiding, hand-pick holds across
   VPN off/on and release on network change/rejoin/rule edit/restore/restart, pending
   commit checks, rule/rename/delete/replaced events, re-keying on permission or toggle
   changes, and stale decision serialization.
-- [ ] Controller tests cover live profile switch via auto rule with rollback and
+- [x] Controller tests cover live profile switch via auto rule with rollback and
   block-all, Not switched card recording/clearing/retry after reason clears, provider
   limit blocking, manual pick hook from all surfaces, rule edits while connected and
   serialization with connection commands.
-- [ ] Backup/restore tests cover inclusion of rules, count-only preview wordings, restore
+- [x] Backup/restore tests cover inclusion of rules, count-only preview wordings, restore
   validation of name/profile/version/limit rules without echoing names, reset of auto
   state after restore and rejection of invalid backups.
-- [ ] Compose UI tests cover the in-flow Profiles screen, Switch by itself section with
+- [x] Compose UI tests cover the in-flow Profiles screen, Switch by itself section with
   toggle off/on, on-Wi-Fi/mobile and named rows, add-current states and reasons, typed
   name dialog validation, move confirmation, remove action, info dialog, permission
   explanations/settings action, Not switched card, profile rename/delete notes, back
   navigation and hidden bottom navigation.
-- [ ] Log, notification and saved-state review confirms no Wi-Fi names, BSSIDs, network
+- [x] Log, notification and saved-state review confirms no Wi-Fi names, BSSIDs, network
   handles or location state leak outside UI and sealed store (and backup when used).
 - [ ] `./scripts/test.sh` and `./scripts/build.sh` pass.
 - [ ] Manual Android 13+ arm64 device test: set On Wi-Fi/On mobile data profiles and

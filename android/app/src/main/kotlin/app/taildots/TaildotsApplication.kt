@@ -1,5 +1,6 @@
 package app.taildots
 
+import android.app.Activity
 import android.app.Application
 import android.os.Build
 import app.taildots.core.Validators
@@ -14,11 +15,43 @@ import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 
 class TaildotsApplication : Application() {
+    private var startedActivities = 0
+    private var resumedActivities = 0
+
     override fun onCreate() {
         super.onCreate()
         startKoin {
             androidContext(this@TaildotsApplication)
             modules(appModule)
+        }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                startedActivities++
+                app.taildots.vpn.AutoSwitch.setForeground(true)
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                if (startedActivities == 0) app.taildots.vpn.AutoSwitch.setForeground(false)
+            }
+
+            override fun onActivityResumed(activity: Activity) {
+                resumedActivities++
+                app.taildots.vpn.AutoSwitch.setForeground(true)
+            }
+
+            override fun onActivityPaused(activity: Activity) {
+                resumedActivities = (resumedActivities - 1).coerceAtLeast(0)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                GlobalContext.get().get<app.taildots.vpn.AutoSwitchCoordinator>().start()
+            }
         }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching {

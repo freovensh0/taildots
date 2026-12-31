@@ -215,11 +215,7 @@ fun VpnScreen(
     flow: VpnFlowActions = VpnFlowActions(),
 ) {
     val colors = LocalTaildotsColors.current
-    var profilesDialogVisible by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(VpnTab.Routes) }
-    BackHandler(enabled = profilesDialogVisible) {
-        profilesDialogVisible = false
-    }
     BackHandler(enabled = state.routeDialogVisible) {
         onDismissRouteDialogs()
     }
@@ -351,61 +347,15 @@ fun VpnScreen(
 
 
 
-    if (state.networkRulesVisible) {
-        QuietDialog(
-            title = "Switch by itself",
-            onDismiss = flow.onCloseNetworkProfiles,
-            modifier = Modifier.testTag("vpn_network_profiles_dialog"),
-            actions = {
-                PillButton(text = "Close", onClick = flow.onCloseNetworkProfiles, testTag = "vpn_network_profiles_close")
-            },
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Switches apply only while the VPN is connected, five seconds after a network change, and never while taildots is open. A manual pick holds on the current network.",
-                    style = TaildotsStyles.bodySmall,
-                    color = LocalTaildotsColors.current.muted,
-                    modifier = Modifier.testTag("vpn_network_profiles_info"),
-                )
-                Spacer(Modifier.height(8.dp))
-                PillToggle(
-                    label = "Switch profiles by Wi-Fi name",
-                    checked = state.perWifi,
-                    onCheckedChange = flow.onSetPerWifi,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "vpn_per_wifi_toggle",
-                )
-                if (state.networkError != null) {
-                    Spacer(Modifier.height(8.dp))
-                    ErrorBanner(message = state.networkError, testTag = "vpn_network_profiles_error")
-                }
-                Spacer(Modifier.height(8.dp))
-                state.networkRules.forEach { rule ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val next = when {
-                                    rule.profileId == null -> "default"
-                                    else -> null
-                                }
-                                if (rule.key.startsWith("wifi:")) flow.onSetWifiRule(rule.key.removePrefix("wifi:"), next)
-                                else flow.onSetNetworkRule(rule.key, next)
-                            }
-                            .padding(vertical = 8.dp)
-                            .testTag("vpn_network_rule_${rule.key}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = rule.label, style = TaildotsStyles.body, color = LocalTaildotsColors.current.text)
-                            Text(text = rule.subtitle, style = TaildotsStyles.bodySmall, color = LocalTaildotsColors.current.muted)
-                            Text(text = rule.profileLabel, style = TaildotsStyles.bodySmall, color = LocalTaildotsColors.current.text)
-                        }
-                    }
-                    Hairline()
-                }
-            }
-        }
+    if (state.profilesVisible) {
+        ProfilesFlow(
+            state = state,
+            flow = flow,
+            onOpenNewProfile = onOpenNewProfile,
+            onOpenRename = onOpenRename,
+            onSelectProfile = onSelectProfile,
+            onRefreshWifi = flow.onRefreshProfilesWifi,
+        )
     }
     if (state.viaDialogRouteId != null) {
         QuietDialog(
@@ -768,7 +718,7 @@ fun VpnScreen(
                     IconPillButton(
                         icon = R.drawable.ic_settings,
                         contentDescription = "Profiles",
-                        onClick = { profilesDialogVisible = true },
+                        onClick = flow.onOpenProfiles,
                         testTag = "vpn_profile_settings",
                     )
                 }
@@ -866,6 +816,14 @@ fun VpnScreen(
             InfoBanner(message = "Applying VPN changes…", testTag = "vpn_applying")
             Spacer(Modifier.height(12.dp))
         }
+        state.notSwitched?.let { card ->
+            InfoBanner(message = card.reason, testTag = "vpn_not_switched_card")
+            Spacer(Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                PillButton(text = "Dismiss", onClick = flow.onDismissNotSwitched, testTag = "vpn_not_switched_dismiss")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -917,24 +875,6 @@ fun VpnScreen(
                 onUndoSiteImport = flow.onUndoSiteImport,
             )
         }
-    }
-
-    if (profilesDialogVisible) {
-        ProfilesDialog(
-            state = state,
-            flow = flow,
-            onDismiss = { profilesDialogVisible = false },
-            onOpenNewProfile = {
-                profilesDialogVisible = false
-                onOpenNewProfile()
-            },
-            onSelectProfile = onSelectProfile,
-            onOpenRename = { profileId ->
-                profilesDialogVisible = false
-                onOpenRename(profileId)
-            },
-            onDeleteProfile = onDeleteProfile,
-        )
     }
 
     if (state.defaultPickerVisible) {
@@ -1251,68 +1191,6 @@ private enum class VpnTab {
     Routes,
     Apps,
     Websites,
-}
-
-@Composable
-private fun ProfilesDialog(
-    state: VpnUiState,
-    flow: VpnFlowActions = VpnFlowActions(),
-    onDismiss: () -> Unit,
-    onOpenNewProfile: () -> Unit,
-    onSelectProfile: (String) -> Unit,
-    onOpenRename: (String) -> Unit,
-    onDeleteProfile: (String) -> Unit,
-) {
-    val colors = LocalTaildotsColors.current
-    BackHandler(onBack = onDismiss)
-    QuietDialog(
-        title = "Profiles",
-        onDismiss = onDismiss,
-        modifier = Modifier.testTag("vpn_profiles_dialog"),
-        actions = {
-            PillButton(
-                text = "Close",
-                onClick = onDismiss,
-                testTag = "vpn_profiles_close",
-            )
-        },
-    ) {
-        if (state.profileNotice != null) {
-            InfoBanner(message = state.profileNotice, testTag = "vpn_profile_notice")
-            Spacer(Modifier.height(8.dp))
-        }
-        if (state.profiles.isEmpty()) {
-            EmptyState(
-                title = "No profiles yet",
-                body = "Create a profile to keep a separate VPN setup.",
-                testTag = "vpn_profiles_empty",
-            )
-        } else {
-            state.profiles.forEach { profile ->
-                ProfileRow(
-                    profile = profile,
-                    canDelete = state.profiles.size > 1,
-                    onSelect = { onSelectProfile(profile.id) },
-                    onRename = { onOpenRename(profile.id) },
-                    onDelete = { onDeleteProfile(profile.id) },
-                )
-                Hairline()
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        PillButton(
-            text = "New profile",
-            onClick = onOpenNewProfile,
-            testTag = "vpn_new_profile",
-        )
-        Spacer(Modifier.height(12.dp))
-        PillButton(
-            text = "Switch by itself",
-            onClick = flow.onOpenNetworkProfiles,
-            modifier = Modifier.fillMaxWidth(),
-            testTag = "vpn_profiles_network_rules",
-        )
-    }
 }
 
 @Composable

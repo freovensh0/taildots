@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -349,31 +350,33 @@ class VpnScreenUiTest {
         )
         var selected = ""
         var renamed = ""
-        var deleted = ""
         var saveOpened = 0
+        var deleteRequested = ""
         setVpn(
-            baseState(phase = VpnPhase.Off, profiles = profiles),
+            baseState(phase = VpnPhase.Off, profiles = profiles).copy(
+                profilesUi = app.taildots.presentation.vpn.NetworkProfilesUi(visible = true),
+            ),
             onSelectProfile = { selected = it },
             onOpenRename = { renamed = it },
-            onDeleteProfile = { deleted = it },
             onOpenNewProfile = { saveOpened++ },
+            flow = app.taildots.ui.vpn.VpnFlowActions(
+                onRequestDeleteProfile = { deleteRequested = it },
+                onConfirmDeleteProfile = {},
+            ),
         )
         compose.onNodeWithText("Active profile: Default").assertExists()
         compose.onNodeWithTag("vpn_profile_settings").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("vpn_profiles_dialog").assertExists()
+        compose.onNodeWithTag("vpn_profiles_screen").assertExists()
         compose.onNodeWithTag("vpn_profile_select_default").assertIsNotEnabled()
         compose.onNodeWithTag("vpn_profile_select_p-work").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("vpn_profile_delete_default").performClick()
         compose.onNodeWithTag("vpn_profile_active_default").assertExists()
         compose.onNodeWithTag("vpn_profile_rename_p-work").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("vpn_profile_settings").performClick()
-        compose.waitForIdle()
         compose.onNodeWithTag("vpn_new_profile").performScrollTo().performClick()
         assertEquals("p-work", selected)
         assertEquals("p-work", renamed)
-        assertEquals("default", deleted)
+        assertEquals("default", deleteRequested)
         assertEquals(1, saveOpened)
     }
 
@@ -381,7 +384,10 @@ class VpnScreenUiTest {
     fun onlyProfileDeleteIsDisabledAndActiveDeleteShowsExplanation() {
         setVpn(
             baseState(profiles = listOf(VpnProfileRow("default", "Default", active = true)))
-                .copy(profileNotice = "Select another profile before deleting this one."),
+                .copy(
+                    profileNotice = "Select another profile before deleting this one.",
+                    profilesUi = app.taildots.presentation.vpn.NetworkProfilesUi(visible = true),
+                ),
         )
         compose.onNodeWithTag("vpn_profile_settings").performClick()
         compose.waitForIdle()
@@ -1270,6 +1276,169 @@ class VpnScreenUiTest {
         compose.onNodeWithTag("vpn_route_detail_exit").assertExists()
         compose.onNodeWithTag("vpn_route_unavailable_broken").assertExists()
         compose.onNodeWithTag("vpn_route_via_broken").assertIsEnabled()
+    }
+    @Test
+    fun profilesFlowShowsRulesToggleNamedRowsAddTypeReassignPermissionAndInfo() {
+        val state = baseState(
+            profiles = listOf(
+                VpnProfileRow("default", "Default", active = true, ready = true),
+                VpnProfileRow("p-work", "Work", active = false, ready = true),
+                VpnProfileRow("p-empty", "Empty", active = false, ready = false),
+            ),
+        ).copy(
+            profilesUi = app.taildots.presentation.vpn.NetworkProfilesUi(
+                visible = true,
+                perWifi = true,
+                rules = app.taildots.vpn.SwitchRules.rows(
+                    app.taildots.vpn.VpnSetup(
+                        routes = listOf(app.taildots.vpn.VpnRoute("a", "A", "test")),
+                        profiles = listOf(
+                            app.taildots.vpn.VpnProfile("default", "Default", defaultRouteId = "a"),
+                            app.taildots.vpn.VpnProfile("p-work", "Work", defaultRouteId = "a"),
+                            app.taildots.vpn.VpnProfile("p-empty", "Empty"),
+                        ),
+                        activeProfileId = "default",
+                        onNet = mapOf("wifi" to "default", "mobile" to "p-work"),
+                        onWifi = mapOf("Office" to "p-work", "Cafe" to "p-empty"),
+                        perWifi = true,
+                    ),
+                ).map { row ->
+                    app.taildots.presentation.vpn.NetworkRuleRow(
+                        key = if (row.kind == app.taildots.vpn.SwitchRuleKind.NamedWifi) "wifi:${row.key}" else row.key,
+                        label = row.title,
+                        subtitle = row.sub,
+                        profileId = null,
+                        profileLabel = row.profile ?: "Don't switch",
+                        named = row.kind == app.taildots.vpn.SwitchRuleKind.NamedWifi,
+                        ready = row.sub != "This profile needs a default route first",
+                    )
+                },
+                notSwitched = app.taildots.presentation.vpn.NetworkNotSwitchedUi("p-work", "Work", "Not switched to Work: provider limit."),
+                checks = Triple(false, true, true),
+                status = app.taildots.vpn.WifiStatus(wifi = true, name = "Office", secure = true),
+                addCurrent = app.taildots.vpn.SwitchRules.addCurrentWifiRow(
+                    app.taildots.vpn.WifiStatus(wifi = true, name = "Office", secure = true),
+                    canRead = false,
+                ),
+                pickerKey = "wifi:Office",
+                pickerTitle = "On Office, switch to",
+                pickerChoices = listOf("Don't switch" to null, "Default" to "default", "Work" to "p-work"),
+                pickerCurrent = "p-work",
+                typeDialogVisible = true,
+                typeInput = "Cafe",
+                typeError = "That isn't a valid Wi-Fi name.",
+                reassign = app.taildots.presentation.vpn.WifiReassignUi(
+                    "Office", "default",
+                    "Move Office to Default?",
+                    "Office is assigned to Work now.",
+                    "Move to Default",
+                ),
+                deleteId = "p-work",
+                deleteNote = "Rules pointing to Work will be removed.",
+                infoVisible = true,
+            ),
+        )
+        var toggled: Boolean? = null
+        var pickedKey = ""
+        var removed = ""
+        var confirmedDelete = 0
+        var dismissedNotSwitched = 0
+        var typed = ""
+        val flow = app.taildots.ui.vpn.VpnFlowActions(
+            onSetPerWifi = { toggled = it },
+            onOpenNetworkPicker = { pickedKey = it },
+            onRemoveWifiRule = { removed = it },
+            onConfirmDeleteProfile = { confirmedDelete++ },
+            onDismissNotSwitched = { dismissedNotSwitched++ },
+            onWifiTypeInputChange = { typed = it },
+        )
+        setVpn(state, flow = flow)
+        compose.onNodeWithTag("vpn_profiles_screen").assertExists()
+        compose.onAllNodesWithTag("vpn_not_switched_dismiss").assertCountEquals(2)
+        compose.onAllNodesWithTag("vpn_not_switched_card").assertCountEquals(2)
+        compose.onAllNodesWithText("Not switched to Work: provider limit.").assertCountEquals(2)
+        compose.onNodeWithTag("vpn_profile_unready_p-empty").assertExists()
+        compose.onNodeWithTag("vpn_per_wifi_toggle").performScrollTo().performClick()
+        assertEquals(false, toggled)
+        compose.onNodeWithTag("vpn_network_rule_wifi:Cafe").performScrollTo().performClick()
+        assertEquals("wifi:Cafe", pickedKey)
+        compose.onNodeWithTag("vpn_network_rule_wifi:Office_remove").performScrollTo().performClick()
+        assertEquals("wifi:Office", removed)
+        compose.onNodeWithTag("vpn_network_rule_wifi").performScrollTo().assertExists()
+        compose.onNodeWithTag("vpn_network_rule_mobile").assertExists()
+        compose.onNodeWithTag("vpn_wifi_add_current").assertIsNotEnabled()
+        compose.onNodeWithTag("vpn_wifi_add_current_reason").assertExists()
+        compose.onNodeWithTag("vpn_wifi_permission_card").assertExists()
+        compose.onNodeWithTag("vpn_wifi_permission_action").assertExists()
+        compose.onNodeWithTag("vpn_wifi_open_settings").assertExists()
+        compose.onNodeWithTag("vpn_network_picker_dialog").assertExists()
+        compose.onNodeWithTag("vpn_network_choice_p-work").assertExists()
+        compose.onNodeWithTag("vpn_wifi_type_dialog").assertExists()
+        compose.onNodeWithText("That isn't a valid Wi-Fi name.").assertExists()
+        compose.onNodeWithTag("vpn_wifi_type_field").performTextReplacement("Home")
+        assertEquals("Home", typed)
+        compose.onNodeWithTag("vpn_wifi_reassign_dialog").assertExists()
+        compose.onNodeWithText("Move Office to Default?").assertExists()
+        compose.onNodeWithTag("vpn_profile_delete_dialog").assertExists()
+        compose.onNodeWithTag("vpn_profile_delete_note").assertExists()
+        compose.onNodeWithTag("vpn_profile_delete_confirm").performClick()
+        assertEquals(1, confirmedDelete)
+        compose.onNodeWithTag("vpn_profiles_info_dialog").assertExists()
+        compose.onNodeWithText("Switch by itself", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun profilesFlowBackFollowsInnerDialogsThenCloses() {
+        val state = baseState().copy(
+            profilesUi = app.taildots.presentation.vpn.NetworkProfilesUi(
+                visible = true,
+                infoVisible = true,
+                pickerKey = "wifi",
+                pickerTitle = "On Wi-Fi, switch to",
+                pickerChoices = listOf("Don't switch" to null),
+            ),
+        )
+        var backs = 0
+        setVpn(state, flow = app.taildots.ui.vpn.VpnFlowActions(onProfilesBack = { backs++ }))
+        compose.onNodeWithTag("vpn_profiles_screen").assertExists()
+        requireNotNull(backDispatcher).onBackPressed()
+        assertEquals(1, backs)
+        compose.onNodeWithTag("vpn_profiles_back").performClick()
+        assertEquals(2, backs)
+    }
+
+    @Test
+    fun profilesFlowOffShowsOnWifiAndMobileAndNoNamedRows() {
+        val setup = app.taildots.vpn.VpnSetup(
+            routes = listOf(app.taildots.vpn.VpnRoute("a", "A", "test")),
+            profiles = listOf(app.taildots.vpn.VpnProfile("default", "Default", defaultRouteId = "a")),
+            activeProfileId = "default",
+            onNet = mapOf("wifi" to "default"),
+        )
+        val state = baseState().copy(
+            profilesUi = app.taildots.presentation.vpn.NetworkProfilesUi(
+                visible = true,
+                perWifi = false,
+                rules = app.taildots.vpn.SwitchRules.rows(setup).map { row ->
+                    app.taildots.presentation.vpn.NetworkRuleRow(
+                        key = row.key,
+                        label = row.title,
+                        subtitle = row.sub,
+                        profileId = null,
+                        profileLabel = row.profile ?: "Don't switch",
+                        named = false,
+                        ready = true,
+                    )
+                },
+            ),
+        )
+        setVpn(state)
+        compose.onNodeWithTag("vpn_profiles_screen").assertExists()
+        compose.onNodeWithTag("vpn_network_rule_wifi").assertExists()
+        compose.onNodeWithText("Any Wi-Fi, public ones too, and a cable").assertExists()
+        compose.onNodeWithTag("vpn_network_rule_mobile").assertExists()
+        compose.onNodeWithTag("vpn_wifi_type_name").assertDoesNotExist()
+        compose.onNodeWithTag("vpn_wifi_add_current").assertDoesNotExist()
     }
 }
 

@@ -271,8 +271,11 @@ object Backup {
         if (content.profiles.sumOf { it.apps.size } > MAX_APPS) return "This backup has too many app choices."
         if (content.profiles.any { it.sites.size > Sites.MAX }) return "This backup has too many website rules."
         if (content.dnsRules.size > DnsRules.MAX) return "This backup has too many local-name rules."
+        if (content.onNet.keys.any { it !in NET_KINDS }) return "This backup has invalid network rules."
         if (content.onWifi.size > MAX_WIFI_RULES || content.onWifi.keys.any { !NetworkProfiles.validWifiName(it) }) return "This backup has invalid Wi-Fi rules."
-        if (content.perWifi && content.setupVersion < 2) return "This backup needs the newer Wi-Fi rule format."
+        if ((content.perWifi || content.onWifi.isNotEmpty()) && content.setupVersion < 12) {
+            return "This backup needs the newer Wi-Fi rule format."
+        }
         val ids = content.routes.map { it.id }.toSet()
         if (ids.size != content.routes.size) return "This backup has duplicate route ids."
         val profileIds = content.profiles.map { it.id }.toSet()
@@ -359,6 +362,17 @@ object Backup {
             perWifi = content.perWifi,
             onWifi = content.onWifi,
         )
+    }
+
+    fun wifiNote(content: BackupContent): String? {
+        if (!content.perWifi || content.onWifi.isEmpty()) return null
+        val count = content.onWifi.size
+        return "Includes the profiles of $count Wi-Fi network${if (count == 1) "" else "s"}, by name"
+    }
+
+    fun restoreWifiNote(content: BackupContent): String? {
+        if (!content.perWifi || content.onWifi.isEmpty()) return null
+        return "Switches profiles by Wi-Fi name again: ${content.onWifi.size} network${if (content.onWifi.size == 1) "" else "s"}, by name"
     }
 
     fun hasSecrets(setup: VpnSetup): Boolean = setup.routes.any { route ->

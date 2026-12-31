@@ -126,6 +126,7 @@ class VpnController(
     private val selfPackage: String = "app.taildots",
     private val tailscale: TailscaleRouteGateway? = null,
     private val validationTailnetStatus: () -> app.taildots.core.TailnetStatus? = { null },
+    ownNetwork: () -> Pair<AutoSwitch.Net?, Boolean> = { null to true },
 ) {
     private enum class PendingConsent {
         Connect,
@@ -141,6 +142,7 @@ class VpnController(
     private val providerHttp = HttpClient()
 
     init {
+        AutoSwitch.setOwnNetworkProvider(ownNetwork)
         scope.launch {
             if (store.state.value is VpnStoreState.Loading) runCatching { store.load() }
         }
@@ -256,6 +258,7 @@ class VpnController(
         val result = store.reset()
         if (result is VpnStoreResult.Success) {
             stateStore.set(VpnState(phase = VpnPhase.Off, error = null, applying = false))
+            AutoSwitch.replaced()
         }
         result
     }
@@ -280,7 +283,9 @@ class VpnController(
         if (validation is VpnNameResult.Invalid) return@withLock VpnProfileResult.Invalid(validation.message)
         val name = (validation as VpnNameResult.Valid).name
         val next = VpnProfiles.rename(setup, profile.id, name)
-        writeProfileChange(next, reload = false)
+        writeProfileChange(next, reload = false).also { result ->
+            if (result is VpnProfileResult.Success) AutoSwitch.profileRenamed(profile.id, name)
+        }
     }
 
     suspend fun deleteProfile(profileId: String): VpnProfileResult = mutex.withLock {
@@ -294,16 +299,25 @@ class VpnController(
             return@withLock VpnProfileResult.Invalid("Select another profile before deleting this one.")
         }
         val next = NetworkProfiles.applyDeleteProfile(setup, profile.id)
-        writeProfileChange(next, reload = false)
+        writeProfileChange(next, reload = false).also { result ->
+            if (result is VpnProfileResult.Success) AutoSwitch.deleted(profile.id)
+        }
     }
 
     suspend fun selectProfile(profileId: String): VpnProfileResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableProfileResult()
         val profile = setup.profiles.firstOrNull { it.id == profileId }
             ?: return@withLock VpnProfileResult.Invalid("Profile not found.")
-        if (setup.activeProfileId == profile.id) return@withLock VpnProfileResult.Success
+        if (setup.activeProfileId == profile.id) {
+            AutoSwitch.pickedByHand(setup)
+            return@withLock VpnProfileResult.Success
+        }
         val next = VpnProfiles.select(setup, profile.id)
-        writeProfileChange(next, reload = true)
+        writeProfileChange(next, reload = true).also { result ->
+            if (result is VpnProfileResult.Success) {
+                AutoSwitch.pickedByHand(store.readySetup() ?: next)
+            }
+        }
     }
 
     suspend fun addTailnetRoute(rawName: String): VpnRouteResult = mutex.withLock {
@@ -1351,7 +1365,9 @@ class VpnController(
         } catch (e: IllegalArgumentException) {
             return@withLock VpnRouteResult.Invalid(e.message ?: "Choose another profile.")
         }
-        writeRouteChange(next, reload = false)
+        writeRouteChange(next, reload = false).also { result ->
+            if (result is VpnRouteResult.Success) AutoSwitch.ruleEdited(kind)
+        }
     }
 
     suspend fun setWifiRule(name: String, profileId: String?): VpnRouteResult = mutex.withLock {
@@ -1361,12 +1377,19 @@ class VpnController(
         } catch (e: IllegalArgumentException) {
             return@withLock VpnRouteResult.Invalid(e.message ?: "Choose another profile.")
         }
-        writeRouteChange(next, reload = false)
+        writeRouteChange(next, reload = false).also { result ->
+            if (result is VpnRouteResult.Success) AutoSwitch.wifiRuleEdited(name)
+        }
     }
 
     suspend fun setPerWifi(enabled: Boolean): VpnRouteResult = mutex.withLock {
         val setup = store.readySetup() ?: return@withLock unreadableRouteResult()
-        writeRouteChange(NetworkProfiles.setPerWifi(setup, enabled), reload = false)
+        val next = NetworkProfiles.setPerWifi(setup, enabled)
+        writeRouteChange(next, reload = false).also { result ->
+            if (result is VpnRouteResult.Success) {
+                AutoSwitch.perWifiTurned(setup.onWifi.keys)
+            }
+        }
     }
 
     suspend fun autoSwitchProfile(profileId: String): VpnProfileResult = mutex.withLock {
@@ -1375,6 +1398,60 @@ class VpnController(
         val active = setup.activeProfile ?: return@withLock unreadableProfileResult()
         if (active.id == profileId) return@withLock VpnProfileResult.Success
         writeProfileChange(VpnProfiles.select(setup, profileId), reload = true)
+    }
+
+    suspend fun autoSwitchToProfile(profileId: String, guard: () -> Boolean): AutoSwitchOutcome = mutex.withLock {
+        val setup = store.readySetup() ?: return@withLock AutoSwitchOutcome.Failed(VPN_UNREADABLE_MESSAGE)
+        val target = setup.profiles.firstOrNull { it.id == profileId }
+            ?: return@withLock AutoSwitchOutcome.Blocked("the profile is gone.")
+        if (!NetworkProfiles.isReady(target)) {
+            return@withLock AutoSwitchOutcome.Blocked("this profile needs a default route first.")
+        }
+        if (setup.activeProfileId == profileId) return@withLock AutoSwitchOutcome.Success
+        if (!guard()) return@withLock AutoSwitchOutcome.Cancelled
+        if (AutoSwitch.providerOverTarget(setup, target)) {
+            return@withLock AutoSwitchOutcome.Blocked("it needs more connections than a provider allows.")
+        }
+        val next = VpnProfiles.select(setup, profileId)
+        var saved = false
+        val result = store.update { current ->
+            if (current.activeProfileId != setup.activeProfileId || !guard()) current
+            else {
+                saved = true
+                next
+            }
+        }
+        when (result) {
+            is VpnStoreResult.SaveFailed -> return@withLock AutoSwitchOutcome.Failed(result.message)
+            is VpnStoreResult.Unreadable -> return@withLock AutoSwitchOutcome.Failed(result.message)
+            is VpnStoreResult.Success -> Unit
+        }
+        if (!saved) return@withLock AutoSwitchOutcome.Cancelled
+        val phase = stateStore.state.value.phase
+        if (phase != VpnPhase.On && phase != VpnPhase.Blocked && phase != VpnPhase.Connecting) {
+            return@withLock AutoSwitchOutcome.Success
+        }
+        if (!dispatchLocked(VpnAction.Reload)) {
+            return@withLock AutoSwitchOutcome.Failed("Couldn't reach the VPN service.")
+        }
+        val deadline = System.currentTimeMillis() + APP_RELOAD_WAIT_MS
+        while (stateStore.state.value.applying && System.currentTimeMillis() < deadline) {
+            delay(APP_RELOAD_POLL_MS)
+        }
+        val state = stateStore.state.value
+        val activeNow = store.readySetup()?.activeProfileId
+        return@withLock when {
+            state.phase == VpnPhase.Blocked -> AutoSwitchOutcome.Failed(
+                state.detail ?: state.error ?: "The VPN couldn't apply it.",
+                blockedAll = true,
+            )
+            activeNow != profileId -> {
+                if (!guard()) AutoSwitchOutcome.Cancelled
+                else AutoSwitchOutcome.Failed(state.error ?: state.detail ?: "Your current profile is still in use.")
+            }
+            state.phase == VpnPhase.On && state.error != null -> AutoSwitchOutcome.Failed(state.error!!)
+            else -> AutoSwitchOutcome.Success
+        }
     }
 
     suspend fun restoreBackup(content: Backup.BackupContent, keepCurrentProfile: Boolean = false): VpnRouteResult = mutex.withLock {
@@ -1392,6 +1469,8 @@ class VpnController(
             is VpnStoreResult.SaveFailed -> VpnRouteResult.SaveFailed(result.message)
             is VpnStoreResult.Unreadable -> VpnRouteResult.Unreadable(result.message)
             is VpnStoreResult.Success -> {
+                AutoSwitch.markRestored()
+                AutoSwitch.replaced()
                 dispatchReloadLocked()
                 VpnRouteResult.Success
             }
